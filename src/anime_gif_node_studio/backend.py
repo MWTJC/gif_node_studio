@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import shutil
+import subprocess
+import uuid
+from pathlib import Path
+
+import av
+from PIL import Image, ImageEnhance
+
+from .domain import MediaKind, MediaManifest, SequenceArtifact
+from .imagemagick import configure_imagemagick
+
+
+class MediaBackend:
+    def __init__(self, workspace: str | Path):
+        self.workspace = Path(workspace)
+        self.workspace.mkdir(parents=True, exist_ok=True)
+        self.imagemagick = configure_imagemagick()
+
+    def _job_dir(self, prefix: str) -> Path:
+        path = self.workspace / f"{prefix}_{uuid.uuid4().hex[:10]}"
+        path.mkdir(parents=True)
+        return path
+
+    def format_manifest(self, manifest: MediaManifest) -> SequenceArtifact:
+        output = self._job_dir("format")
+        if manifest.kind is MediaKind.STATIC_SEQUENCE:
+            source_frames = [(Image.open(path).convert("RGBA"), i / manifest.sample_fps) for i, path in enumerate(manifest.sources)]
+        else:
+            source_frames = self._decode_av(manifest)
+        written: list[str] = []
+        width = height = 0
+        for index, (image, seconds) in enumerate(source_frames):
+            if manifest.range_mode == "time":
+                if manifest.start is not None and seconds + 1e-9 < float(manifest.start):
+                    continue
+                if manifest.end is not None and seconds >= float(manifest.end):
+                    continue
+            else:
+                if manifest.start is not None and index < int(manifest.start):
+                    continue
+                if manifest.end is not None and index >= int(manifest.end):
+                    continue
+            image = self._crop_scale(image.convert("RGBA"), manifest)
+            width, height = image.size
+            target = output / f"frame_{len(written):06d}.png"
+            image.save(target, "PNG")
+            written.append(str(target))
+        if not written:
+            raise ValueError("selected range produced no frames")
+        return SequenceArtifact(tuple(written), manifest.sample_fps, width, height, True, str(output))
+
+    def _decode_av(self, manifest: MediaManifest) -> list[tuple[Image.Image, float]]:
+        frames: list[tuple[Image.Image, float]] = []
+        with av.open(manifest.sources[0]) as container:
+            stream = container.streams.video[0]
+            decoded: list[tuple[Image.Image, float]] = []
+            for idx, frame in enumerate(container.decode(stream)):
+                seconds = float(frame.time) if frame.time is not None else idx / float(stream.average_rate or manifest.sample_fps)
+                decoded.append((frame.to_image().convert("RGBA"), seconds))
+            if not decoded:
+                return []
+            start = float(manifest.start or 0) if manifest.range_mode == "time" else 0
+            end = float(manifest.end) if manifest.range_mode == "time" and manifest.end is not None else decoded[-1][1] + 1 / manifest.sample_fps
+            next_sample = start
+            for image, seconds in decoded:
+                if seconds + 1e-9 >= next_sample and seconds < end:
+                    frames.append((image, seconds))
+                    next_sample += 1 / manifest.sample_fps
+        return frames
+
+    @staticmethod
+    def _crop_scale(image: Image.Image, manifest: MediaManifest) -> Image.Image:
+        w, h = image.size
+        c = manifest.crop
+        box = (round(c.left * w), round(c.top * h), round(c.right * w), round(c.bottom * h))
+        image = image.crop(box)
+        if manifest.scale_percent != 100:
+            scale = manifest.scale_percent / 100
+            image = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))), Image.Resampling.LANCZOS)
+        return image
+
+    def adjust_color(self, artifact: SequenceArtifact, brightness: float = 0, saturation: float = 0, hue: float = 0) -> SequenceArtifact:
+        output = self._job_dir("color")
+        paths: list[str] = []
+        for index, source in enumerate(artifact.frames):
+            image = Image.open(source).convert("RGBA")
+            alpha = image.getchannel("A")
+            rgb = image.convert("RGB")
+            rgb = ImageEnhance.Brightness(rgb).enhance(max(0, 1 + brightness / 100))
+            rgb = ImageEnhance.Color(rgb).enhance(max(0, 1 + saturation / 100))
+            if hue:
+                hsv = rgb.convert("HSV")
+                h, s, v = hsv.split()
+                h = h.point(lambda value: (value + round(hue / 360 * 255)) % 256)
+                rgb = Image.merge("HSV", (h, s, v)).convert("RGB")
+            rgba = rgb.convert("RGBA")
+            rgba.putalpha(alpha)
+            target = output / f"frame_{index:06d}.png"
+            rgba.save(target)
+            paths.append(str(target))
+        return SequenceArtifact(tuple(paths), artifact.fps, artifact.width, artifact.height, True, str(output))
+
+    def ping_pong(self, artifact: SequenceArtifact) -> SequenceArtifact:
+        output = self._job_dir("pingpong")
+        order = list(artifact.frames) + list(reversed(artifact.frames))
+        paths: list[str] = []
+        for index, source in enumerate(order):
+            target = output / f"frame_{index:06d}.png"
+            shutil.copy2(source, target)
+            paths.append(str(target))
+        return SequenceArtifact(tuple(paths), artifact.fps, artifact.width, artifact.height, artifact.has_alpha, str(output))
+
+    def export_pngs(self, artifact: SequenceArtifact, directory: str | Path) -> tuple[Path, ...]:
+        directory = Path(directory)
+        directory.mkdir(parents=True, exist_ok=True)
+        written = []
+        for index, source in enumerate(artifact.frames):
+            target = directory / f"frame_{index:06d}.png"
+            shutil.copy2(source, target)
+            written.append(target)
+        return tuple(written)
+
+    def export_gif(self, artifact: SequenceArtifact, path: str | Path, fps: float | None = None,
+                   colors: int = 256, dither: str = "FloydSteinberg", optimize: bool = True,
+                   loop: int = 0, width_percent: int = 100) -> Path:
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        delay = max(1, round(100 / (fps or artifact.fps)))
+        command = [str(self.imagemagick.magick_executable), "-delay", str(delay), "-dispose", "background", *artifact.frames]
+        if width_percent != 100:
+            command += ["-resize", f"{width_percent}%"]
+        if dither == "None":
+            command += ["+dither"]
+        else:
+            command += ["-dither", dither]
+        command += ["-colors", str(max(2, min(256, colors))), "-loop", str(loop)]
+        if optimize:
+            command += ["-coalesce", "-layers", "Optimize"]
+        command += ["+set", "comment", str(path)]
+        completed = subprocess.run(command, capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if completed.returncode:
+            raise RuntimeError(completed.stderr.strip() or "ImageMagick GIF export failed")
+        return path
+
+    def clear_workspace(self) -> None:
+        for child in self.workspace.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child, ignore_errors=True)

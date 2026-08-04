@@ -1,0 +1,64 @@
+# Anime GIF Node Studio
+
+一个面向动漫/视频片段的节点式 GIF 制作器，使用 **PySide6 + NodeGraphQt + PyAV + ImageMagick/Wand**。中间帧始终保存为 RGBA PNG，避免把 GIF 当中间格式导致重复量化和透明度损失。
+
+## 已实现节点
+
+- 输入：视频、连续编号静态图片、GIF
+- 预格式化：时间/帧位截取（含恒定采样率）、百分比裁剪
+- 格式化：PyAV 解码、裁剪、缩放、RGBA PNG 序列化
+- 一般处理：亮度、饱和度、色相、RGB 色彩平衡、往复
+- 输出：GIF 合成与 PNG 序列输出
+
+GIF 输出支持帧速、尺寸百分比、2–256 色、半调方式、循环与 ImageMagick `-coalesce -layers Optimize` 帧/透明优化。GIF 的 LZW 是格式本身的压缩方式，因此没有放置一个虚假的“LZW 优化”开关；有损 LZW 需要 gifsicle/giflossy 等额外后端。
+
+## 运行
+
+前提：已安装 ImageMagick 7，且 `magick` 位于 `PATH`。
+
+```bash
+cd "<workspace>/anime-gif-node-studio"
+uv sync
+uv run anime-gif-node-studio
+```
+
+也可运行：
+
+```bash
+uv run python -m anime_gif_node_studio
+```
+
+## 基本操作
+
+1. 从工具栏创建输入节点、预处理节点、格式化节点、处理节点与输出节点。
+2. 按端口颜色连接：蓝色为“格式化清单”，橙色为“序列图片”。
+3. 单击节点后，在右侧“节点参数”面板编辑参数。
+4. 点击“运行至此节点”，软件会按拓扑顺序运行所有未运行/被修改的上游节点。
+5. 开启“自动模式”后，修改或连接会运行变动链路。
+6. 用“保存预设 / 读取预设”保存与恢复 NodeGraphQt JSON 节点方案。
+7. “清理缓存”可删除本软件专用工作区内的中间帧。
+
+新版界面把节点库按输入、预格式化、格式化、一般处理、输出分类放在左侧；参数和首帧/GIF 预览直接显示在节点内，右侧仅显示节点介绍与用法。Delete 键或左侧竖向工具栏的“删除”可删除选中节点/连接。数值范围明确的参数使用滑条与数值框同步输入。
+
+从左侧节点库创建节点时，节点会放在当前可见画布的中心，而不是场景原点。右键节点可使用“删除节点”；Delete 键仍作为快捷操作保留。节点内嵌控件显式挂载为节点图元的子项，避免 Qt 6 下代理控件存在却被节点背景遮挡。
+
+媒体处理由单一后台 QThread 串行执行，Qt/NodeGraphQt 对象只在主线程更新；运行中会拒绝重叠任务，以防状态和缓存互相覆盖。
+
+## 架构
+
+- `domain.py`：不可变 `MediaManifest` 与磁盘序列 `SequenceArtifact`
+- `nodes.py`：统一描述节点 UI 参数、类别、端口类型；新增节点主要修改此目录和 executor
+- `engine.py`：独立可测试的 DAG 脏状态与 run-to 执行语义
+- `backend.py`：PyAV 解码、RGBA PNG 工作流、颜色处理与 ImageMagick GIF 输出
+- `executors.py`：节点语义到后端调用的适配层
+- `ui.py`：NodeGraphQt 画布、参数面板、预览与自动/手动运行
+
+程序优先探测 `<programs-dir>\ImageMagick-7.1.1-Q16-HDRI`，设置 `MAGICK_HOME` 后验证 Wand DLL，同时使用该安装的 `magick.exe` 执行多帧 GIF 优化；若 Wand DLL 不可用但 CLI 可用，GIF 导出仍可正常工作。
+
+## 测试
+
+```bash
+uv run pytest -q
+```
+
+测试包含真实生成的视频、带透明 GIF、静态图片序列、裁剪/缩放、颜色处理、往复、ImageMagick GIF 导出、预设往返和 Qt 窗口/全部节点构造。
