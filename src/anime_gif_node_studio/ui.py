@@ -2,213 +2,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from NodeGraphQt import BaseNode, NodeBaseWidget, NodeGraph
+from NodeGraphQt import NodeGraph
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .backend import MediaBackend
 from .domain import MediaManifest, SequenceArtifact
-from .executors import execute_node
-from .nodes import CATEGORY_COLORS, DEFINITIONS_BY_KIND, NODE_DEFINITIONS, PORT_COLORS, NodeCategory, ParamDefinition
+from .node_base import ParameterPanel, SliderSpinBox, StudioNode
+from .nodes import (
+    NODE_CLASSES,
+    NODE_CLASSES_BY_KIND,
+    NODE_DEFINITIONS,
+    NodeCategory,
+)
 from .worker import ExecutionWorker
-
-
-STATUS_STYLE = {
-    "dirty": ("待运行", "#ffbd59", (125, 82, 24)),
-    "running": ("运行中", "#62b4ff", (38, 88, 133)),
-    "clean": ("完成", "#68df91", (31, 108, 62)),
-    "error": ("错误", "#ff6868", (135, 38, 45)),
-}
-NODE_HELP = {
-    "video_input": "选择单个视频文件，输出轻量格式化清单。媒体不会在连线上以内存帧传递。",
-    "image_sequence_input": "选择文件名末尾带连续数字的任意一帧，自动发现同前后缀图片并按数字排序。",
-    "gif_input": "选择单个 GIF。格式化时由 PyAV 解码为完整 RGBA PNG 帧。",
-    "trim": "按秒或帧编号限制范围，并设置恒定采样帧率。结束值 0 表示直到结尾。",
-    "crop": "用左、上、右、下百分比裁剪。必须满足左<右、上<下。",
-    "format": "真正解码并物化为磁盘 RGBA PNG 序列；分辨率百分比跟随此节点。",
-    "brightness": "调整序列亮度。0 为不变，负值变暗，正值变亮。",
-    "saturation": "调整颜色饱和度。-100 为灰度，0 为不变。",
-    "hue": "旋转色相，范围 -180° 到 180°。",
-    "color_balance": "分别缩放红、绿、蓝通道，同时保留 Alpha。",
-    "ping_pong": "把逆序帧附加到原序列，形成往复动画。",
-    "gif_export": "运行时先写入专用缓存 GIF 供预览；只有点击“导出到指定路径”才写用户文件。",
-    "png_export": "把上游 RGBA PNG 序列复制到所选文件夹。",
-}
-
-
-class SliderSpinBox(QtWidgets.QWidget):
-    valueChanged = QtCore.Signal(float)
-
-    def __init__(self, minimum: float, maximum: float, value: float, integer: bool = False, parent=None):
-        super().__init__(parent)
-        self.integer = integer
-        self.factor = 1 if integer else 10
-        layout = QtWidgets.QHBoxLayout(self); layout.setContentsMargins(0, 0, 0, 0)
-        self.slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
-        self.slider.setRange(round(minimum * self.factor), round(maximum * self.factor))
-        self.spin = QtWidgets.QSpinBox() if integer else QtWidgets.QDoubleSpinBox()
-        if not integer: self.spin.setDecimals(1)
-        self.spin.setRange(minimum, maximum); self.spin.setFixedWidth(72)
-        layout.addWidget(self.slider, 1); layout.addWidget(self.spin)
-        self.slider.valueChanged.connect(self._from_slider)
-        self.spin.valueChanged.connect(self._from_spin)
-        self.setValue(value)
-
-    def _from_slider(self, raw: int) -> None:
-        value = raw / self.factor
-        blocker = QtCore.QSignalBlocker(self.spin); self.spin.setValue(value); del blocker
-        self.valueChanged.emit(float(value))
-
-    def _from_spin(self, value: float) -> None:
-        blocker = QtCore.QSignalBlocker(self.slider); self.slider.setValue(round(value * self.factor)); del blocker
-        self.valueChanged.emit(float(value))
-
-    def value(self):
-        value = self.spin.value()
-        return int(value) if self.integer else float(value)
-
-    def setValue(self, value) -> None:
-        self.spin.setValue(value); self.slider.setValue(round(float(value) * self.factor))
-
-
-class FilePathWidget(QtWidgets.QWidget):
-    changed = QtCore.Signal(str)
-
-    def __init__(self, parameter: ParamDefinition, parent=None):
-        super().__init__(parent); self.parameter = parameter
-        layout = QtWidgets.QHBoxLayout(self); layout.setContentsMargins(0, 0, 0, 0)
-        self.edit = QtWidgets.QLineEdit()
-        self.button = QtWidgets.QPushButton(self)
-        self.button.setText("…")
-        self.button.setFixedWidth(30)
-        layout.addWidget(self.edit, 1)
-        layout.addWidget(self.button)
-        self.edit.editingFinished.connect(lambda: self.changed.emit(self.edit.text()))
-        self.button.clicked.connect(self.browse)
-
-    def browse(self) -> None:
-        kind = self.parameter.kind
-        if kind == "directory": value = QtWidgets.QFileDialog.getExistingDirectory(None, self.parameter.label, self.edit.text())
-        elif kind == "save_gif": value, _ = QtWidgets.QFileDialog.getSaveFileName(None, self.parameter.label, self.edit.text(), "GIF (*.gif)")
-        else:
-            filters = {"video": "视频 (*.mp4 *.mkv *.mov *.webm *.avi)", "gif": "GIF (*.gif)", "image": "图片 (*.png *.jpg *.jpeg *.webp *.bmp)"}
-            value, _ = QtWidgets.QFileDialog.getOpenFileName(None, self.parameter.label, self.edit.text(), filters.get(kind, "所有文件 (*)"))
-        if value: self.edit.setText(value); self.changed.emit(value)
-
-
-class ParameterPanel(QtWidgets.QWidget):
-    changed = QtCore.Signal(dict)
-    run_requested = QtCore.Signal()
-    export_requested = QtCore.Signal()
-
-    def __init__(self, definition, parent=None):
-        super().__init__(parent); self.definition = definition; self.widgets = {}
-        form = QtWidgets.QFormLayout(self)
-
-        for parameter in definition.params:
-            widget = self._make_widget(parameter)
-            self.widgets[parameter.name] = widget
-            form.addRow(parameter.label, widget)
-        self.preview = QtWidgets.QLabel("无预览")
-        self.preview.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        self.preview.setMinimumHeight(200)
-        self.preview.setStyleSheet("background:#14161a;border:1px solid #444")
-        self.run_button = QtWidgets.QToolButton(arrowType=QtCore.Qt.ArrowType.RightArrow)  # 手动运行按钮
-        self.export_button = QtWidgets.QPushButton(self)
-        self.export_button.setText("导出到指定路径")
-        self.export_button.setVisible(definition.kind == "gif_export")
-        self.status = QtWidgets.QToolButton()
-        # self.status.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-
-        line3 = QtWidgets.QHBoxLayout(self)
-        line3.addWidget(self.run_button)
-        line3.addWidget(self.status)
-        form.addRow(self.preview)
-        # form.addRow(self.run_button)
-        form.addRow(self.export_button)
-        form.addRow(line3)
-        # form.addRow(self.status)
-        self.run_button.clicked.connect(self.run_requested); self.export_button.clicked.connect(self.export_requested)
-        self.set_status("dirty")
-
-    def _make_widget(self, p):
-        if p.kind in {"video", "gif", "image", "directory", "save_gif"}:
-            w = FilePathWidget(p); w.edit.setText(str(p.default)); w.changed.connect(lambda _v: self.changed.emit(self.values())); return w
-        if p.kind == "choice":
-            w = QtWidgets.QComboBox(); w.addItems(p.choices); w.setCurrentText(str(p.default)); w.currentTextChanged.connect(lambda _v: self.changed.emit(self.values())); return w
-        if p.kind == "bool":
-            w = QtWidgets.QCheckBox(); w.setChecked(bool(p.default)); w.toggled.connect(lambda _v: self.changed.emit(self.values())); return w
-        if p.minimum is not None and p.maximum is not None:
-            w = SliderSpinBox(float(p.minimum), float(p.maximum), float(p.default), p.kind == "int"); w.valueChanged.connect(lambda _v: self.changed.emit(self.values())); return w
-        w = QtWidgets.QSpinBox() if p.kind == "int" else QtWidgets.QDoubleSpinBox(); w.setValue(p.default); w.valueChanged.connect(lambda _v: self.changed.emit(self.values())); return w
-
-    def values(self):
-        result = {}
-        for p in self.definition.params:
-            w = self.widgets[p.name]
-            if isinstance(w, FilePathWidget): result[p.name] = w.edit.text()
-            elif isinstance(w, QtWidgets.QComboBox): result[p.name] = w.currentText()
-            elif isinstance(w, QtWidgets.QCheckBox): result[p.name] = w.isChecked()
-            else: result[p.name] = w.value()
-        return result
-
-    def set_values(self, values):
-        for name, value in values.items():
-            w = self.widgets.get(name)
-            if isinstance(w, FilePathWidget): w.edit.setText(str(value))
-            elif isinstance(w, QtWidgets.QComboBox): w.setCurrentText(str(value))
-            elif isinstance(w, QtWidgets.QCheckBox): w.setChecked(bool(value))
-            elif w is not None: w.setValue(value)
-
-    def set_status(self, state, detail=""):
-        text, color, _ = STATUS_STYLE[state]
-        self.status.setText(text + (f" · {detail}" if detail else ""));
-        self.status.setStyleSheet(f"background:{color};color:ADR-0111;font-weight:bold")
-
-    def show_preview(self, path):
-        if not path: return
-        movie = QtGui.QMovie(str(path)) if str(path).lower().endswith(".gif") else None
-        if movie and movie.isValid(): self.preview.setMovie(movie); self._movie = movie; movie.start()
-        else:
-            pixmap = QtGui.QPixmap(str(path)); self.preview.setPixmap(pixmap.scaled(self.preview.size(), QtCore.Qt.AspectRatioMode.KeepAspectRatio, QtCore.Qt.TransformationMode.SmoothTransformation))
-
-
-class EmbeddedPanelWidget(NodeBaseWidget):
-    def __init__(self, definition, parent=None):
-        super().__init__(parent, name="node_parameters", label="")
-        self.panel = ParameterPanel(definition)
-        self.set_custom_widget(self.panel)
-
-    def get_value(self): return self.panel.values()
-    def set_value(self, value): self.panel.set_values(value or {})
-
-
-class StudioNode(BaseNode):
-    __identifier__ = "anime_gif"; NODE_NAME = "媒体节点"; KIND = ""
-    def __init__(self):
-        super().__init__(); self.definition = DEFINITIONS_BY_KIND[self.KIND]
-        # self.base_color = CATEGORY_COLORS[self.definition.category]  # 此处设定node背景颜色为属性色
-        # self.set_color(*self.base_color)
-        for port in self.definition.inputs: self.add_input(port.name, display_name=False, color=PORT_COLORS[port.type])
-        for port in self.definition.outputs: self.add_output(port.name, display_name=False, color=PORT_COLORS[port.type])
-        self.params = self.definition.default_params()
-        for name, value in self.params.items(): self.create_property(name, value)
-        self.embedded = EmbeddedPanelWidget(self.definition)
-        self.add_custom_widget(self.embedded)
-        self.embedded.setParentItem(self.view)
-        self.panel = self.embedded.panel; self.output_data = None; self.dirty = True; self.preview_output = None
-        self.set_status("dirty")
-
-    def set_status(self, state, detail=""):
-        self.panel.set_status(state, detail)
-        _, _, color = STATUS_STYLE[state]
-        # self.set_color(*color)  # 此处可设定node背景色
-
-
-def make_node_class(definition):
-    return type(f"{definition.kind.title().replace('_', '')}Node", (StudioNode,), {"NODE_NAME": definition.title, "KIND": definition.kind})
-
-
-NODE_CLASSES = tuple(make_node_class(d) for d in NODE_DEFINITIONS)
 
 
 class HelpWidget(QtWidgets.QWidget):
@@ -220,7 +26,7 @@ class HelpWidget(QtWidgets.QWidget):
         layout.addWidget(self.title); layout.addWidget(self.category); layout.addWidget(self.text, 1)
 
     def show_node(self, node):
-        self.title.setText(node.definition.title); self.category.setText(f"类型：{node.definition.category.value}"); self.text.setText(NODE_HELP.get(node.KIND, ""))
+        self.title.setText(node.definition.title); self.category.setText(f"类型：{node.definition.category.value}"); self.text.setText(node.HELP)
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -271,9 +77,11 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def create_node(self, kind):
         viewer = self.graph.viewer()
-        center = viewer.mapToScene(viewer.viewport().rect().topLeft()*0.8+viewer.viewport().rect().center()*0.2)  # 从视图左上方新建
-        node = self.graph.create_node(f"anime_gif.{kind.title().replace('_', '')}Node")
-        node.set_pos(center.x() , center.y())
+        center = viewer.mapToScene(viewer.viewport().rect().center())
+        node_class = NODE_CLASSES_BY_KIND[kind]
+        node = self.graph.create_node(f"{node_class.__identifier__}.{node_class.__name__}")
+        bounds = node.view.boundingRect()
+        node.set_pos(center.x() - bounds.width() / 2, center.y() - bounds.height() / 2)
         return node
 
     def _on_node_created(self, node):
@@ -338,14 +146,14 @@ class MainWindow(QtWidgets.QMainWindow):
             for nodes in current.connected_input_nodes().values():
                 for node in nodes:
                     upstream.append(("planned", node.id) if node.id in planned_ids else ("value", node.output_data))
-            plan.append((current.id, current.KIND, params, upstream))
+            plan.append((current.id, type(current), params, upstream))
         return plan
 
     def _execute_plan(self, plan):
         produced = {}
-        for node_id, kind, params, upstream in plan:
+        for node_id, node_class, params, upstream in plan:
             inputs = [produced[value] if source == "planned" else value for source, value in upstream]
-            produced[node_id] = execute_node(kind, inputs, params, self.backend)
+            produced[node_id] = node_class.execute(inputs, params, self.backend)
         return produced
 
     def _run_succeeded(self, request_id, result):
@@ -381,7 +189,7 @@ class MainWindow(QtWidgets.QMainWindow):
         upstream = [up.output_data for nodes in node.connected_input_nodes().values() for up in nodes]
         if not upstream or upstream[0] is None: self.run_to(node); return
         node.set_status("running", "正在导出"); params = dict(node.params)
-        self.active_request = (node.id, [node], node); self.worker.submit(node.id, lambda: execute_node("gif_export", list(upstream), params, self.backend))
+        self.active_request = (node.id, [node], node); self.worker.submit(node.id, lambda: type(node).execute(list(upstream), params, self.backend))
 
     def delete_selection(self):
         pipes = list(self.graph.selected_pipes())

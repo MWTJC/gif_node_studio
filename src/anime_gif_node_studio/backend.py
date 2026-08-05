@@ -27,6 +27,8 @@ class MediaBackend:
         output = self._job_dir("format")
         if manifest.kind is MediaKind.STATIC_SEQUENCE:
             source_frames = [(Image.open(path).convert("RGBA"), i / manifest.sample_fps) for i, path in enumerate(manifest.sources)]
+        elif manifest.kind is MediaKind.ANIMATED_IMAGE:
+            source_frames = self._decode_gif_imagemagick(manifest, output / "decoded")
         else:
             source_frames = self._decode_av(manifest)
         written: list[str] = []
@@ -50,6 +52,36 @@ class MediaBackend:
         if not written:
             raise ValueError("selected range produced no frames")
         return SequenceArtifact(tuple(written), manifest.sample_fps, width, height, True, str(output))
+
+    def _decode_gif_imagemagick(self, manifest: MediaManifest, output: Path) -> list[tuple[Image.Image, float]]:
+        """Coalesce every GIF frame with ImageMagick, retaining partial-frame animations."""
+        output.mkdir(parents=True, exist_ok=True)
+        source = manifest.sources[0]
+        pattern = output / "frame_%06d.png"
+        command = [
+            str(self.imagemagick.magick_executable),
+            str(source),
+            "-coalesce",
+            "-define", "png:color-type=6",
+            str(pattern),
+        ]
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if completed.returncode:
+            raise RuntimeError(completed.stderr.strip() or "ImageMagick GIF unpack failed")
+        paths = sorted(output.glob("frame_*.png"))
+        if not paths:
+            raise RuntimeError("ImageMagick GIF unpack produced no frames")
+
+        frames: list[tuple[Image.Image, float]] = []
+        for index, path in enumerate(paths):
+            with Image.open(path) as image:
+                frames.append((image.convert("RGBA").copy(), index / manifest.sample_fps))
+        return frames
 
     def _decode_av(self, manifest: MediaManifest) -> list[tuple[Image.Image, float]]:
         frames: list[tuple[Image.Image, float]] = []

@@ -6,7 +6,7 @@
 
 - 输入：视频、连续编号静态图片、GIF
 - 预格式化：时间/帧位截取（含恒定采样率）、百分比裁剪
-- 格式化：PyAV 解码、裁剪、缩放、RGBA PNG 序列化
+- 格式化：视频使用 PyAV 解码，GIF 使用 ImageMagick coalesce 完整解包，再裁剪、缩放并序列化为 RGBA PNG
 - 一般处理：亮度、饱和度、色相、RGB 色彩平衡、往复
 - 输出：GIF 合成与 PNG 序列输出
 
@@ -47,11 +47,14 @@ uv run python -m anime_gif_node_studio
 ## 架构
 
 - `domain.py`：不可变 `MediaManifest` 与磁盘序列 `SequenceArtifact`
-- `nodes.py`：统一描述节点 UI 参数、类别、端口类型；新增节点主要修改此目录和 executor
+- `node_base.py`：节点 class 的抽象基类，以及可复用的端口、参数和内嵌面板组件
+- `nodes.py`：每种节点一个独立 class；节点自身拥有稳定定义、帮助信息、UI 面板工厂与执行算法
 - `engine.py`：独立可测试的 DAG 脏状态与 run-to 执行语义
 - `backend.py`：PyAV 解码、RGBA PNG 工作流、颜色处理与 ImageMagick GIF 输出
-- `executors.py`：节点语义到后端调用的适配层
-- `ui.py`：NodeGraphQt 画布、参数面板、预览与自动/手动运行
+- `executors.py`：仅保留按稳定 `kind` 查找节点 class 的兼容适配器，不再包含算法分支
+- `ui.py`：NodeGraphQt 画布、图执行调度和窗口级交互；不再按节点类型生成布局或分派算法
+
+新增节点时，继承 `StudioNode`（或 `InputNode`、`ManifestNode`、`SequenceNode` 等族基类），在同一个 class 中声明 `DEFINITION`、`HELP` 与 `execute()`；只有布局确实特殊时才覆写 `create_panel()`。最后将 class 加入 `NODE_CLASSES`，其余目录和映射会自动生成。
 
 程序优先探测 `<programs-dir>\ImageMagick-7.1.1-Q16-HDRI`，设置 `MAGICK_HOME` 后验证 Wand DLL，同时使用该安装的 `magick.exe` 执行多帧 GIF 优化；若 Wand DLL 不可用但 CLI 可用，GIF 导出仍可正常工作。
 
