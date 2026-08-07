@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from NodeGraphQt import BaseNode, NodeBaseWidget
+from NodeGraphQt.qgraphics.node_base import NodeItem
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .backend import MediaBackend
@@ -331,6 +332,98 @@ class EmbeddedPanelWidget(NodeBaseWidget):
         self.panel.set_values(value or {})
 
 
+class StudioNodeItem(NodeItem):
+    """NodeGraphQt 图形项：修正两处 0.6.44 默认布局问题。
+
+    - 节点宽度由内容（端口/内嵌 widget）决定：标题只有在比整体内容更宽时
+      才撑大节点，而不是把标题宽度无条件累加进总宽（否则标题每多一个字，
+      节点就等宽变宽一点，尽管标题两侧还有大量空白）；
+    - 内嵌 widget 水平方向恒居中，即使节点只有输入或只有输出
+      （NodeGraphQt 默认把 widget 贴到无端口的一侧，造成视觉偏移）。
+
+    通过 ``StudioNode.__init__`` 的 ``qgraphics_item=`` 注入，属于
+    NodeGraphQt 官方的继承扩展点，不需要 monkeypatch。
+    """
+
+    def _calc_size_horizontal(self):
+        # width, height from node name text.
+        text_w = self._text_item.boundingRect().width()
+        text_h = self._text_item.boundingRect().height()
+
+        # width, height from node ports.
+        port_width = 0.0
+        p_input_text_width = 0.0
+        p_output_text_width = 0.0
+        p_input_height = 0.0
+        p_output_height = 0.0
+        for port, text in self._input_items.items():
+            if not port.isVisible():
+                continue
+            if not port_width:
+                port_width = port.boundingRect().width()
+            t_width = text.boundingRect().width()
+            if text.isVisible() and t_width > p_input_text_width:
+                p_input_text_width = text.boundingRect().width()
+            p_input_height += port.boundingRect().height()
+        for port, text in self._output_items.items():
+            if not port.isVisible():
+                continue
+            if not port_width:
+                port_width = port.boundingRect().width()
+            t_width = text.boundingRect().width()
+            if text.isVisible() and t_width > p_output_text_width:
+                p_output_text_width = text.boundingRect().width()
+            p_output_height += port.boundingRect().height()
+
+        port_text_width = p_input_text_width + p_output_text_width
+
+        # width, height from node embedded widgets.
+        widget_width = 0.0
+        widget_height = 0.0
+        for widget in self._widgets.values():
+            if not widget.isVisible():
+                continue
+            w_width = widget.boundingRect().width()
+            w_height = widget.boundingRect().height()
+            if w_width > widget_width:
+                widget_width = w_width
+            widget_height += w_height
+
+        side_padding = 0.0
+        if all([widget_width, p_input_text_width, p_output_text_width]):
+            port_text_width = max([p_input_text_width, p_output_text_width])
+            port_text_width *= 2
+        elif widget_width:
+            side_padding = 10
+
+        # 修复点：标题只在与“端口标签 + widget”整体比较时更宽才撑大节点。
+        # 原实现是 port_width + max(标题, 端口标签) + padding + widget_width，
+        # 标题宽度被无条件累加，导致节点宽随标题长度 1:1 增长。
+        content_width = port_text_width + widget_width
+        width = port_width + max([text_w, content_width]) + side_padding
+        height = max([text_h, p_input_height, p_output_height, widget_height])
+        if widget_height:
+            height += 4.0
+        height *= 1.05
+        return width, height
+
+    def _align_widgets_horizontal(self, v_offset):
+        if not self._widgets:
+            return
+        rect = self.boundingRect()
+        y = rect.y() + v_offset
+        for widget in self._widgets.values():
+            if not widget.isVisible():
+                continue
+            widget_rect = widget.boundingRect()
+            # 修复点：恒居中。原实现是 仅输出→贴左、仅输入→贴右、
+            # 两侧都有→居中，导致单侧端口节点的 widget 明显偏移。
+            x = rect.center().x() - (widget_rect.width() / 2)
+            widget.widget().setTitleAlign("center")
+            widget.setPos(x, y)
+            y += widget_rect.height()
+
+
 class StudioNode(BaseNode, ABC):
     """Base for one cohesive node type: declaration, UI factory and algorithm.
 
@@ -350,7 +443,7 @@ class StudioNode(BaseNode, ABC):
     }
 
     def __init__(self, definition: NodeDefinition, *, help: str = ""):
-        super().__init__()
+        super().__init__(qgraphics_item=StudioNodeItem)
         self.definition = definition
         self.help = help
         # NodeGraphQt registers and titles nodes from the class-level NODE_NAME;
