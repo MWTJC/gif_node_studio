@@ -6,7 +6,7 @@ from typing import Any
 import av
 from PIL import Image, ImageSequence
 
-from .domain import MediaManifest, SequenceArtifact
+from .domain import MediaKind, MediaManifest, SequenceArtifact
 
 VIDEO_EXTENSIONS = {
     ".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".flv",
@@ -76,6 +76,40 @@ def probe_gif(path: str | Path) -> dict[str, Any]:
             "帧时间": duration_text,
             "循环次数": image.info.get("loop", "未指定"),
         }
+
+
+def video_duration_seconds(path: str | Path) -> float | None:
+    """返回视频总时长（秒）；无法探测时返回 None。"""
+    try:
+        with av.open(Path(path)) as container:
+            duration = getattr(container, "duration", None)
+            if duration:
+                return duration / 1_000_000
+    except Exception:
+        return None
+    return None
+
+
+def source_frame_count(manifest: MediaManifest) -> int | None:
+    """返回源媒体的总帧数：序列=帧文件数，GIF=帧数，视频=流帧数或 时长×帧率；未知返回 None。"""
+    if manifest.kind is MediaKind.STATIC_SEQUENCE:
+        return len(manifest.sources)
+    first = Path(manifest.sources[0])
+    try:
+        if manifest.kind is MediaKind.ANIMATED_IMAGE:
+            with Image.open(first) as image:
+                return sum(1 for _ in ImageSequence.Iterator(image))
+        with av.open(str(first)) as container:
+            stream = container.streams.video[0]
+            if getattr(stream, "frames", None):
+                return int(stream.frames)
+            duration = getattr(container, "duration", None)
+            rate = stream.average_rate or stream.base_rate
+            if duration and rate and float(rate) > 0:
+                return max(1, round(duration / 1_000_000 * float(rate)))
+    except Exception:
+        return None
+    return None
 
 
 def describe_output(output: Any) -> dict[str, Any]:

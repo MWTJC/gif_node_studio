@@ -8,6 +8,7 @@ from PIL import Image
 
 from .backend import MediaBackend
 from .domain import CropSpec, MediaKind, MediaManifest, SequenceArtifact
+from .media_info import source_frame_count, video_duration_seconds
 from .node_base import (
     NodeCategory,
     NodeDefinition,
@@ -107,11 +108,11 @@ class TimeTrimNode(ManifestNode):
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
-                    P("start", "开始（秒）", "float", 0.0, 0),
-                    P("end", "结束（秒，0=末尾）", "float", 0.0, 0),
+                    P("start", "开始 %", "float", 0.0, 0, 100),
+                    P("end", "结束 %", "float", 100.0, 0, 100),
                 ),
             ),
-            help="按秒限制解码范围，仅支持视频输入。结束值 0 表示直到结尾。",
+            help="按源视频总时长的百分比截取解码范围，仅支持视频输入。",
         )
 
     @classmethod
@@ -119,19 +120,19 @@ class TimeTrimNode(ManifestNode):
         manifest = cls.manifest(inputs)
         if manifest.kind is not MediaKind.VIDEO:
             raise ValueError("时间截取仅支持视频输入，当前输入为不支持的类型")
-        start = float(params["start"])
-        end = float(params["end"])
+        duration = video_duration_seconds(manifest.sources[0])
+        if not duration:
+            raise ValueError("无法获取视频总时长，无法按百分比截取")
+        start = float(params["start"]) / 100.0 * duration
+        end = float(params["end"]) / 100.0 * duration
         if manifest.range_mode == "time":
             # 与前级时间截取合成（取交集），避免后级覆盖前级边界；
             # 若区间无交集，MediaManifest 校验会抛出清晰的错误。
             start = max(float(manifest.start) if manifest.start is not None else 0.0, start)
             upstream_end = float(manifest.end) if manifest.end is not None else float("inf")
-            own_end = end if end else float("inf")
-            end = min(upstream_end, own_end)
+            end = min(upstream_end, end)
             if end == float("inf"):
                 end = None
-        else:
-            end = end or None
         return replace(manifest, range_mode="time", start=start, end=end)
 
 
@@ -145,28 +146,27 @@ class FrameTrimNode(ManifestNode):
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
-                    P("start", "开始帧", "int", 0, 0),
-                    P("end", "结束帧（0=末尾）", "int", 0, 0),
+                    P("start", "开始 %", "float", 0.0, 0, 100),
+                    P("end", "结束 %", "float", 100.0, 0, 100),
                 ),
             ),
-            help="按帧编号限制范围，适用于视频、GIF 与静态图片序列。结束值 0 表示直到结尾。",
+            help="按源媒体总帧数的百分比截取范围，适用于视频、GIF 与静态图片序列。",
         )
 
     @classmethod
     def execute(cls, inputs, params, backend):
         manifest = cls.manifest(inputs)
-        start = int(params["start"])
-        end = int(params["end"])
+        total = source_frame_count(manifest)
+        if not total:
+            raise ValueError("无法确定源总帧数，无法按百分比截取")
+        start = round(float(params["start"]) / 100.0 * total)
+        end = round(float(params["end"]) / 100.0 * total)
         if manifest.range_mode == "frame":
             # 与前级帧位截取合成（取交集），避免后级覆盖前级边界。
             start = max(int(manifest.start) if manifest.start is not None else 0, start)
             upstream_end = int(manifest.end) if manifest.end is not None else None
-            if end and upstream_end is not None:
+            if upstream_end is not None:
                 end = min(end, upstream_end)
-            elif not end:
-                end = upstream_end
-        else:
-            end = end or None
         return replace(manifest, range_mode="frame", start=start, end=end)
 
 
@@ -348,6 +348,10 @@ class PingPongNode(SequenceNode):
             help="把逆序帧附加到原序列，形成往复动画。",
         )
 
+    def create_panel(self):
+        # 与格式化节点一致：可拖动滑条逐帧预览序列图片。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
     @classmethod
     def execute(cls, inputs, params, backend):
         return backend.ping_pong(cls.sequence(inputs))
@@ -374,7 +378,8 @@ class GifExportNode(SequenceNode):
         )
 
     def create_panel(self):
-        return ParameterPanel(self.definition, export_enabled=True)
+        # “输出 GIF”路径参数行紧贴在“导出到指定路径”按钮上方。
+        return ParameterPanel(self.definition, export_enabled=True, export_path_param="path")
 
     @classmethod
     def execute(cls, inputs, params, backend):

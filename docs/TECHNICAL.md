@@ -15,7 +15,7 @@
   - `domain.py` — 领域模型（`MediaManifest` / `SequenceArtifact` / `CropSpec`）。
   - `backend.py` — `MediaBackend`：首帧提取、裁剪预览、格式化解码、颜色处理、GIF/PNG 导出、缓存管理。
   - `imagemagick.py` — ImageMagick 探测（`magick` CLI 与 Wand 可用性）。
-  - `media_info.py` — 输出元数据描述（GIF 探测、视频探测、格式化显示）。
+  - `media_info.py` — 输出元数据描述（GIF 探测、视频探测、格式化显示）；截取换算用探测（`video_duration_seconds` / `source_frame_count`）。
   - `nodes.py` — 全部具体节点类 + 唯一注册表 `NODE_CLASSES` + 派生目录函数。
   - `node_base.py` — 领域无关 UI 基座：`StudioNode`、`StudioNodeItem`、`ParameterPanel`、`EmbeddedPanelWidget` 等。
   - `ui.py` — 主窗口、节点库、执行计划、预览/元数据绑定、预设存取。
@@ -128,9 +128,9 @@ bottom = self.top    + inner.bottom * (self.bottom - self.top)
   以 `manifest.preview`（若无则回退 `extract_first_frame`）为源，按自身裁剪参数生成处理示意图，
   并把结果写回 `manifest.preview`。因此「输入→裁剪→裁剪」时，第二个裁剪的预览基于第一个裁剪的预览（数据级累积）。
 
-### 5.3 格式化节点：帧滑动预览
+### 5.3 帧滑动预览（格式化 / 序列往复节点）
 
-- `FormatNode.create_panel()` 返回 `ParameterPanel(..., scrub_frames=True)`，
+- `FormatNode` 与 `PingPongNode.create_panel()` 返回 `ParameterPanel(..., scrub_frames=True)`，
   预览区下方有帧滑条 + 「帧 i/N」标签；无输出时禁用。
 - UI 在步骤成功/单节点成功后，若结果为 `SequenceArtifact`，
   调用 `panel.set_sequence_frames(result.frames)` 喂入帧路径；拖动滑条即时切换预览帧。
@@ -141,7 +141,7 @@ bottom = self.top    + inner.bottom * (self.bottom - self.top)
 node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] → MediaManifest.preview → MediaManifest.sources[0] → Path(.gif)
 ```
 
-- 预览显示统一按 `KeepAspectRatio` 缩放（视频首帧/序列帧/裁剪示意均**纵横比不变缩小显示**）。
+- 预览框固定为 **200×200（1:1）**，不随预览内容变化；显示内容大于预览框时保持纵横比缩小显示，小于等于预览框时原尺寸显示（`ParameterPanel._fit_preview_size`）。
 
 ---
 
@@ -161,7 +161,7 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 
 - `CropNode`：`effective = manifest.crop.compose(own)`，写入 `manifest.crop`；预览应用 `own`（叠加在已裁剪的预览图上），两者结果一致。
 - `TimeTrimNode` / `FrameTrimNode`：**同模式**链式合成取交集
-  （`start = max(上游, 自身)`；`end = min(上游, 自身)`，开放端视作无穷大/无界）；
+  （`start = max(上游, 自身)`；`end = min(上游, 自身)`；百分比参数在执行时先按源总时长/总帧数换算为绝对单位）；
   交集为空时由 `MediaManifest` 校验抛出清晰错误。
 - **跨模式**（时间截取 + 帧位截取混链）：当前模型只存一份 `(range_mode, start, end)`，
   语义上无法表达「时间窗内的帧号」，故**后者生效、边界被替换**（见 §11 已知限制）。
@@ -217,8 +217,12 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 1. UI 线程构建**纯执行计划**：`(node_id, 具体类, params, upstream 引用)`（`ui._execution_plan`）。
 2. `ExecutionWorker.submit_steps` 在工作线程按序执行 `具体类.execute(inputs, params, backend.for_node(node_id))`。
 3. 每步发出 `step_started` / `step_succeeded`，UI 线程立即应用产物、`show_preview`、`set_sequence_frames`、状态与耗时。
-4. 脏传播：参数/连线变化 → 下游全部 `dirty`；`run_to` 只跑脏祖先；`run_from` 跑脏链路；自动模式联动。
-5. 失败：`failed` 信号 + 状态置 `error`；不清除上次成功产物。
+4. 脏传播：参数/连线变化 → 下游全部 `dirty`；`run_to` 只跑脏祖先；`run_from` 跑脏链路。
+   - **手动运行**（节点面板 ▶ 按钮）：`run_to(node, clear_preview=True)`，提交前先清空执行链上各节点预览框；
+   - **自动模式**（工具栏「自动」）：仅执行到**用户当前调整的节点**为止（不再联动下游）；全局限频每秒最多 3 次（挂起队列 + 单次 QTimer）；节点报错时自动关闭自动模式并清空挂起请求；
+   - **手动启用自动模式时**：立即把全部脏节点的链末端排队执行（启动即开始自动运行）；
+   - **删除已连接节点时**：执行链中任何脏节点声明了输入端口却无连线则跳过本次自动运行（不报「节点无输入」），重新连线后自动恢复。
+5. 失败：`failed` 信号 + 状态置 `error`；不清除上次成功产物；自动模式下报错自动关闭自动模式。
 
 ---
 
@@ -234,6 +238,8 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 4. **清单携带预览图**：输入节点默认物化首帧 → `manifest.preview`，供下游裁剪示意与 UI 预览使用。
 5. **裁剪规格合成**：修复链式裁剪「预览正确、解码只应用最后一个」的不一致（§6）。
 6. **NodeGraphQt 显示修复**：`StudioNodeItem` 修正标题撑宽与单侧 widget 不居中（§7）。
+7. **端口类型校验与自动模式调整**：连线建立后按 `PortDefinition.type` 校验（MANIFEST/SEQUENCE），不符立即撤销连线并弹「非法连接」；执行计划构建时再次校验，端口类型不符直接以明确原因拒绝运行（兼容旧预设加载的非法连线）；预览框固定 1:1 只缩不放；自动模式改为执行到当前调整节点、3 次/秒限频、报错自动关闭。
+8. **截取百分比化与面板增强**：时间/帧位截取参数改为百分比 slider（0–100%），执行时按源总时长/总帧数换算为绝对秒/帧号（`video_duration_seconds` / `source_frame_count`），同模式链式合成仍取交集；序列往复节点增加帧滑条预览（同格式化）；gif 合成节点的「输出 GIF」路径参数行移到「导出到指定路径」按钮上方；自动模式手动启用时立即运行全部脏节点，删除已连接节点后自动跳过无输入节点、重新连线恢复。
 
 ---
 
@@ -245,7 +251,8 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
    如需即时适配，可在重命名路径主动调用 `node.view.draw_node()`（未实现）。
 3. **目录构建需 QApplication**：`_definitions_by_class()` 实例化全部节点类（约 57 ms），
    只能在 QApplication 存在时调用；无 GUI 的脚本场景需先建 Qt 应用。
-4. **旧预设不兼容**：`TrimNode`/`kind="trim"` 已移除；旧 `anime_gif.TrimNode` 预设需重建
+4. **旧预设不兼容**：`TrimNode`/`kind="trim"` 已移除；且截取节点参数已从秒/帧号改为百分比（0–100%），
+   旧预设中的 `start`/`end` 数值会被当作百分比重新解释，需重建
    （无迁移实现；如需兼容，可注册 `TrimNode` 别名类并映射到 `time_trim`）。
 5. **`engine.py` 未使用**：`ExecutionGraph`/`RuntimeNode` 无任何引用（历史遗留）。
    建议：删除，或作为框架无关引擎恢复用于无 GUI 测试/批处理。
@@ -280,16 +287,16 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
 | `video_input` | `VideoInputNode` | 输入 | → 格式化清单 | 首帧预览；元数据含总时长/帧率 |
 | `image_sequence_input` | `ImageSequenceInputNode` | 输入 | → 格式化清单 | 连续编号序列发现 |
 | `gif_input` | `GifInputNode` | 输入 | → 格式化清单 | 首帧预览 |
-| `time_trim` | `TimeTrimNode` | 预格式化 | 清单→清单 | 仅视频；秒；同模式合成 |
-| `frame_trim` | `FrameTrimNode` | 预格式化 | 清单→清单 | 帧号；同模式合成 |
+| `time_trim` | `TimeTrimNode` | 预格式化 | 清单→清单 | 仅视频；总时长百分比 slider；同模式合成 |
+| `frame_trim` | `FrameTrimNode` | 预格式化 | 清单→清单 | 总帧数百分比 slider；同模式合成 |
 | `crop` | `CropNode` | 预格式化 | 清单→清单 | 规格合成 + 预览链式处理 |
 | `format` | `FormatNode` | 格式化 | 清单→序列 | 分辨率% + 采样帧率；帧滑动预览 |
 | `brightness` | `BrightnessNode` | 一般处理 | 序列→序列 | 亮度 |
 | `saturation` | `SaturationNode` | 一般处理 | 序列→序列 | 饱和度 |
 | `hue` | `HueNode` | 一般处理 | 序列→序列 | 色相 |
 | `color_balance` | `ColorBalanceNode` | 一般处理 | 序列→序列 | RGB 通道缩放 |
-| `ping_pong` | `PingPongNode` | 一般处理 | 序列→序列 | 序列往复 |
-| `gif_export` | `GifExportNode` | 输出 | 序列→ | 预览缓存 + 显式导出 |
+| `ping_pong` | `PingPongNode` | 一般处理 | 序列→序列 | 序列往复；帧滑条预览 |
+| `gif_export` | `GifExportNode` | 输出 | 序列→ | 预览缓存 + 显式导出；路径参数在导出按钮上方 |
 | `png_export` | `PngExportNode` | 输出 | 序列→ | PNG 序列复制导出 |
 
-端口约定：`格式化清单`（MANIFEST，橙色）与 `序列图片`（SEQUENCE，蓝色），NodeGraphQt 按端口名匹配连线。
+端口约定：`格式化清单`（MANIFEST，橙色）与 `序列图片`（SEQUENCE，蓝色）。连线时按端口类型校验：不同类型端口拒绝连接并提示「非法连接：端口类型不符」；执行时同样校验，报错原因明确为端口类型不符。

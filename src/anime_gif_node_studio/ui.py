@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from NodeGraphQt import NodeGraph, BackdropNode
@@ -9,7 +10,7 @@ from PySide6.QtWidgets import QMenuBar
 from .backend import MediaBackend
 from .domain import MediaManifest, SequenceArtifact
 from .media_info import describe_output, display_metadata
-from .node_base import ParameterPanel, SliderSpinBox, StudioNode
+from .node_base import ParameterPanel, PortType, SliderSpinBox, StudioNode
 from .nodes import NODE_CLASSES, NodeCategory, node_class_by_kind, node_definitions
 from .worker import ExecutionWorker, TimedResult
 
@@ -32,11 +33,19 @@ class HelpWidget(QtWidgets.QWidget):
 
 
 class MainWindow(QtWidgets.QMainWindow):
+    # 自动模式全局执行限频：每秒最多 3 次（防止拖动参数时频繁重算）。
+    AUTO_MIN_INTERVAL = 1.0 / 3.0
+
     def __init__(self, workspace=None):
         super().__init__(); self.setWindowTitle("Anime GIF Node Studio")
         self.backend = MediaBackend(workspace or Path.home() / ".anime-gif-node-studio" / "cache")
         self.backend.clear_workspace()
         self.worker = ExecutionWorker(self); self.active_request = None; self.active_revisions = {}; self.operation_elapsed = {}; self.auto_mode = False
+        self._auto_pending: list[StudioNode] = []
+        self._auto_last_run = 0.0
+        self._auto_timer = QtCore.QTimer(self)
+        self._auto_timer.setSingleShot(True)
+        self._auto_timer.timeout.connect(self._flush_auto_run)
         self.node_context_command_names = []
         self.graph = NodeGraph()
         # set up context menu for the node graph.
@@ -58,7 +67,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._build_context_menus()
         self.graph.node_created.connect(self._on_node_created)
         self.graph.node_selected.connect(self._on_selected)
-        self.graph.port_connected.connect(self._on_connection_changed)
+        self.graph.port_connected.connect(self._on_port_connected)
         self.graph.port_disconnected.connect(self._on_connection_changed)
         self.worker.succeeded.connect(self._run_succeeded)
         self.worker.failed.connect(self._run_failed)
@@ -94,7 +103,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.auto_action = toolbar.addAction("自动")
         self.auto_action.setCheckable(True)
-        self.auto_action.toggled.connect(lambda v: setattr(self, "auto_mode", v))
+        self.auto_action.toggled.connect(self._on_auto_toggled)
         toolbar.addAction("保存", self.save_preset)
         toolbar.addAction("读取", self.load_preset)
         toolbar.addAction("删除", self.delete_selection)
@@ -125,7 +134,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self.panels[node.id] = node.panel
         node.panel.changed.connect(lambda values, n=node: self._params_changed(n, values))
-        node.panel.run_requested.connect(lambda n=node: self.run_to(n))
+        node.panel.run_requested.connect(lambda n=node: self.run_to(n, clear_preview=True))
         node.panel.export_requested.connect(lambda n=node: self.export_gif(n))
 
     def _on_selected(self, node):
@@ -136,7 +145,7 @@ class MainWindow(QtWidgets.QMainWindow):
         node.params = values
         for name, value in values.items(): node.set_property(name, value)
         self._mark_dirty(node)
-        if self.auto_mode: self.run_from(node)
+        if self.auto_mode: self._request_auto_run(node)
 
     def _downstream(self, node):
         result, queue = [], [node]
@@ -153,9 +162,86 @@ class MainWindow(QtWidgets.QMainWindow):
             current.dirty = True
             current.set_status("dirty")
 
+    def _on_port_connected(self, input_port, output_port):
+        """连线建立后立即校验端口类型：不符则撤销连线并提示非法连接。"""
+        mismatch = self._connection_type_mismatch(input_port, output_port)
+        if mismatch is not None:
+            try:
+                input_port.disconnect_from(output_port, push_undo=False, emit_signal=False)
+            except Exception:
+                pass
+            QtWidgets.QMessageBox.warning(self, "非法连接", mismatch)
+            return
+        self._on_connection_changed(input_port, output_port)
+
     def _on_connection_changed(self, input_port, _output_port):
         target = input_port.node(); self._mark_dirty(target)
-        if self.auto_mode: self.run_from(target)
+        if self.auto_mode: self._request_auto_run(target)
+
+    def _on_auto_toggled(self, enabled: bool) -> None:
+        self.auto_mode = enabled
+        if not enabled:
+            self._auto_pending.clear()
+            self._auto_timer.stop()
+        else:
+            # 手动启用自动模式时，立即开始自动运行：把全部脏节点的链末端排队。
+            self._queue_dirty_runs()
+
+    def _queue_dirty_runs(self) -> None:
+        dirty = {n for n in self.graph.all_nodes() if isinstance(n, StudioNode) and n.dirty}
+        sinks = [
+            n for n in dirty
+            if not any(d in dirty for d in self._downstream(n) if d is not n)
+        ]
+        for sink in sinks:
+            self._request_auto_run(sink)
+
+    def _request_auto_run(self, node) -> None:
+        """自动模式运行请求：合并为待执行节点队列，按全局限频稍后执行。"""
+        if not self.auto_mode:
+            return
+        if node not in self._auto_pending:
+            self._auto_pending.append(node)
+        self._auto_timer.start(round(self.AUTO_MIN_INTERVAL * 1000))
+
+    def _arm_next_auto(self) -> None:
+        if self._auto_pending:
+            self._auto_timer.start(round(self.AUTO_MIN_INTERVAL * 1000))
+
+    def _auto_can_run(self, node) -> bool:
+        """自动模式下可运行判定：执行链中任何脏节点声明了输入端口却无连线则跳过
+        （例如其上游节点被删除），避免自动运行误报“节点无输入”。"""
+        for current in self._ancestors(node):
+            if not current.dirty:
+                continue
+            if current.definition.inputs and not any(p.connected_ports() for p in current.input_ports()):
+                return False
+        return True
+
+    def _flush_auto_run(self) -> None:
+        """限频执行挂起的自动模式运行；仅重算到当前调整的节点为止。"""
+        if not self.auto_mode:
+            self._auto_pending.clear()
+            return
+        if not self._auto_pending:
+            return
+        if self.worker.busy:
+            self._auto_timer.start(60)
+            return
+        node = self._auto_pending[0]
+        if not self._auto_can_run(node):
+            # 输入已断开：跳过本次自动运行，等待重新连线后再触发。
+            self._auto_pending.pop(0)
+            self._arm_next_auto()
+            return
+        wait = self._auto_last_run + self.AUTO_MIN_INTERVAL - time.monotonic()
+        if wait > 0:
+            self._auto_timer.start(round(wait * 1000) + 1)
+            return
+        self._auto_last_run = time.monotonic()
+        self._auto_pending.pop(0)
+        self._arm_next_auto()
+        self.run_to(node)
 
     def _ancestors(self, node):
         order, seen = [], set()
@@ -167,21 +253,29 @@ class MainWindow(QtWidgets.QMainWindow):
             order.append(current)
         visit(node); return order
 
-    def run_to(self, node):
+    def run_to(self, node, *, clear_preview: bool = False):
         if self.worker.busy: self.statusBar().showMessage("已有任务运行中"); return
         order = [current for current in self._ancestors(node) if current.dirty]
         if not order: node.panel.show_preview(self.preview_path_for_node(node)); return
         request_id = node.id
-        plan = self._execution_plan(order, preview_target=node if node.KIND == "gif_export" else None)
+        try:
+            plan = self._execution_plan(order, preview_target=node if node.KIND == "gif_export" else None)
+        except ValueError as exc:
+            self.statusBar().showMessage(f"无法运行：{exc}")
+            if self.auto_mode:
+                # 计划校验失败（如端口类型不符）同样视为报错，自动关闭自动模式。
+                self.auto_action.setChecked(False)
+            QtWidgets.QMessageBox.critical(self, "无法运行", str(exc))
+            return
+        if clear_preview:
+            # 手动点击运行时先清空预览框，避免旧结果在执行期间残留。
+            for current in order:
+                current.panel.release_preview()
         self.active_request = (request_id, order, node)
         self.active_revisions = {current.id: current.revision for current in order}
         for current in order:
             current.set_status("running" if current is order[0] else "dirty", "排队" if current is not order[0] else "")
         self.worker.submit_steps(request_id, plan, self._execute_step)
-
-    def run_from(self, node):
-        targets = self._downstream(node)
-        if targets: self.run_to(targets[-1])
 
     def _execution_plan(self, order, preview_target=None):
         planned_ids = {node.id for node in order}
@@ -190,11 +284,60 @@ class MainWindow(QtWidgets.QMainWindow):
             params = dict(current.params)
             if current is preview_target: params["path"] = str(self.preview_export_path(current))
             upstream = []
-            for nodes in current.connected_input_nodes().values():
-                for node in nodes:
+            for input_port in current.input_ports():
+                for output_port in input_port.connected_ports():
+                    mismatch = self._connection_type_mismatch(input_port, output_port)
+                    if mismatch is not None:
+                        raise ValueError(mismatch)
+                    node = output_port.node()
                     upstream.append(("planned", node.id) if node.id in planned_ids else ("value", node.output_data))
             plan.append((current.id, type(current), params, upstream))
         return plan
+
+    # --- 端口类型校验 ---
+
+    @staticmethod
+    def _port_type_of(node, port_name: str, *, is_input: bool):
+        if not isinstance(node, StudioNode):
+            return None
+        ports = node.definition.inputs if is_input else node.definition.outputs
+        for port in ports:
+            if port.name == port_name:
+                return port.type
+        return None
+
+    @staticmethod
+    def _port_type_label(port_type) -> str:
+        return {
+            PortType.MANIFEST: "格式化清单",
+            PortType.SEQUENCE: "序列图片",
+        }.get(port_type, str(port_type))
+
+    def _connection_type_mismatch(self, input_port, output_port):
+        """返回端口类型不符的描述；类型匹配时返回 None。"""
+        expected = self._port_type_of(input_port.node(), input_port.name(), is_input=True)
+        actual = self._port_type_of(output_port.node(), output_port.name(), is_input=False)
+        if expected is None or actual is None or expected == actual:
+            return None
+        return (
+            "非法连接：{out_name} -> {in_name}"
+        ).format(
+            target=input_port.node().NODE_NAME,
+            in_name=input_port.name(),
+            expected=self._port_type_label(expected),
+            source=output_port.node().NODE_NAME,
+            out_name=output_port.name(),
+            actual=self._port_type_label(actual),
+        )
+
+    def _node_input_mismatch(self, node):
+        """检查节点全部输入连线的端口类型；返回首个不符描述或 None。"""
+        for input_port in node.input_ports():
+            for output_port in input_port.connected_ports():
+                mismatch = self._connection_type_mismatch(input_port, output_port)
+                if mismatch is not None:
+                    return mismatch
+        return None
 
     def _execute_step(self, step, produced):
         node_id, node_class, params, upstream = step
@@ -257,7 +400,12 @@ class MainWindow(QtWidgets.QMainWindow):
                     current.set_status("error", message[:0])  # 改为不显示具体报错信息
                 break
         self.active_request = None; self.active_revisions = {}
-        self.statusBar().showMessage(f"运行失败：{message}")
+        if self.auto_mode:
+            # 自动模式下遇节点报错自动关闭自动模式，避免错误状态下的连续重算。
+            self.auto_action.setChecked(False)
+            self.statusBar().showMessage(f"运行失败，自动模式已关闭：{message}")
+        else:
+            self.statusBar().showMessage(f"运行失败：{message}")
         QtWidgets.QMessageBox.critical(self, "节点运行失败", message)
 
     def preview_export_path(self, node): return self.backend.for_node(node.id).workspace / "preview.gif"
@@ -273,6 +421,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def export_gif(self, node):
         if node.KIND != "gif_export" or not node.params.get("path"): QtWidgets.QMessageBox.information(self, "指定导出路径", "请先在节点中选择 GIF 输出路径。"); return
+        mismatch = self._node_input_mismatch(node)
+        if mismatch is not None:
+            QtWidgets.QMessageBox.critical(self, "无法导出", mismatch)
+            return
         upstream = [up.output_data for nodes in node.connected_input_nodes().values() for up in nodes]
         if not upstream or upstream[0] is None: self.run_to(node); return
         node.set_status("running", "正在导出"); params = dict(node.params)

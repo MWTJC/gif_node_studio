@@ -144,8 +144,7 @@ class ParameterPanel(QtWidgets.QWidget):
     export_requested = QtCore.Signal()
     geometry_changed = QtCore.Signal()
 
-    PREVIEW_MAX_WIDTH = 200
-    PREVIEW_MAX_HEIGHT = 200
+    PREVIEW_SIZE = 200  # 固定预览框边长（1:1），不随预览内容变化
     STATUS_STYLE = {
         "dirty": ("待运行", "#ffbd59", (125, 82, 24)),
         "running": ("运行", "#62b4ff", (38, 88, 133)),
@@ -153,7 +152,7 @@ class ParameterPanel(QtWidgets.QWidget):
         "error": ("错误", "#ff6868", (135, 38, 45)),
     }
 
-    def __init__(self, definition: NodeDefinition, parent=None, *, export_enabled: bool = False, scrub_frames: bool = False):
+    def __init__(self, definition: NodeDefinition, parent=None, *, export_enabled: bool = False, scrub_frames: bool = False, export_path_param: str | None = None):
         super().__init__(parent)
         self.definition = definition
         self.widgets: dict[str, QtWidgets.QWidget] = {}
@@ -162,12 +161,14 @@ class ParameterPanel(QtWidgets.QWidget):
         form = QtWidgets.QFormLayout(self)
         form.setContentsMargins(8, 8, 8, 8)
         for parameter in definition.params:
+            if parameter.name == export_path_param:
+                continue  # 该参数行延后到“导出到指定路径”按钮上方
             widget = self.make_parameter_widget(parameter)
             self.widgets[parameter.name] = widget
             form.addRow(parameter.label, widget)
         self.preview = QtWidgets.QLabel("无预览")
         self.preview.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        self.preview.setFixedSize(200, 200)
+        self.preview.setFixedSize(self.PREVIEW_SIZE, self.PREVIEW_SIZE)
         self.preview.setStyleSheet("background:#14161a;border:1px solid #444")
         if scrub_frames:
             self.frame_slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
@@ -189,6 +190,11 @@ class ParameterPanel(QtWidgets.QWidget):
         actions.addWidget(self.run_button)
         actions.addWidget(self.status)
         form.addRow(self.preview)
+        if export_path_param:
+            parameter = next(p for p in definition.params if p.name == export_path_param)
+            widget = self.make_parameter_widget(parameter)
+            self.widgets[parameter.name] = widget
+            form.addRow(parameter.label, widget)
         form.addRow(self.export_button)
         form.addRow(actions)
         form.addRow(self.node_info)
@@ -296,7 +302,7 @@ class ParameterPanel(QtWidgets.QWidget):
         movie = QtGui.QMovie(str(path)) if str(path).lower().endswith(".gif") else None
         if movie and movie.isValid():
             movie.jumpToFrame(0)
-            self._resize_preview(movie.currentPixmap().size())
+            movie.setScaledSize(self._fit_preview_size(movie.currentPixmap().size()))
             self.preview.setMovie(movie)
             self._movie = movie
             movie.start()
@@ -304,9 +310,8 @@ class ParameterPanel(QtWidgets.QWidget):
             pixmap = QtGui.QPixmap(str(path))
             if pixmap.isNull():
                 return
-            self._resize_preview(pixmap.size())
             self.preview.setPixmap(pixmap.scaled(
-                self.preview.size(),
+                self._fit_preview_size(pixmap.size()),
                 QtCore.Qt.AspectRatioMode.KeepAspectRatio,
                 QtCore.Qt.TransformationMode.SmoothTransformation,
             ))
@@ -323,17 +328,20 @@ class ParameterPanel(QtWidgets.QWidget):
         self.preview.clear()
         self.preview.setText("无预览")
 
-    def _resize_preview(self, source_size: QtCore.QSize) -> None:
+    def _fit_preview_size(self, source_size: QtCore.QSize) -> QtCore.QSize:
+        """预览内容适配固定预览框：大于框则按纵横比缩小，否则原尺寸显示。"""
         if source_size.isEmpty():
-            return
-        fitted = source_size.scaled(
-            self.PREVIEW_MAX_WIDTH,
-            self.PREVIEW_MAX_HEIGHT,
+            return source_size
+        if (
+            source_size.width() <= self.PREVIEW_SIZE
+            and source_size.height() <= self.PREVIEW_SIZE
+        ):
+            return source_size
+        return source_size.scaled(
+            self.PREVIEW_SIZE,
+            self.PREVIEW_SIZE,
             QtCore.Qt.AspectRatioMode.KeepAspectRatio,
         )
-        self.preview.setFixedSize(fitted.expandedTo(QtCore.QSize(1, 1)))
-        self.adjustSize()
-        self.geometry_changed.emit()
 
 
 class EmbeddedPanelWidget(NodeBaseWidget):
