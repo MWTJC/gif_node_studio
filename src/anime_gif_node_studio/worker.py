@@ -20,6 +20,7 @@ class _Runner(QtCore.QObject):
     step_started = QtCore.Signal(str, str)
     step_succeeded = QtCore.Signal(str, str, object)
     operation_timing = QtCore.Signal(str, float)
+    progress = QtCore.Signal(str, object, str)
     execute = QtCore.Signal(str, object)
     execute_steps = QtCore.Signal(str, object, object)
 
@@ -32,7 +33,11 @@ class _Runner(QtCore.QObject):
     def _run(self, request_id: str, operation: Callable[[], Any]) -> None:
         try:
             started_at = time.perf_counter()
-            result = operation()
+
+            def report(fraction: float | None, label: str) -> None:
+                self.progress.emit(request_id, fraction, label)
+
+            result = operation(report)
             self.operation_timing.emit(request_id, time.perf_counter() - started_at)
             self.succeeded.emit(request_id, result)
         except Exception as exc:
@@ -52,7 +57,11 @@ class _Runner(QtCore.QObject):
                 node_id = step[0]
                 self.step_started.emit(request_id, node_id)
                 started_at = time.perf_counter()
-                result = operation(step, produced)
+
+                def report(fraction: float | None, label: str) -> None:
+                    self.progress.emit(request_id, fraction, label)
+
+                result = operation(step, produced, report)
                 produced[node_id] = result
                 self.step_succeeded.emit(request_id, node_id, TimedResult(result, time.perf_counter() - started_at))
             self.succeeded.emit(request_id, produced)
@@ -68,6 +77,7 @@ class ExecutionWorker(QtCore.QObject):
     step_started = QtCore.Signal(str, str)
     step_succeeded = QtCore.Signal(str, str, object)
     operation_timing = QtCore.Signal(str, float)
+    progress = QtCore.Signal(str, object, str)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -80,6 +90,7 @@ class ExecutionWorker(QtCore.QObject):
         self._runner.step_started.connect(self.step_started)
         self._runner.step_succeeded.connect(self.step_succeeded)
         self._runner.operation_timing.connect(self.operation_timing)
+        self._runner.progress.connect(self.progress)
         self._thread.start()
 
     @property

@@ -75,12 +75,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.worker.step_started.connect(self._step_started)
         self.worker.step_succeeded.connect(self._step_succeeded)
         self.worker.operation_timing.connect(lambda request_id, elapsed: self.operation_elapsed.__setitem__(request_id, elapsed))
+        self.worker.progress.connect(self._on_progress)
         self.statusBar().showMessage(f"临时工作区：{self.backend.workspace}")
 
     def _build_node_library(self):
         self.node_library_dock = QtWidgets.QDockWidget("节点库", self)
         self.node_library_dock.setFeatures(QtWidgets.QDockWidget.DockWidgetFeature.NoDockWidgetFeatures)
-        self.node_library_dock.setFixedWidth(180)
+        self.node_library_dock.setFixedWidth(280)
         container = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(container)
         for category in NodeCategory:
@@ -92,8 +93,45 @@ class MainWindow(QtWidgets.QMainWindow):
                 button.clicked.connect(lambda _checked=False, kind=definition.kind: self.create_node(kind))
                 group.addWidget(button)
             layout.addWidget(box)
-        layout.addStretch(); scroll = QtWidgets.QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(container); self.node_library_dock.setWidget(scroll)
+        layout.addStretch()
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(container)
+        # 共用进度条：运行行为决定了同一时刻只会执行一个节点，因此节点库底部只需一根进度条即可反映全部节点的执行进度。
+        self.progress_bar = QtWidgets.QProgressBar()
+        self.progress_bar.setTextVisible(True)
+        self.progress_bar.setFormat("%p%")
+        self.progress_bar.setVisible(False)
+        outer = QtWidgets.QWidget()
+        outer_layout = QtWidgets.QVBoxLayout(outer)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.addWidget(scroll, 1)
+        outer_layout.addWidget(self.progress_bar)
+        self.node_library_dock.setWidget(outer)
         self.addDockWidget(QtCore.Qt.DockWidgetArea.LeftDockWidgetArea, self.node_library_dock)
+
+    # --- 执行进度（左侧节点库底部共用进度条） ---
+
+    def _on_progress(self, request_id, fraction, label):
+        """fraction 为 None 时显示不确定进度（仅文本）。"""
+        if fraction is None:
+            self.progress_bar.setRange(0, 0)
+            self.progress_bar.setFormat(label or "处理中…")
+        else:
+            self.progress_bar.setRange(0, 100)
+            self.progress_bar.setValue(round(max(0.0, min(1.0, fraction)) * 100))
+            self.progress_bar.setFormat(f"{label or '处理中'} %p%")
+        self.progress_bar.setVisible(True)
+
+    def _show_progress_indeterminate(self, label="运行中…"):
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.setFormat(label)
+        self.progress_bar.setVisible(True)
+
+    def _hide_progress(self):
+        self.progress_bar.setVisible(False)
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
 
     def _build_toolbar(self):
         toolbar = self.addToolBar("方案与运行")
@@ -339,10 +377,10 @@ class MainWindow(QtWidgets.QMainWindow):
                     return mismatch
         return None
 
-    def _execute_step(self, step, produced):
+    def _execute_step(self, step, produced, progress):
         node_id, node_class, params, upstream = step
         inputs = [produced[value] if source == "planned" else value for source, value in upstream]
-        return node_class.execute(inputs, params, self.backend.for_node(node_id))
+        return node_class.execute(inputs, params, self.backend.for_node(node_id, progress_callback=progress))
 
     def _active_node(self, request_id, node_id):
         if not self.active_request or request_id != self.active_request[0]: return None
@@ -352,6 +390,7 @@ class MainWindow(QtWidgets.QMainWindow):
         current = self._active_node(request_id, node_id)
         if current is not None and current.revision == self.active_revisions.get(node_id):
             current.set_status("running")
+        self._show_progress_indeterminate()
 
     def _step_succeeded(self, request_id, node_id, timed_result):
         current = self._active_node(request_id, node_id)
@@ -391,6 +430,7 @@ class MainWindow(QtWidgets.QMainWindow):
             order[0].panel.show_runtime_info(order[0].last_elapsed_seconds, self.backend.for_node(order[0].id).cache_size())
             if order[0] in self.graph.selected_nodes(): self.help.show_node(order[0])
         self.active_request = None; self.active_revisions = {}; self.statusBar().showMessage("节点运行完成")
+        self._hide_progress()
 
     def _run_failed(self, request_id, message):
         if self.active_request and request_id == self.active_request[0]:
@@ -400,6 +440,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     current.set_status("error", message[:0])  # 改为不显示具体报错信息
                 break
         self.active_request = None; self.active_revisions = {}
+        self._hide_progress()
         if self.auto_mode:
             # 自动模式下遇节点报错自动关闭自动模式，避免错误状态下的连续重算。
             self.auto_action.setChecked(False)
@@ -428,7 +469,13 @@ class MainWindow(QtWidgets.QMainWindow):
         upstream = [up.output_data for nodes in node.connected_input_nodes().values() for up in nodes]
         if not upstream or upstream[0] is None: self.run_to(node); return
         node.set_status("running", "正在导出"); params = dict(node.params)
-        self.active_request = (node.id, [node], node); self.active_revisions = {node.id: node.revision}; self.worker.submit(node.id, lambda: type(node).execute(list(upstream), params, self.backend))
+        self.active_request = (node.id, [node], node); self.active_revisions = {node.id: node.revision}
+        self.worker.submit(
+            node.id,
+            lambda progress: type(node).execute(
+                list(upstream), params, self.backend.for_node(node.id, progress_callback=progress)
+            ),
+        )
 
     def delete_selection(self):
         if self.worker.busy: self.statusBar().showMessage("节点运行中，暂不能删除"); return

@@ -1,33 +1,126 @@
 from __future__ import annotations
 
+import ctypes
+import io
 import shutil
-import subprocess
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 import av
 from PIL import Image, ImageEnhance
 
 from .domain import CropSpec, MediaKind, MediaManifest, SequenceArtifact
-from .imagemagick import configure_imagemagick
+from .imagemagick import ImageMagickRuntime, configure_imagemagick, require_wand
+
+ProgressReporter = Callable[[float | None, str], None]
+
+
+# ---------------------------------------------------------------------------
+# Wand 进度监视器
+#
+# MagickSetImageProgressMonitor 实测有效：MagickCore 在长操作（quantize /
+# coalesce / optimize_layers / resize 等）期间按行/块回调，文本形如
+# "Classify/Image/xxx.png"。事件可能极密集（每行一次），内部按 1% 步长节流。
+# coalesce() / optimize_layers() 会以新 MagickWand 替换原指针，替换后需重新安装。
+# ---------------------------------------------------------------------------
+
+_WAND_PROGRESS_CB = ctypes.CFUNCTYPE(
+    ctypes.c_int, ctypes.c_char_p, ctypes.c_int64, ctypes.c_uint64, ctypes.c_void_p
+)
+
+
+def _install_wand_monitor(wand, emit: ProgressReporter) -> _WAND_PROGRESS_CB:
+    """为 wand 安装进度监视器；返回句柄，调用方必须保持引用直到操作结束。"""
+    from wand.api import library
+
+    last = [0.0]
+
+    def _cb(text, offset, extent, _client_data):
+        if extent and extent > 0:
+            fraction = offset / extent
+            if fraction - last[0] >= 0.01 or fraction >= 1.0:
+                last[0] = fraction
+                label = text.decode("utf-8", "replace") if text else ""
+                emit(min(1.0, fraction), label)
+        return 1  # MagickTrue：继续执行
+
+    callback = _WAND_PROGRESS_CB(_cb)
+    library.MagickSetImageProgressMonitor.argtypes = [
+        ctypes.c_void_p,
+        _WAND_PROGRESS_CB,
+        ctypes.c_void_p,
+    ]
+    library.MagickSetImageProgressMonitor.restype = ctypes.c_int
+    library.MagickSetImageProgressMonitor(ctypes.c_void_p(wand), callback, None)
+    return callback
+
+
+def _wand_quantize_all(wand, number_colors: int, dither_index: int) -> None:
+    """对整个图像序列做共享调色板量化（等价 CLI 的 `-colors`）。
+
+    wand 高层 `Image.quantize` 只作用于当前帧；`MagickQuantizeImages` 才对
+    列表内全部帧建立统一调色板，避免逐帧独立调色板导致的闪烁/偏色。
+    """
+    from wand.api import library
+
+    library.MagickQuantizeImages.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+        ctypes.c_int,
+        ctypes.c_size_t,
+        ctypes.c_int,
+        ctypes.c_int,
+    ]
+    library.MagickQuantizeImages.restype = ctypes.c_int
+    result = library.MagickQuantizeImages(
+        ctypes.c_void_p(wand),
+        number_colors,
+        23,  # ColorspaceType.sRGB（wand COLORSPACE_TYPES 索引）
+        0,  # treedepth：由 ImageMagick 自行确定
+        dither_index,
+        0,  # measure_error
+    )
+    if not result:
+        raise RuntimeError("ImageMagick 共享调色板量化失败")
 
 
 class MediaBackend:
-    def __init__(self, workspace: str | Path, root_workspace: str | Path | None = None, imagemagick=None):
+    def __init__(
+        self,
+        workspace: str | Path,
+        root_workspace: str | Path | None = None,
+        imagemagick: ImageMagickRuntime | None = None,
+        progress_callback: ProgressReporter | None = None,
+    ):
         self.workspace = Path(workspace)
         self.root_workspace = Path(root_workspace) if root_workspace is not None else self.workspace
         self.workspace.mkdir(parents=True, exist_ok=True)
         self.imagemagick = imagemagick or configure_imagemagick()
+        self.progress_callback = progress_callback
 
-    def for_node(self, node_id: str) -> "MediaBackend":
+    def for_node(self, node_id: str, progress_callback: ProgressReporter | None = None) -> "MediaBackend":
         safe_id = "".join(character if character.isalnum() or character in "-_" else "_" for character in node_id)
-        return MediaBackend(self.root_workspace / "nodes" / safe_id, self.root_workspace, self.imagemagick)
+        return MediaBackend(
+            self.root_workspace / "nodes" / safe_id,
+            self.root_workspace,
+            self.imagemagick,
+            progress_callback if progress_callback is not None else self.progress_callback,
+        )
+
+    def _progress(self, fraction: float | None, label: str) -> None:
+        if self.progress_callback:
+            self.progress_callback(fraction, label)
 
     def _job_dir(self, prefix: str) -> Path:
         path = self.workspace / f"{prefix}_{uuid.uuid4().hex[:10]}"
         path.mkdir(parents=True)
         return path
+
+    # ------------------------------------------------------------------
+    # 预览
+    # ------------------------------------------------------------------
 
     def extract_first_frame(self, manifest: MediaManifest) -> str:
         """Return a representative first-frame image path for the manifest.
@@ -73,85 +166,178 @@ class MediaBackend:
             cropped.save(target, "PNG")
             return str(target)
 
+    # ------------------------------------------------------------------
+    # 格式化（三种源统一流式：逐帧处理、立即写盘，内存峰值 ≈ 单帧）
+    # ------------------------------------------------------------------
+
     def format_manifest(self, manifest: MediaManifest) -> SequenceArtifact:
         output = self._job_dir("format")
         sample_fps = manifest.sample_fps if manifest.sample_fps else 12.0
         if manifest.kind is MediaKind.STATIC_SEQUENCE:
-            source_frames = [(Image.open(path).convert("RGBA"), i / sample_fps) for i, path in enumerate(manifest.sources)]
-        elif manifest.kind is MediaKind.ANIMATED_IMAGE:
-            source_frames = self._decode_gif_imagemagick(manifest, output / "decoded", sample_fps)
+            return self._format_static_sequence(manifest, output, sample_fps)
+        if manifest.kind is MediaKind.ANIMATED_IMAGE:
+            return self._format_animated_image(manifest, output, sample_fps)
+        return self._format_video(manifest, output, sample_fps)
+
+    @staticmethod
+    def _in_range(manifest: MediaManifest, index: int, seconds: float) -> bool:
+        """范围过滤：time 模式按秒、frame 模式按帧号（与旧 format 循环一致）。"""
+        if manifest.range_mode == "time":
+            if manifest.start is not None and seconds + 1e-9 < float(manifest.start):
+                return False
+            if manifest.end is not None and seconds >= float(manifest.end):
+                return False
         else:
-            source_frames = self._decode_av(manifest, sample_fps)
+            if manifest.start is not None and index < int(manifest.start):
+                return False
+            if manifest.end is not None and index >= int(manifest.end):
+                return False
+        return True
+
+    def _format_static_sequence(
+        self, manifest: MediaManifest, output: Path, sample_fps: float
+    ) -> SequenceArtifact:
         written: list[str] = []
         width = height = 0
-        for index, (image, seconds) in enumerate(source_frames):
-            if manifest.range_mode == "time":
-                if manifest.start is not None and seconds + 1e-9 < float(manifest.start):
-                    continue
-                if manifest.end is not None and seconds >= float(manifest.end):
-                    continue
-            else:
-                if manifest.start is not None and index < int(manifest.start):
-                    continue
-                if manifest.end is not None and index >= int(manifest.end):
-                    continue
-            image = self._crop_scale(image.convert("RGBA"), manifest)
+        total = len(manifest.sources)
+        for index, path in enumerate(manifest.sources):
+            seconds = index / sample_fps
+            if not self._in_range(manifest, index, seconds):
+                continue
+            with Image.open(path) as image:
+                image = self._crop_scale(image.convert("RGBA"), manifest)
             width, height = image.size
             target = output / f"frame_{len(written):06d}.png"
             image.save(target, "PNG")
             written.append(str(target))
+            self._progress((index + 1) / total, "处理静态序列")
         if not written:
             raise ValueError("selected range produced no frames")
         return SequenceArtifact(tuple(written), sample_fps, width, height, True, str(output))
 
-    def _decode_gif_imagemagick(self, manifest: MediaManifest, output: Path, sample_fps: float) -> list[tuple[Image.Image, float]]:
-        """Coalesce every GIF frame with ImageMagick, retaining partial-frame animations."""
-        output.mkdir(parents=True, exist_ok=True)
-        source = manifest.sources[0]
-        pattern = output / "frame_%06d.png"
-        command = [
-            str(self.imagemagick.magick_executable),
-            str(source),
-            "-coalesce",
-            "-define", "png:color-type=6",
-            str(pattern),
-        ]
-        completed = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        if completed.returncode:
-            raise RuntimeError(completed.stderr.strip() or "ImageMagick GIF unpack failed")
-        paths = sorted(output.glob("frame_*.png"))
-        if not paths:
-            raise RuntimeError("ImageMagick GIF unpack produced no frames")
+    def _format_animated_image(
+        self, manifest: MediaManifest, output: Path, sample_fps: float
+    ) -> SequenceArtifact:
+        """GIF 输入：Wand 合并部分帧（coalesce）后逐帧导出，再走裁剪/缩放。"""
+        require_wand(self.imagemagick, "GIF 解码")
+        from wand.image import Image as WandImage
 
-        frames: list[tuple[Image.Image, float]] = []
-        for index, path in enumerate(paths):
-            with Image.open(path) as image:
-                frames.append((image.convert("RGBA").copy(), index / sample_fps))
-        return frames
+        written: list[str] = []
+        width = height = 0
+        with WandImage(filename=manifest.sources[0]) as gif:
+            monitor = _install_wand_monitor(gif.wand, self._progress)
+            gif.coalesce()
+            total = len(gif.sequence)
+            for index in range(total):
+                seconds = index / sample_fps
+                if not self._in_range(manifest, index, seconds):
+                    continue
+                frame = gif.sequence[index]
+                with WandImage(image=frame) as single:
+                    single.alpha_channel = True
+                    single.format = "png"
+                    blob = single.make_blob()
+                image = Image.open(io.BytesIO(blob)).convert("RGBA")
+                image = self._crop_scale(image, manifest)
+                width, height = image.size
+                target = output / f"frame_{len(written):06d}.png"
+                image.save(target, "PNG")
+                written.append(str(target))
+                self._progress((index + 1) / total, "解包 GIF")
+        if not written:
+            raise ValueError("selected range produced no frames")
+        return SequenceArtifact(tuple(written), sample_fps, width, height, True, str(output))
 
-    def _decode_av(self, manifest: MediaManifest, sample_fps: float) -> list[tuple[Image.Image, float]]:
-        frames: list[tuple[Image.Image, float]] = []
+    def _format_video(self, manifest: MediaManifest, output: Path, sample_fps: float) -> SequenceArtifact:
+        """视频流式解码：seek 到窗口起点、解码到窗口终点即停、逐帧写盘即弃。
+
+        对比旧实现（整段视频全部解码并常驻内存后过滤），本方法把内存峰值
+        从“全部帧 × RGBA”降到“单帧”；同时只解码 [start, end) 窗口内的帧。
+        """
+        written: list[str] = []
+        width = height = 0
+        time_mode = manifest.range_mode == "time"
         with av.open(manifest.sources[0]) as container:
             stream = container.streams.video[0]
-            decoded: list[tuple[Image.Image, float]] = []
-            for idx, frame in enumerate(container.decode(stream)):
-                seconds = float(frame.time) if frame.time is not None else idx / float(stream.average_rate or sample_fps)
-                decoded.append((frame.to_image().convert("RGBA"), seconds))
-            if not decoded:
-                return []
-            start = float(manifest.start or 0) if manifest.range_mode == "time" else 0
-            end = float(manifest.end) if manifest.range_mode == "time" and manifest.end is not None else decoded[-1][1] + 1 / sample_fps
-            next_sample = start
-            for image, seconds in decoded:
-                if seconds + 1e-9 >= next_sample and seconds < end:
-                    frames.append((image, seconds))
-                    next_sample += 1 / sample_fps
-        return frames
+            fps = float(stream.average_rate or stream.base_rate or sample_fps)
+            duration_s = (
+                container.duration / 1_000_000 if getattr(container, "duration", None) else None
+            )
+            if time_mode:
+                window_start = float(manifest.start) if manifest.start is not None else 0.0
+                window_end = float(manifest.end) if manifest.end is not None else duration_s
+                start_index = 0
+                end_index = None
+            else:
+                start_index = int(manifest.start) if manifest.start is not None else 0
+                end_index = int(manifest.end) if manifest.end is not None else None
+                window_start = start_index / fps
+                window_end = (end_index / fps) if end_index is not None else duration_s
+            # 预估窗口帧数，用于进度条；未知时进度为不确定态。
+            estimated = 0
+            if window_end is not None:
+                estimated = max(1, round((window_end - window_start) * fps))
+            elif duration_s is not None:
+                estimated = max(1, round(duration_s * fps))
+
+            if window_start and window_start > 0 and stream.time_base is not None:
+                offset = int(window_start * stream.time_base.denominator / stream.time_base.numerator)
+                container.seek(offset, stream=stream, backward=True)
+
+            next_sample = window_start
+            decoded = 0
+            for frame in container.decode(stream):
+                seconds = float(frame.time) if frame.time is not None else decoded / fps
+                if seconds < window_start - 1e-9:
+                    continue  # backward seek 会落在关键帧，先跳过窗口前的帧
+                if window_end is not None and seconds >= window_end:
+                    break
+                decoded += 1
+                take = False
+                if time_mode:
+                    if seconds + 1e-9 >= next_sample:
+                        take = True
+                        next_sample += 1 / sample_fps
+                else:
+                    index = self._frame_index(frame, stream, fps)
+                    if index is None:
+                        index = start_index + decoded - 1
+                    if start_index <= index and (end_index is None or index < end_index):
+                        take = True
+                if take:
+                    image = self._frame_to_image(frame, manifest)
+                    width, height = image.size
+                    target = output / f"frame_{len(written):06d}.png"
+                    image.save(target, "PNG")
+                    written.append(str(target))
+                if decoded % 10 == 0:
+                    fraction = min(0.99, decoded / estimated) if estimated else None
+                    self._progress(fraction, f"解码视频 {decoded} 帧")
+        if not written:
+            raise ValueError("selected range produced no frames")
+        return SequenceArtifact(tuple(written), sample_fps, width, height, True, str(output))
+
+    @staticmethod
+    def _frame_index(frame: av.VideoFrame, stream: av.VideoStream, fps: float) -> int | None:
+        """由 PTS 推算全局帧号；PTS 缺失时返回 None（调用方回退为计数）。"""
+        pts = frame.pts
+        if pts is None or stream.time_base is None:
+            return None
+        start_pts = getattr(stream, "start_time", None) or 0
+        index = round((pts - start_pts) * float(stream.time_base) * fps)
+        return max(0, index)
+
+    @staticmethod
+    def _frame_to_image(frame: av.VideoFrame, manifest: MediaManifest) -> Image.Image:
+        """单帧处理：swscale 一步完成缩放+RGBA 转换（先缩放后裁剪，省内存）。"""
+        scale = manifest.scale_percent / 100
+        sw = max(1, round(frame.width * scale))
+        sh = max(1, round(frame.height * scale))
+        rgba = frame.reformat(width=sw, height=sh, format="rgba").to_image()
+        c = manifest.crop
+        w, h = rgba.size
+        box = (round(c.left * w), round(c.top * h), round(c.right * w), round(c.bottom * h))
+        return rgba.crop(box)
 
     @staticmethod
     def _crop_scale(image: Image.Image, manifest: MediaManifest) -> Image.Image:
@@ -161,12 +347,22 @@ class MediaBackend:
         image = image.crop(box)
         if manifest.scale_percent != 100:
             scale = manifest.scale_percent / 100
-            image = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))), Image.Resampling.LANCZOS)
+            image = image.resize(
+                (max(1, round(image.width * scale)), max(1, round(image.height * scale))),
+                Image.Resampling.LANCZOS,
+            )
         return image
 
-    def adjust_color(self, artifact: SequenceArtifact, brightness: float = 0, saturation: float = 0, hue: float = 0) -> SequenceArtifact:
+    # ------------------------------------------------------------------
+    # 序列变换与导出
+    # ------------------------------------------------------------------
+
+    def adjust_color(
+        self, artifact: SequenceArtifact, brightness: float = 0, saturation: float = 0, hue: float = 0
+    ) -> SequenceArtifact:
         output = self._job_dir("color")
         paths: list[str] = []
+        total = len(artifact.frames)
         for index, source in enumerate(artifact.frames):
             image = Image.open(source).convert("RGBA")
             alpha = image.getchannel("A")
@@ -183,49 +379,105 @@ class MediaBackend:
             target = output / f"frame_{index:06d}.png"
             rgba.save(target)
             paths.append(str(target))
+            self._progress((index + 1) / total, "色彩调整")
         return SequenceArtifact(tuple(paths), artifact.fps, artifact.width, artifact.height, True, str(output))
 
     def ping_pong(self, artifact: SequenceArtifact) -> SequenceArtifact:
         output = self._job_dir("pingpong")
         order = list(artifact.frames) + list(reversed(artifact.frames))
         paths: list[str] = []
+        total = len(order)
         for index, source in enumerate(order):
             target = output / f"frame_{index:06d}.png"
             shutil.copy2(source, target)
             paths.append(str(target))
+            self._progress((index + 1) / total, "序列往复")
         return SequenceArtifact(tuple(paths), artifact.fps, artifact.width, artifact.height, artifact.has_alpha, str(output))
 
     def export_pngs(self, artifact: SequenceArtifact, directory: str | Path) -> tuple[Path, ...]:
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
         written = []
+        total = len(artifact.frames)
         for index, source in enumerate(artifact.frames):
             target = directory / f"frame_{index:06d}.png"
             shutil.copy2(source, target)
             written.append(target)
+            self._progress((index + 1) / total, "导出 PNG")
         return tuple(written)
 
-    def export_gif(self, artifact: SequenceArtifact, path: str | Path, fps: float | None = None,
-                   colors: int = 256, dither: str = "FloydSteinberg", optimize: bool = True,
-                   loop: int = 0, width_percent: int = 100) -> Path:
+    def export_gif(
+        self,
+        artifact: SequenceArtifact,
+        path: str | Path,
+        fps: float | None = None,
+        colors: int = 256,
+        dither: str = "FloydSteinberg",
+        optimize: bool = True,
+        loop: int = 0,
+        width_percent: int = 100,
+    ) -> Path:
+        """GIF 导出（Wand，无 CLI 子进程）。
+
+        流程：逐帧载入（含缩放/dispose）→ MagickQuantizeImages 共享调色板量化
+        → coalesce → optimize_layers 帧优化 → 重设帧延迟 → loop → 保存。
+        与旧 CLI 命令 `-delay -dispose frames -resize -dither -colors -loop
+        -coalesce -layers Optimize` 行为对齐。
+        """
+        require_wand(self.imagemagick, "GIF 导出")
+        import wand.image as wand_image
+        from wand.image import Image as WandImage
+
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         delay = max(1, round(100 / (fps or artifact.fps)))
-        command = [str(self.imagemagick.magick_executable), "-delay", str(delay), "-dispose", "background", *artifact.frames]
+        target_width = artifact.width
+        target_height = artifact.height
         if width_percent != 100:
-            command += ["-resize", f"{width_percent}%"]
-        if dither == "None":
-            command += ["+dither"]
-        else:
-            command += ["-dither", dither]
-        command += ["-colors", str(max(2, min(256, colors))), "-loop", str(loop)]
-        if optimize:
-            command += ["-coalesce", "-layers", "Optimize"]
-        command += ["+set", "comment", str(path)]
-        completed = subprocess.run(command, capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        if completed.returncode:
-            raise RuntimeError(completed.stderr.strip() or "ImageMagick GIF export failed")
+            target_width = max(1, round(target_width * width_percent / 100))
+            target_height = max(1, round(target_height * width_percent / 100))
+        dither_method = wand_image.DITHER_METHODS.index(
+            {
+                "FloydSteinberg": "floyd_steinberg",
+                "Riemersma": "riemersma",
+                "None": "no",
+            }.get(dither, "no")
+        )
+
+        total = len(artifact.frames)
+        with WandImage() as gif:
+            for index, frame_path in enumerate(artifact.frames):
+                with WandImage(filename=frame_path) as frame:
+                    if width_percent != 100:
+                        frame.resize(target_width, target_height)
+                    frame.dispose = "background"
+                    gif.sequence.append(frame)
+                self._progress((index + 1) / total, "载入帧")
+
+            monitor = _install_wand_monitor(gif.wand, self._progress)
+            _wand_quantize_all(gif.wand, max(2, min(256, colors)), dither_method)
+            self._progress(1.0, "量化调色板")
+
+            if optimize:
+                monitor = _install_wand_monitor(gif.wand, self._progress)
+                gif.coalesce()
+                monitor = _install_wand_monitor(gif.wand, self._progress)  # wand 已替换
+                gif.optimize_layers()
+                self._progress(1.0, "优化帧")
+
+            # 优化会重建帧，延迟需在 optimize 之后重设（wand 文档说明）。
+            for frame in gif.sequence:
+                frame.delay = delay
+            gif.loop = loop
+
+            monitor = _install_wand_monitor(gif.wand, self._progress)
+            gif.save(filename=str(path))
+            self._progress(1.0, "导出完成")
         return path
+
+    # ------------------------------------------------------------------
+    # 缓存管理
+    # ------------------------------------------------------------------
 
     def clear_workspace(self) -> None:
         self.workspace.mkdir(parents=True, exist_ok=True)

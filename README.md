@@ -1,20 +1,20 @@
 # Anime GIF Node Studio
 
-一个面向动漫/视频片段的节点式 GIF 制作器，使用 **PySide6 + NodeGraphQt + PyAV + ImageMagick/Wand**。中间帧始终保存为 RGBA PNG，避免把 GIF 当中间格式导致重复量化和透明度损失。
+一个面向动漫/视频片段的节点式 GIF 制作器，使用 **PySide6 + NodeGraphQt + PyAV + Wand（ImageMagick 动态库）**。中间帧始终保存为 RGBA PNG，避免把 GIF 当中间格式导致重复量化和透明度损失。
 
 ## 已实现节点
 
 - 输入：视频、连续编号静态图片、GIF（默认截取第一帧作为预览图；视频元数据含总时长与帧率）
 - 预格式化：时间截取（仅支持视频）、帧位截取、百分比裁剪（直接处理上游预览帧作示意）
-- 格式化：视频使用 PyAV 解码，GIF 使用 ImageMagick coalesce 完整解包，再裁剪、缩放并序列化为 RGBA PNG；采样帧率在此节点设置，预览区可滑动浏览解码出的序列帧
+- 格式化：视频使用 PyAV 流式解码（seek 到截取窗口、仅解码窗口内帧、逐帧写盘），GIF 使用 Wand coalesce 完整解包，再裁剪、缩放并序列化为 RGBA PNG；采样帧率在此节点设置，预览区可滑动浏览解码出的序列帧
 - 一般处理：亮度、饱和度、色相、RGB 色彩平衡、往复
 - 输出：GIF 合成与 PNG 序列输出
 
-GIF 输出支持帧速、尺寸百分比、2–256 色、半调方式、循环与 ImageMagick `-coalesce -layers Optimize` 帧/透明优化。GIF 的 LZW 是格式本身的压缩方式，因此没有放置一个虚假的“LZW 优化”开关；有损 LZW 需要 gifsicle/giflossy 等额外后端。
+GIF 输出支持帧速、尺寸百分比、2–256 色、半调方式、循环与 Wand 的 `coalesce + optimize_layers` 帧/透明优化（共享调色板量化走 `MagickQuantizeImages`）。GIF 的 LZW 是格式本身的压缩方式，因此没有放置一个虚假的“LZW 优化”开关；有损 LZW 需要 gifsicle/giflossy 等额外后端。
 
 ## 运行
 
-前提：已安装 ImageMagick 7，且 `magick` 位于 `PATH`。
+前提：已安装 ImageMagick 7 运行时（Wand 通过动态库绑定，**不需要** `magick.exe` CLI）。程序会探测 `<programs-dir>\ImageMagick-7.1.1-Q16-HDRI` 等默认安装目录并注入环境变量。
 
 ```bash
 cd "<workspace>/anime-gif-node-studio"
@@ -42,7 +42,7 @@ uv run python -m anime_gif_node_studio
 
 从左侧节点库创建节点时，节点会放在当前可见画布的中心，而不是场景原点。右键节点可使用“删除节点”；Delete 键仍作为快捷操作保留。节点内嵌控件显式挂载为节点图元的子项，避免 Qt 6 下代理控件存在却被节点背景遮挡。
 
-媒体处理由单一后台 QThread 串行执行，Qt/NodeGraphQt 对象只在主线程更新；运行中会拒绝重叠任务，以防状态和缓存互相覆盖。
+媒体处理由单一后台 QThread 串行执行，Qt/NodeGraphQt 对象只在主线程更新；运行中会拒绝重叠任务，以防状态和缓存互相覆盖。节点库底部有一根共用进度条，实时显示当前节点的执行进度（视频解码按帧、GIF 导出按帧/按 ImageMagick 内部进度回调）。
 
 ## 架构
 
@@ -50,13 +50,13 @@ uv run python -m anime_gif_node_studio
 - `node_base.py`：节点 class 的抽象基类，以及可复用的端口、参数和内嵌面板组件
 - `nodes.py`：每种节点一个独立 class；节点 class 自身完整拥有稳定定义（kind、标题、分类、端口、参数）、帮助信息、UI 面板工厂与执行算法。端口与参数一律在各自 class 内声明，不使用模块级共享端口常量；目录与按 `kind` 查找由单一 `NODE_CLASSES` 注册表经 `node_definitions()` / `node_class_by_kind()` / `definition_by_kind()` 派生，不再维护平行全局映射
 - `engine.py`：独立可测试的 DAG 脏状态与 run-to 执行语义
-- `backend.py`：PyAV 解码、RGBA PNG 工作流、颜色处理与 ImageMagick GIF 输出
+- `backend.py`：PyAV 流式解码、RGBA PNG 工作流、颜色处理与 Wand GIF 输出；所有长操作均上报进度
 - `executors.py`：仅保留按稳定 `kind` 查找节点 class 的兼容适配器，不再包含算法分支
 - `ui.py`：NodeGraphQt 画布、图执行调度和窗口级交互；不再按节点类型生成布局或分派算法
 
 新增节点时，继承 `StudioNode`（或 `InputNode`、`ManifestNode`、`SequenceNode` 等族基类），在同一个 class 中声明 `DEFINITION`（含输入/输出端口与参数）、`HELP` 与 `execute()`；只有布局确实特殊时才覆写 `create_panel()`。最后将 class 加入 `NODE_CLASSES`，其余目录与按 `kind` 查找会自动派生。
 
-程序优先探测 `<programs-dir>\ImageMagick-7.1.1-Q16-HDRI`，设置 `MAGICK_HOME` 后验证 Wand DLL，同时使用该安装的 `magick.exe` 执行多帧 GIF 优化；若 Wand DLL 不可用但 CLI 可用，GIF 导出仍可正常工作。
+程序仅使用 Wand 绑定 ImageMagick 动态库完成 GIF 解码与导出（不再派生 `magick.exe` 子进程）。运行时探测 `<programs-dir>\ImageMagick-7.1.1-Q16-HDRI` 等安装目录，设置 `MAGICK_HOME` / `WAND_MAGICK_LIBRARY_PATH` / `MAGICK_CONFIGURE_PATH` / `MAGICK_MODULE_PATH` 后验证 Wand 可用性；视频链路不依赖 ImageMagick。发行打包时需要随程序携带 ImageMagick 运行时文件，清单见 `docs/TECHNICAL.md` 打包章节。
 
 ## 测试
 

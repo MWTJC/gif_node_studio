@@ -8,13 +8,13 @@
 ## 1. 项目概览
 
 - 用途：面向动漫/视频片段的节点式 GIF 制作器。
-- 技术栈：PySide6 + NodeGraphQt 0.6.44 + PyAV + Pillow + ImageMagick CLI。
+- 技术栈：PySide6 + NodeGraphQt 0.6.44 + PyAV + Pillow + Wand（ImageMagick 动态库，不再依赖 `magick.exe` CLI）。
 - 中间帧始终为 RGBA PNG；GIF 只在最终导出时量化（避免把 GIF 当中间格式导致反复量化与透明度损失）。
-- 运行：`uv run anime-gif-node-studio`（需 ImageMagick 7 的 `magick` 在 PATH）。
+- 运行：`uv run anime-gif-node-studio`（需 ImageMagick 7 运行时：MagickWand/MagickCore DLL + modules + 配置 XML；见 §13 打包清单）。
 - 模块（`src/anime_gif_node_studio/`）：
   - `domain.py` — 领域模型（`MediaManifest` / `SequenceArtifact` / `CropSpec`）。
-  - `backend.py` — `MediaBackend`：首帧提取、裁剪预览、格式化解码、颜色处理、GIF/PNG 导出、缓存管理。
-  - `imagemagick.py` — ImageMagick 探测（`magick` CLI 与 Wand 可用性）。
+  - `backend.py` — `MediaBackend`：首帧提取、裁剪预览、**流式**格式化解码（视频 seek+早停+逐帧写盘）、颜色处理、Wand GIF/PNG 导出、缓存管理；所有长操作经 `progress_callback` 上报进度。
+  - `imagemagick.py` — ImageMagick 运行时探测与环境变量注入（仅 Wand：定位 DLL 目录并验证可用性，不派生 CLI）。
   - `media_info.py` — 输出元数据描述（GIF 探测、视频探测、格式化显示）；截取换算用探测（`video_duration_seconds` / `source_frame_count`）。
   - `nodes.py` — 全部具体节点类 + 唯一注册表 `NODE_CLASSES` + 派生目录函数。
   - `node_base.py` — 领域无关 UI 基座：`StudioNode`、`StudioNodeItem`、`ParameterPanel`、`EmbeddedPanelWidget` 等。
@@ -215,8 +215,8 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 ## 9. 执行链路
 
 1. UI 线程构建**纯执行计划**：`(node_id, 具体类, params, upstream 引用)`（`ui._execution_plan`）。
-2. `ExecutionWorker.submit_steps` 在工作线程按序执行 `具体类.execute(inputs, params, backend.for_node(node_id))`。
-3. 每步发出 `step_started` / `step_succeeded`，UI 线程立即应用产物、`show_preview`、`set_sequence_frames`、状态与耗时。
+2. `ExecutionWorker.submit_steps` 在工作线程按序执行 `具体类.execute(inputs, params, backend.for_node(node_id))`；执行期间 `backend` 通过注入的 `progress_callback` 把 `(fraction, label)` 经 `progress` 信号上报 UI。
+3. 每步发出 `step_started` / `step_succeeded`，UI 线程立即应用产物、`show_preview`、`set_sequence_frames`、状态与耗时；节点库底部共用进度条由 `progress` 信号驱动（fraction 为 `None` 时显示不确定进度）。
 4. 脏传播：参数/连线变化 → 下游全部 `dirty`；`run_to` 只跑脏祖先；`run_from` 跑脏链路。
    - **手动运行**（节点面板 ▶ 按钮）：`run_to(node, clear_preview=True)`，提交前先清空执行链上各节点预览框；
    - **自动模式**（工具栏「自动」）：仅执行到**用户当前调整的节点**为止（不再联动下游）；全局限频每秒最多 3 次（挂起队列 + 单次 QTimer）；节点报错时自动关闭自动模式并清空挂起请求；
@@ -240,6 +240,9 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 6. **NodeGraphQt 显示修复**：`StudioNodeItem` 修正标题撑宽与单侧 widget 不居中（§7）。
 7. **端口类型校验与自动模式调整**：连线建立后按 `PortDefinition.type` 校验（MANIFEST/SEQUENCE），不符立即撤销连线并弹「非法连接」；执行计划构建时再次校验，端口类型不符直接以明确原因拒绝运行（兼容旧预设加载的非法连线）；预览框固定 1:1 只缩不放；自动模式改为执行到当前调整节点、3 次/秒限频、报错自动关闭。
 8. **截取百分比化与面板增强**：时间/帧位截取参数改为百分比 slider（0–100%），执行时按源总时长/总帧数换算为绝对秒/帧号（`video_duration_seconds` / `source_frame_count`），同模式链式合成仍取交集；序列往复节点增加帧滑条预览（同格式化）；gif 合成节点的「输出 GIF」路径参数行移到「导出到指定路径」按钮上方；自动模式手动启用时立即运行全部脏节点，删除已连接节点后自动跳过无输入节点、重新连线恢复。
+9. **GIF 后端 Wand 化**：移除 `magick.exe` 子进程，GIF 解包与导出全部走 Wand（ctypes 绑定 MagickWand/MagickCore DLL）。导出流程 = 逐帧载入（缩放/dispose）→ `MagickQuantizeImages` 共享调色板量化（wand 高层 `quantize` 只作用当前帧，故直接调用序列版 API）→ `coalesce` → `optimize_layers` → 重设帧延迟 → 保存；进度经 `MagickSetImageProgressMonitor` 逐行回调（coalesce/optimize_layers 会替换 MagickWand 指针，替换后需重装监视器）。
+10. **视频流式解码**：`_decode_av` 整段解码并常驻内存 → `_format_video` seek 到窗口起点、解码到窗口终点即停、逐帧 reformat（swscale 缩放+RGBA）+ 裁剪 + 写盘即弃，内存峰值由「全部帧 × RGBA」降为「单帧」，且只解码窗口内帧；帧位截取用 PTS 推算全局帧号。
+11. **节点执行进度**：worker 新增 `progress(request_id, fraction, label)` 信号；`MediaBackend` 持有 `progress_callback`，`for_node` 透传；左侧节点库底部共用一根 QProgressBar（运行行为决定同一时刻只执行一个节点）。
 
 ---
 
@@ -257,9 +260,8 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 5. **`engine.py` 未使用**：`ExecutionGraph`/`RuntimeNode` 无任何引用（历史遗留）。
    建议：删除，或作为框架无关引擎恢复用于无 GUI 测试/批处理。
 6. **视频首帧提取成本**：`extract_first_frame` 用 PyAV 解码至首个关键帧（首个 GOP），
-   成本随 GOP 长度增长；对预览而言可接受，极端长 GOP 视频可考虑 `-ss` 快速 seek。
-7. **GIF 后端**：实际走 ImageMagick CLI（`magick` 子进程）；`imagemagick.py` 探测 Wand 可用性
-   但后端路径未使用 Wand。若部署环境缺 CLI，需实现 Wand 适配。
+   成本随 GOP 长度增长；对预览而言可接受，极端长 GOP 视频可考虑 seek 到首个关键帧。
+7. **GIF 后端**：仅使用 Wand（不再需要 `magick.exe` CLI）。若部署环境连 ImageMagick 动态库都没有，GIF 解包/导出会报错（视频链路不受影响）；发行时需随程序携带 ImageMagick 运行时（§13）。
 8. **测试现状**：`tests/test_nodes_refactor.py` 14 项（offscreen，`QT_QPA_PLATFORM=offscreen`），
    覆盖目录/构造/预设往返/标题宽度/widget 居中/首帧预览/裁剪合成/截取合成/元数据条件显示；
    视频链路在开发期用 PyAV 现场生成 mp4 验证过（未固化为测试文件）；GIF 链路依赖本机 ImageMagick。
@@ -277,6 +279,25 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
 - pyproject 已配置 `pythonpath=["src"]`、`testpaths=["tests"]`。
 - 手动冒烟：`uv run anime-gif-node-studio`（真实窗口）。
 - 临时验证脚本模式：写一次性脚本 → 运行 → 删除（不进入工作区）。
+
+---
+
+## 13. 发行打包：需随程序携带的 ImageMagick 运行时
+
+Wand 通过 ctypes 绑定 MagickWand/MagickCore 动态库，因此**发行包必须包含 ImageMagick 运行时文件**（`magick.exe` CLI 不需要）。以本机 `<programs-dir>\ImageMagick-7.1.1-Q16-HDRI`（约 59 MB）为例，拷贝以下内容到程序目录，并在启动时经 `configure_imagemagick()` 注入环境变量：
+
+| 类别 | 文件 | 说明 |
+|---|---|---|
+| 核心 DLL | `CORE_RL_MagickCore_.dll`、`CORE_RL_MagickWand_.dll` | Wand 绑定目标（名称随版本/Q 深度变化，如 `MagickCore-7.Q16-HDRI-*.dll`） |
+| 依赖 DLL | `CORE_RL_*.dll`（zlib/png/jpeg-turbo/lcms/xml/tiff/webp/freetype 等全部） | MagickCore 的编解码与图像库依赖 |
+| 编解码模块 | `modules/coders/IM_MOD_RL_*.dll`（至少 PNG、GIF） | 按需格式的 coder；建议整目录拷贝（约 6 MB） |
+| 滤镜模块 | `modules/filters/FILTER_*.dll` | resize/锐化等滤镜模块 |
+| 配置 XML | `colors.xml`、`configure.xml`、`delegates.xml`、`english.xml`、`locale.xml`、`log.xml`、`policy.xml`、`thresholds.xml`、`type.xml`、`type-ghostscript.xml`、`sRGB.icc` | 颜色名/策略/类型定义；`MAGICK_CONFIGURE_PATH` 指向该目录 |
+| VC 运行库 | `msvcp140*.dll`、`vcruntime140*.dll`、`vcomp140.dll`、`mfc140u.dll` | 目标机缺 VC++ 2015–2022 运行库时需携带 |
+
+最小可用集合（只做 PNG/GIF 读写）≈ 核心 DLL + zlib/png 依赖 + `IM_MOD_RL_png_`/`IM_MOD_RL_gif_` + 配置 XML + VC 运行库；建议直接整目录拷贝（剔除 `magick.exe`、`uninstall*`、`ChangeLog*`、`index.html`、`images/` 等非运行文件）。
+
+启动时 `configure_imagemagick()` 会设置：`MAGICK_HOME`、`WAND_MAGICK_LIBRARY_PATH`（Wand 的 ctypes 加载器）、`MAGICK_CONFIGURE_PATH`（配置 XML）、`MAGICK_MODULE_PATH`（modules/）、`PATH`（VC 运行库与依赖 DLL 解析）。
 
 ---
 
