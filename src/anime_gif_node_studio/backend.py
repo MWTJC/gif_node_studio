@@ -13,6 +13,7 @@ from PIL import Image, ImageEnhance
 
 from .domain import CropSpec, MediaKind, MediaManifest, SequenceArtifact
 from .imagemagick import ImageMagickRuntime, configure_imagemagick, require_wand
+from .media_info import gif_palette_entries, source_frame_count, video_duration_seconds
 
 ProgressReporter = Callable[[float | None, str], None]
 
@@ -44,6 +45,56 @@ def _wand_quantize_all(wand, number_colors: int, dither_index: int) -> None:
     )
     if not result:
         raise RuntimeError("ImageMagick 共享调色板量化失败")
+
+
+# ImageMagick 官方 thresholds.xml 中的全部有序仿色阈值图（IM 6.9 / 7.0 / 7.1 实测一致；
+# 应用自带的 data/thresholds.xml 另有自定义映射，见 ordered_dither_map_names）。
+ORDERED_DITHER_MAPS: tuple[str, ...] = (
+    "threshold", "checks", "o2x2", "o3x3", "o4x4", "o8x8",
+    "h4x4a", "h6x6a", "h8x8a", "h4x4o", "h6x6o", "h8x8o", "h16x16o",
+    "c5x5b", "c5x5w", "c6x6b", "c6x6w", "c7x7b", "c7x7w",
+)
+
+# Posterization levels 下拉预设（作为 ordered_dither 的 `,levels` 后缀）：
+# 单值 = 每通道级别数；`8,8,4` = 每通道分别为 R8/G8/B4（332 均匀立方体）。
+POSTERIZE_LEVELS: tuple[str, ...] = ("2", "6", "8,8,4", "13")
+
+_custom_maps_cache: tuple[str, ...] | None = None
+
+
+def custom_threshold_maps() -> tuple[str, ...]:
+    """解析应用自带 data/thresholds.xml 中的自定义阈值图名（记忆化）。"""
+    global _custom_maps_cache
+    if _custom_maps_cache is None:
+        import xml.etree.ElementTree as ElementTree
+
+        path = Path(__file__).resolve().parent / "data" / "thresholds.xml"
+        try:
+            tree = ElementTree.parse(path)
+            _custom_maps_cache = tuple(
+                node.attrib["map"] for node in tree.getroot().findall("threshold")
+            )
+        except (OSError, ElementTree.ParseError):
+            _custom_maps_cache = ()
+    return _custom_maps_cache
+
+
+def ordered_dither_map_names() -> tuple[str, ...]:
+    """仿色方式下拉：官方全部阈值图 + data/thresholds.xml 自定义映射。"""
+    return ORDERED_DITHER_MAPS + custom_threshold_maps()
+
+
+def _websafe_map_blob() -> bytes:
+    """生成 216 色 web-safe 调色板图像（PNG blob），作为 ``-remap netscape:`` 的等价物。
+
+    颜色为 R/G/B ∈ {0, 51, 102, 153, 204, 255} 的全组合（6³ = 216 色）。
+    """
+    colors = [(r * 51, g * 51, b * 51) for r in range(6) for g in range(6) for b in range(6)]
+    image = Image.new("RGB", (len(colors), 1))
+    image.putdata(colors)
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG")
+    return buffer.getvalue()
 
 
 class MediaBackend:
@@ -451,10 +502,7 @@ class MediaBackend:
         """
         require_wand(self.imagemagick, "GIF 导出")
         import wand.image as wand_image
-        from wand.image import Image as WandImage
 
-        path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
         delay = max(1, round(100 / (fps or artifact.fps)))
         target_width = artifact.width
         target_height = artifact.height
@@ -468,21 +516,200 @@ class MediaBackend:
                 "None": "no",
             }.get(dither, "no")
         )
+        return self._assemble_gif(
+            artifact, path, delay=delay,
+            target_width=target_width, target_height=target_height,
+            colors=colors, dither_index=dither_method,
+            optimize=optimize, loop=loop,
+        )
 
+    def ordered_dither_sequence(
+        self,
+        artifact: SequenceArtifact,
+        map_name: str,
+        levels: str = "6",
+        colors: int = 256,
+        web_safe: bool = False,
+    ) -> SequenceArtifact:
+        """对序列逐帧做有序仿色（MagickOrderedDitherImage），输出新的 RGBA PNG 序列。
+
+        - ``map_name``：阈值图名（官方 thresholds.xml 或 data/thresholds.xml 自定义）；
+        - ``levels``：posterization 级别（如 ``6`` 每通道 6 级，或 ``8,8,4`` 各通道分级），
+          与 ``map_name`` 组合为 ``map,levels`` 调用（等价 CLI ``-ordered-dither map,levels``）；
+        - ``colors``：调色板颜色数——仿色后对整条序列做**共享调色板**量化
+          （MagickQuantizeImages，不扩散仿色）；不超过该上限（如 6 级×6³=216 色 ≤ 256 时无操作）；
+        - ``web_safe``：仿色后再逐帧 remap 到 216 色 web-safe 调色板。
+
+        仿色只作用于 RGB 通道（channel="rgb"），Alpha 原样保留。
+        """
+        require_wand(self.imagemagick, "有序仿色")
+        from wand.image import Image as WandImage
+
+        map_spec = f"{map_name},{levels}" if levels else map_name
+        websafe_blob = _websafe_map_blob() if web_safe else None
+        output = self._job_dir("dither")
+        paths: list[str] = []
+        total = len(artifact.frames)
+        with WandImage() as sequence:
+            # 1) 逐帧有序仿色（可选 web-safe remap），装入序列。
+            for index, source in enumerate(artifact.frames):
+                with WandImage(filename=source) as frame:
+                    frame.ordered_dither(map_spec, channel="rgb")
+                    if web_safe:
+                        with WandImage(blob=websafe_blob) as ws_map:
+                            frame.remap(ws_map, method="no")
+                    sequence.sequence.append(frame)
+                self._progress((index + 1) / total, "有序仿色")
+            # 2) 共享调色板量化到 colors（NoDither：有序仿色即仿色，不再误差扩散）。
+            _wand_quantize_all(sequence.wand, max(2, min(256, int(colors))), 1)
+            self._progress(1.0, "量化调色板")
+            # 3) 逐帧导出 PNG。
+            for index in range(len(sequence.sequence)):
+                with WandImage(image=sequence.sequence[index]) as single:
+                    target = output / f"frame_{index:06d}.png"
+                    single.save(filename=str(target))
+                paths.append(str(target))
+                self._progress((index + 1) / total, "导出序列")
+        return SequenceArtifact(
+            tuple(paths), artifact.fps, artifact.width, artifact.height,
+            artifact.has_alpha, str(output),
+        )
+
+    def analysis_first_frame(self, manifest: MediaManifest | None = None, sequence: SequenceArtifact | None = None) -> str:
+        """分析节点用：取一张代表性图片（1:1 原始分辨率）的路径。
+
+        序列优先取第 0 帧；清单优先用其预览图（输入节点已物化的首帧），
+        无预览时回退 extract_first_frame。
+        """
+        if sequence is not None and sequence.frames:
+            return sequence.frames[0]
+        if manifest is not None:
+            if manifest.preview and Path(manifest.preview).is_file():
+                return manifest.preview
+            return self.extract_first_frame(manifest)
+        raise ValueError("节点无输入")
+
+    def analysis_palette(self, manifest: MediaManifest | None = None, sequence: SequenceArtifact | None = None) -> tuple[list[tuple[int, int, int]], bool]:
+        """统计输入的调色板：全部像素 RGB 去重（按从小到大排序），返回 (颜色列表, 是否含透明)。
+
+        颜色数大于 256 时直接抛出 ``ValueError``（不支持）。GIF 逐帧、静态序列逐图、
+        视频经 PyAV 解码逐帧；任一来源颜色数超限即早停报错。
+        """
+        colors: set[tuple[int, int, int]] = set()
+        has_transparency = False
+
+        def collect(image) -> None:
+            nonlocal has_transparency
+            rgba = image.convert("RGBA")
+            if rgba.getchannel("A").getextrema()[0] < 255:
+                has_transparency = True
+            counts = rgba.convert("RGB").getcolors(256)
+            if counts is None:
+                raise ValueError("调色板颜色数大于 256，不支持")
+            colors.update(tuple(color) for _count, color in counts)
+            if len(colors) > 256:
+                raise ValueError("调色板颜色数大于 256，不支持")
+
+        if sequence is not None:
+            total = len(sequence.frames)
+            for index, frame_path in enumerate(sequence.frames):
+                with Image.open(frame_path) as image:
+                    collect(image)
+                self._progress((index + 1) / total, "统计调色板")
+        elif manifest is not None and manifest.kind is MediaKind.ANIMATED_IMAGE:
+            # GIF：读颜色表条目（与 probe_gif 的「颜色板颜色数」同源的结构解析，
+            # 条目数天然一致；GIF 色表 ≤256，无需超限检查）。
+            colors, transparent_index = gif_palette_entries(manifest.sources[0])
+            return list(colors), transparent_index is not None
+        elif manifest is not None and manifest.kind is MediaKind.VIDEO:
+            raise ValueError("不支持视频输入，仅支持图片序列及 GIF")
+        elif manifest is not None:
+            total = len(manifest.sources)
+            for index, source in enumerate(manifest.sources):
+                with Image.open(source) as image:
+                    collect(image)
+                self._progress((index + 1) / total, "统计调色板")
+        else:
+            raise ValueError("节点无输入")
+        return sorted(colors), has_transparency
+
+    def palette_swatch(self, colors: list[tuple[int, int, int]], has_transparency: bool) -> str:
+        """把调色板绘制为色板图（20px 色块 + 间距，含透明时附棋盘格色块）。"""
+        from math import ceil
+
+        from PIL import ImageDraw
+
+        cell, gap = 20, 2
+        entries: list[tuple[int, int, int] | None] = list(colors)
+        if has_transparency:
+            entries.append(None)  # None = 透明（棋盘格）
+        if not entries:
+            entries = [None]
+        columns = ceil(len(entries) ** 0.5)
+        rows = ceil(len(entries) / columns)
+        width = columns * cell + (columns - 1) * gap
+        height = rows * cell + (rows - 1) * gap
+        image = Image.new("RGB", (width, height), (22, 24, 28))
+        draw = ImageDraw.Draw(image)
+        for index, color in enumerate(entries):
+            x = (index % columns) * (cell + gap)
+            y = (index // columns) * (cell + gap)
+            if color is None:
+                # 透明色块：棋盘格
+                for yy in range(cell):
+                    for xx in range(cell):
+                        draw.point(
+                            (x + xx, y + yy),
+                            fill=(150, 150, 158) if ((xx // 5) + (yy // 5)) % 2 else (40, 40, 44),
+                        )
+            else:
+                draw.rectangle([x, y, x + cell - 1, y + cell - 1], fill=color)
+        output = self._job_dir("palette")
+        target = output / "palette.png"
+        image.save(target, "PNG")
+        return str(target)
+
+    def _assemble_gif(
+        self,
+        artifact: SequenceArtifact,
+        path: str | Path,
+        *,
+        delay: int,
+        target_width: int,
+        target_height: int,
+        colors: int,
+        dither_index: int,
+        optimize: bool,
+        loop: int,
+        prep=None,
+        prep_label: str = "载入帧",
+    ) -> Path:
+        """GIF 组装公共流程：逐帧载入（可选逐帧预处理）→ 共享调色板量化 →
+        coalesce → optimize_layers → 重设帧延迟 → loop → 保存。
+
+        ``prep(frame)`` 在帧 append 前调用，可对帧做逐帧颜色/仿色处理。
+        """
+        require_wand(self.imagemagick, "GIF 导出")
+        from wand.image import Image as WandImage
+
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
         total = len(artifact.frames)
         with WandImage() as gif:
             for index, frame_path in enumerate(artifact.frames):
                 with WandImage(filename=frame_path) as frame:
-                    if width_percent != 100:
+                    if frame.width != target_width or frame.height != target_height:
                         frame.resize(target_width, target_height)
+                    if prep is not None:
+                        prep(frame)
                     frame.dispose = "background"
                     gif.sequence.append(frame)
-                self._progress((index + 1) / total, "载入帧")
+                self._progress((index + 1) / total, prep_label)
 
             # 说明：进度不再依赖 MagickSetImageProgressMonitor（与 wand 组合存在
             # 随机性原生崩溃，见 _format_animated_image 注释）；各阶段用显式
             # 进度上报，长操作（量化/优化）期间为不确定进度。
-            _wand_quantize_all(gif.wand, max(2, min(256, colors)), dither_method)
+            _wand_quantize_all(gif.wand, max(2, min(256, colors)), dither_index)
             self._progress(1.0, "量化调色板")
 
             if optimize:

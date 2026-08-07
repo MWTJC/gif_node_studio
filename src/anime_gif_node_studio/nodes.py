@@ -6,8 +6,8 @@ from typing import Any
 
 from PIL import Image
 
-from .backend import MediaBackend
-from .domain import CropSpec, MediaKind, MediaManifest, SequenceArtifact
+from .backend import POSTERIZE_LEVELS, MediaBackend, ordered_dither_map_names
+from .domain import AnalysisResult, CropSpec, MediaKind, MediaManifest, SequenceArtifact
 from .media_info import source_frame_count, video_duration_seconds
 from .node_base import (
     NodeCategory,
@@ -376,30 +376,146 @@ class GifExportNode(SequenceNode):
                 "gif_export", self.NODE_NAME, NodeCategory.OUTPUT,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
-                    P("path", "输出 GIF", "save_gif", ""),
                     P("fps", "帧速", "float", 12.0, 0.1, 100),
                     P("size_percent", "尺寸 %", "int", 100, 1, 100),
-                    P("colors", "颜色数", "int", 256, 2, 256),
-                    P("dither", "半调", "choice", "FloydSteinberg", choices=("FloydSteinberg", "Riemersma", "None")),
                     P("optimize", "帧/透明优化", "bool", True),
                 ),
             ),
-            help="运行时先写入专用缓存 GIF 供预览；只有点击“导出到指定路径”才写用户文件。",
+            help=(
+                "运行时把序列合成为缓存 GIF（preview.gif）供预览；点击“导出…”按钮弹出保存框，"
+                "默认文件名 output.gif，直接保存缓存里计算好的 GIF。共享调色板量化固定 256 色；"
+                "如需仿色控制请在上游接「仿色节点」。"
+            ),
         )
 
     def create_panel(self):
-        # “输出 GIF”路径参数行紧贴在“导出到指定路径”按钮上方。
-        return ParameterPanel(self.definition, export_enabled=True, export_path_param="path")
+        return ParameterPanel(self.definition, export_enabled=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
-        if not params.get("path"):
-            raise ValueError("请选择 GIF 输出路径")
+        # 无路径参数：始终写入本节点工作区的固定缓存文件 preview.gif，
+        # 导出按钮把该文件复制到用户选择的路径。
         return backend.export_gif(
-            cls.sequence(inputs), params["path"], fps=float(params["fps"]),
-            colors=int(params["colors"]), dither=params["dither"], optimize=bool(params["optimize"]),
+            cls.sequence(inputs), backend.workspace / "preview.gif",
+            fps=float(params["fps"]),
+            optimize=bool(params["optimize"]),
             width_percent=int(params["size_percent"]),
         )
+
+
+class DitherNode(SequenceNode):
+    """仿色节点：独立处理节点，输入序列 → 输出序列（有序仿色）。"""
+
+    NODE_NAME = "仿色"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "dither", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    P("map", "仿色方式", "choice", "o8x8", choices=ordered_dither_map_names()),
+                    P("levels", "均匀色阶（Posterization Levels）", "choice", "6", choices=POSTERIZE_LEVELS),
+                    P("colors", "颜色数", "int", 256, 2, 256),
+                    P("web_safe", "web安全颜色板", "bool", False),
+                ),
+            ),
+            help=(
+                "逐帧有序仿色（MagickOrderedDitherImage），仿色方式 = 阈值图 + 均匀色阶级别："
+                "两者组合等价 CLI 的 `-ordered-dither 图,级别`（如 o8x8,6 = 图章 8×8 + 每通道 6 级，"
+                "即 6³=216 色）。阈值图下拉包含 ImageMagick 全部官方映射与应用自带 "
+                "data/thresholds.xml 中的自定义映射（diag5x5、hlines2x2、hlines2x2a、hlines12x4）；"
+                "级别 8,8,4 表示 R/G/B 各 8/8/4 级（332 均匀立方体）。"
+                "「颜色数」对整条序列做共享调色板量化（不超过该上限）；"
+                "勾选「web安全颜色板」把颜色强制落在 216 色 web-safe 调色板。"
+                "仿色只作用于 RGB，Alpha 保留。"
+            ),
+        )
+
+    def create_panel(self):
+        # 与格式化节点一致：可拖动滑条逐帧预览序列图片。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.ordered_dither_sequence(
+            cls.sequence(inputs), params["map"],
+            levels=params["levels"], colors=int(params["colors"]),
+            web_safe=bool(params["web_safe"]),
+        )
+
+
+class PaletteViewNode(StudioNode):
+    """gif调色板查看：分析类节点，可接清单或序列，无输出。"""
+
+    NODE_NAME = "gif调色板查看"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "palette_view", self.NODE_NAME, NodeCategory.ANALYSIS,
+                inputs=(
+                    PortDefinition("格式化清单", PortType.MANIFEST),
+                    PortDefinition("序列图片", PortType.SEQUENCE),
+                ),
+            ),
+            help=(
+                "查看输入的调色板：GIF 输入读取其颜色表条目（与 GIF 元数据「颜色板颜色数」"
+                "一致，含未使用条目）；图片序列输入统计像素 RGB 去重。含透明时附加棋盘格色块，"
+                "元数据显示颜色数与是否含透明；颜色数大于 256 时直接报错「不支持」。"
+                "仅支持图片序列及 GIF，不支持视频；可接清单或序列，至少连接其一。"
+            ),
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        manifest = next((value for value in inputs if isinstance(value, MediaManifest)), None)
+        sequence = next((value for value in inputs if isinstance(value, SequenceArtifact)), None)
+        colors, has_transparency = backend.analysis_palette(manifest, sequence)
+        swatch = backend.palette_swatch(colors, has_transparency)
+        return AnalysisResult(
+            swatch, {"颜色数": len(colors), "含透明": "是" if has_transparency else "否"}
+        )
+
+
+class ResolutionViewNode(StudioNode):
+    """图片1:1分辨率查看：分析类节点，预览框按 1:1 原始像素显示。"""
+
+    NODE_NAME = "图片1:1分辨率查看"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "res1to1_view", self.NODE_NAME, NodeCategory.ANALYSIS,
+                inputs=(
+                    PortDefinition("格式化清单", PortType.MANIFEST),
+                    PortDefinition("序列图片", PortType.SEQUENCE),
+                ),
+            ),
+            help=(
+                "按 1:1 原始分辨率查看图片（不缩放）：预览框自适应到图片尺寸"
+                "（上限 480px，更大的图片在框内以 1:1 居中显示局部）。"
+                "GIF 输入直接以 1:1 播放动画（超过 480px 时等比缩小到上限）；"
+                "序列取第 0 帧 / 其他清单取首帧。可接清单或序列，至少连接其一。"
+            ),
+        )
+
+    def create_panel(self):
+        return ParameterPanel(self.definition, preview_1to1=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        manifest = next((value for value in inputs if isinstance(value, MediaManifest)), None)
+        sequence = next((value for value in inputs if isinstance(value, SequenceArtifact)), None)
+        if manifest is not None and manifest.kind is MediaKind.ANIMATED_IMAGE:
+            # GIF：直接返回源 GIF，预览按 1:1 播放动画，元数据走 probe_gif（帧数/帧时间/颜色板颜色数）。
+            path = manifest.sources[0]
+        else:
+            path = backend.analysis_first_frame(manifest, sequence)
+        with Image.open(path) as image:
+            size = f"{image.width} × {image.height}"
+        return AnalysisResult(path, {"分辨率": size})
 
 
 class PngExportNode(SequenceNode):
@@ -437,7 +553,10 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     ColorBalanceNode,
     PingPongNode,
     GifExportNode,
+    DitherNode,
     PngExportNode,
+    PaletteViewNode,
+    ResolutionViewNode,
 )
 
 # 派生缓存：声明只存在于实例上（GBT43504/TestModule 式 super().__init__ 注入），

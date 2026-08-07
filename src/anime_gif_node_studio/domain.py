@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -89,3 +89,15 @@ class SequenceArtifact:
         for frame in self.frames:
             if not Path(frame).is_file():
                 raise FileNotFoundError(frame)
+
+
+@dataclass(frozen=True)
+class AnalysisResult:
+    """分析类节点输出：预览图路径 + 附加元数据。
+
+    描述与预览的统一出口：``describe_output`` 合并文件信息与 ``metadata``，
+    ``preview_path_for_node`` 取 ``path`` 显示。
+    """
+
+    path: str | Path
+    metadata: dict[str, Any] = field(default_factory=dict)

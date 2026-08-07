@@ -6,12 +6,14 @@ from typing import Any
 import av
 from PIL import Image, ImageSequence
 
-from .domain import MediaKind, MediaManifest, SequenceArtifact
+from .domain import AnalysisResult, MediaKind, MediaManifest, SequenceArtifact
 
 VIDEO_EXTENSIONS = {
     ".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".flv",
     ".wmv", ".ts", ".mts", ".m2ts", ".mpg", ".mpeg", ".3gp",
 }
+
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 
 
 def format_bytes(size: int) -> str:
@@ -57,13 +59,16 @@ def probe_video(path: str | Path) -> dict[str, Any]:
 
 
 def _gif_parse(path: str | Path) -> dict[str, Any] | None:
-    """轻量解析 GIF 文件结构，统计帧数与每帧延迟（不解码像素）。
+    """轻量解析 GIF 文件结构，统计帧数、每帧延迟与颜色板大小（不解码像素）。
 
-    返回 ``{"width", "height", "frame_count", "durations_ms", "loop"}``；
-    文件损坏/无法解析时返回 None（调用方回退 PIL 逐帧迭代）。
+    返回 ``{"width", "height", "frame_count", "durations_ms", "loop",
+    "palette_size"}``；``palette_size`` 为颜色板（颜色表）条目数：优先全局
+    颜色表，无全局表时取各帧局部颜色表的最大值；文件损坏/无法解析时返回
+    None（调用方回退 PIL 逐帧迭代）。
 
     大 GIF 的 PIL 迭代需要解码全部帧（帧数越多越慢），UI 会因此卡死；
-    本解析只扫描块结构（GCE 延迟、图像描述符计数），耗时与像素无关。
+    本解析只扫描块结构（GCE 延迟、图像描述符计数、颜色表大小），耗时与
+    像素无关。
     """
     try:
         data = Path(path).read_bytes()
@@ -75,13 +80,16 @@ def _gif_parse(path: str | Path) -> dict[str, Any] | None:
     height = data[8] + data[9] * 256
     pos = 6 + 7
     packed = data[10]  # 逻辑屏幕描述符第 4 字节（偏移 10），bit7=全局颜色表标志
+    global_colors: int | None = None
     if packed & 0x80:  # 全局颜色表
-        pos += 3 * (1 << ((packed & 0x07) + 1))
+        global_colors = 1 << ((packed & 0x07) + 1)
+        pos += 3 * global_colors
     size = len(data)
     frame_count = 0
     durations: list[int] = []
     pending_delay: int | None = None  # 最近一个 GCE 的延迟（毫秒），作用于下一个图像
     loop: int | None = None
+    local_colors_max = 0
     while pos < size:
         block = data[pos]
         if block == 0x3B:  # trailer
@@ -95,7 +103,9 @@ def _gif_parse(path: str | Path) -> dict[str, Any] | None:
             image_packed = data[pos + 9]
             pos += 10
             if image_packed & 0x80:  # 局部颜色表
-                pos += 3 * (1 << ((image_packed & 0x07) + 1))
+                local_colors = 1 << ((image_packed & 0x07) + 1)
+                local_colors_max = max(local_colors_max, local_colors)
+                pos += 3 * local_colors
             if pos >= size:
                 return None
             pos += 1  # LZW 最小码长
@@ -157,7 +167,102 @@ def _gif_parse(path: str | Path) -> dict[str, Any] | None:
         "frame_count": frame_count,
         "durations_ms": durations,
         "loop": loop,
+        "palette_size": global_colors if global_colors is not None else (local_colors_max or None),
     }
+
+
+def _read_table(data: bytes, pos: int, count: int) -> list[tuple[int, int, int]]:
+    """读取 GIF 颜色表：count 个 RGB 三元组。"""
+    return [
+        (data[pos + index * 3], data[pos + index * 3 + 1], data[pos + index * 3 + 2])
+        for index in range(count)
+    ]
+
+
+def gif_palette_entries(path: str | Path) -> tuple[list[tuple[int, int, int]], int | None]:
+    """读取 GIF 颜色板条目（与 ``probe_gif`` 的「颜色板颜色数」同源，不解码像素）。
+
+    返回 ``(条目列表, 透明索引或 None)``。规则：全局颜色表存在且**非退化**
+    （至少 2 种不同条目，PIL 等编码器写的全黑占位表视为退化）时用全局表；
+    否则取各帧局部颜色表的并集（保持出现顺序）。并集超过 256 时抛
+    ``ValueError``（不支持）。透明索引来自图形控制扩展（GCE）的透明标志。
+    """
+    data = Path(path).read_bytes()
+    if len(data) < 13 or data[:6] not in (b"GIF87a", b"GIF89a"):
+        raise ValueError("不是有效的 GIF 文件")
+    pos = 6 + 7
+    packed = data[10]  # 逻辑屏幕描述符，bit7=全局颜色表标志
+    global_table: list[tuple[int, int, int]] = []
+    transparent: int | None = None
+    if packed & 0x80:
+        count = 1 << ((packed & 0x07) + 1)
+        global_table = _read_table(data, pos, count)
+        pos += 3 * count
+    size = len(data)
+    local_union: list[tuple[int, int, int]] = []
+    while pos < size:
+        block = data[pos]
+        if block == 0x3B:  # trailer
+            break
+        if block == 0x2C:  # 图像描述符
+            if pos + 10 > size:
+                break
+            image_packed = data[pos + 9]
+            pos += 10
+            if image_packed & 0x80:  # 局部颜色表
+                count = 1 << ((image_packed & 0x07) + 1)
+                table = _read_table(data, pos, count)
+                for entry in table:
+                    if entry not in local_union:
+                        local_union.append(entry)
+                pos += 3 * count
+            if pos >= size:
+                break
+            pos += 1  # LZW 最小码长
+            while pos < size:
+                sub_size = data[pos]
+                pos += 1
+                if sub_size == 0:
+                    break
+                pos += sub_size
+            continue
+        if block == 0x21:  # 扩展块
+            pos += 1
+            if pos >= size:
+                break
+            label = data[pos]
+            pos += 1
+            if label == 0xF9:  # 图形控制扩展：size=4, packed, delay_lo, delay_hi, transparent, 0x00
+                if pos + 6 > size:
+                    break
+                sub_size = data[pos]
+                if sub_size == 4 and (data[pos + 1] & 0x01):  # 透明标志
+                    transparent = data[pos + 4]
+                pos += sub_size + 2
+                continue
+            while pos < size:
+                sub_size = data[pos]
+                pos += 1
+                if sub_size == 0:
+                    break
+                pos += sub_size
+            continue
+        break  # 未知块：放弃
+    if global_table and len(set(global_table)) >= 2:
+        return global_table, transparent
+    if len(local_union) > 256:
+        raise ValueError("调色板颜色数大于 256，不支持")
+    return local_union, transparent
+
+
+def _format_frame_times(durations: list[int]) -> str:
+    """帧时间显示：恒定时单值；不恒定时按从小到大列举（去重）。"""
+    if not durations:
+        return "未知"
+    unique = sorted(set(durations))
+    if len(unique) <= 1:
+        return f"{durations[0]} ms"
+    return "、".join(f"{value} ms" for value in unique)
 
 
 def probe_gif(path: str | Path) -> dict[str, Any]:
@@ -167,7 +272,12 @@ def probe_gif(path: str | Path) -> dict[str, Any]:
         durations = parsed["durations_ms"]
         frame_count = parsed["frame_count"]
         constant = len(set(durations)) <= 1
-        duration_text = f"{durations[0]} ms" if constant and durations else "多个值"
+        # 颜色板条目数与调色板查看节点同源（退化全局表回退局部表并集），保证一致。
+        try:
+            entries, _transparent = gif_palette_entries(path)
+            palette_size = len(entries)
+        except Exception:
+            palette_size = parsed.get("palette_size")
         return {
             "文件名": path.name,
             "文件大小": path.stat().st_size,
@@ -175,17 +285,16 @@ def probe_gif(path: str | Path) -> dict[str, Any]:
             "帧数": frame_count,
             "总时长": f"{sum(durations)} ms",
             "帧时间是否恒定": "是" if constant else "否",
-            "帧时间": duration_text,
+            "帧时间": _format_frame_times(durations),
+            "颜色板颜色数": f"{palette_size} 色" if palette_size else "无颜色板",
             "循环次数": parsed["loop"] if parsed["loop"] is not None else "未指定",
         }
     with Image.open(path) as image:
         durations = [int(frame.info.get("duration", image.info.get("duration", 0)) or 0) for frame in ImageSequence.Iterator(image)]
         frame_count = len(durations)
         constant = len(set(durations)) <= 1
-        duration_text = (
-            f"{durations[0]} ms" if constant and durations
-            else "多个值"
-        )
+        palette = image.getpalette()
+        palette_size = len(palette) // 3 if palette else None
         return {
             "文件名": path.name,
             "文件大小": path.stat().st_size,
@@ -193,7 +302,8 @@ def probe_gif(path: str | Path) -> dict[str, Any]:
             "帧数": frame_count,
             "总时长": f"{sum(durations)} ms",
             "帧时间是否恒定": "是" if constant else "否",
-            "帧时间": duration_text,
+            "帧时间": _format_frame_times(durations),
+            "颜色板颜色数": f"{palette_size} 色" if palette_size else "无颜色板",
             "循环次数": image.info.get("loop", "未指定"),
         }
 
@@ -236,6 +346,14 @@ def source_frame_count(manifest: MediaManifest) -> int | None:
 
 
 def describe_output(output: Any) -> dict[str, Any]:
+    if isinstance(output, AnalysisResult):
+        # 分析类节点：合并预览文件信息与附加元数据（颜色数/分辨率等）。
+        info: dict[str, Any] = {}
+        path = Path(output.path)
+        if path.is_file():
+            info.update(describe_output(path))
+        info.update(output.metadata or {})
+        return info
     if isinstance(output, MediaManifest):
         info: dict[str, Any] = {
             "媒体类型": output.kind.value,
@@ -262,6 +380,14 @@ def describe_output(output: Any) -> dict[str, Any]:
     if isinstance(output, Path) and output.is_file():
         if output.suffix.lower() == ".gif":
             return probe_gif(output)
+        if output.suffix.lower() in IMAGE_EXTENSIONS:
+            info = {"文件名": output.name, "文件大小": output.stat().st_size}
+            try:
+                with Image.open(output) as image:
+                    info["尺寸"] = f"{image.width} × {image.height}"
+            except Exception:
+                pass
+            return info
         return {"文件名": output.name, "文件大小": output.stat().st_size}
     if isinstance(output, (tuple, list)) and output:
         files = [Path(item) for item in output if isinstance(item, (str, Path))]

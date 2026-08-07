@@ -1,7 +1,7 @@
 # Anime GIF Node Studio — 技术说明与复盘文档
 
 > 本文档面向后续开发/复盘：记录当前架构、设计决策、关键修正及其动机、已知限制与改进方向。
-> 最后更新：截取节点参数改为「slider 起点% + 持续秒数/帧数」、截取节点起始帧预览、GIF 元数据快速探测（工作线程）、重跑自动清理旧缓存、移除 Wand 进度监视器（随机原生崩溃）、gif 输入节点自身预览直接播放 gif。
+> 最后更新：图片1:1分辨率查看支持 GIF 动画播放（QMovie 按 1:1 显示）；gif调色板查看改用与元数据同源的结构解析（GIF 颜色表条目，退化占位表回退局部表并集，颜色数与「颜色板颜色数」天然一致），并禁用视频类型（仅支持图片序列及 GIF）。
 
 ---
 
@@ -223,9 +223,11 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 - `MediaManifest`：`媒体类型`、`源文件数`；**仅当 `sample_fps is not None` 时显示 `采样帧率`**
   （默认清单不再携带采样帧率，见 §6/§11）；
   源探测按后缀分派：
-  - `.gif` → `probe_gif`（帧数、总时长、帧时间、循环等）：优先走 `_gif_parse` 轻量解析器
-    （直接扫描 GIF 块结构：GCE 延迟、图像描述符计数、NETSCAPE 循环，**不解码像素**，
-    大 GIF 也不卡顿）；解析失败回退 PIL 逐帧迭代；
+  - `.gif` → `probe_gif`（帧数、总时长、帧时间、循环、**颜色板颜色数**等）：优先走 `_gif_parse` 轻量解析器
+    （直接扫描 GIF 块结构：GCE 延迟、图像描述符计数、NETSCAPE 循环、全局/局部颜色表大小，**不解码像素**，
+    大 GIF 也不卡顿）；解析失败回退 PIL 逐帧迭代。
+    - 颜色板颜色数 = 全局颜色表条目数（无全局表时取各帧局部颜色表最大值），如实反映文件中声明的调色板大小；
+    - 帧时间不恒定时，按**从小到大列举（去重）**显示，例如 `40 ms、80 ms、120 ms`；恒定时仍为单值。
   - 视频后缀（mp4/mkv/mov/webm/avi/...）→ `probe_video`：**总时长**（`h:mm:ss` / `m:ss` / `s`）与**帧率**（PyAV `average_rate`/`base_rate`）；
   - 其它 → 文件名 + 文件大小。
 - 元数据探测（含大 GIF 的 `probe_gif`）在**工作线程**内完成（`worker._run`/`_run_steps`），
@@ -277,6 +279,63 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 14. **GIF 元数据快速探测**：`_gif_parse` 直接扫描 GIF 块结构（GCE 延迟、图像描述符计数、NETSCAPE 循环）统计帧数/时长/循环，不解码像素；`probe_gif` 与 `source_frame_count` 优先走它，失败回退 PIL。大 GIF 元数据探测从「解码全部帧」降为「扫字节」，并移入工作线程计入运行耗时（修复「读大 GIF 元数据卡死、耗时不含」）。
 15. **截取参数改起点% + 持续时长**：`start`（0–100% slider）+ `duration`（持续秒数 float / 持续帧数 int），执行时 `end = start + duration`，同模式合成仍取交集；运行后物化起点帧预览（§5.5）。
 16. **重跑清理旧缓存**：节点由脏状态重跑成功后删除上一次运行留下的缓存（§9 第 6 条），避免缓存目录无限累积。
+17. **仿色节点（序列→序列）+ GIF 合成节点精简 + GIF 元数据增强**（用户设计决策）：
+    - 「GIF 仿色控制」重构为**独立处理节点**「仿色节点」（`dither`，序列→序列，`backend.ordered_dither_sequence`）：
+      逐帧 `MagickOrderedDitherImage`（channel="rgb"，Alpha 保留）。参数：
+      「仿色方式」下拉 = ImageMagick 官方 thresholds.xml 全部 19 种阈值图 + 应用自带
+      `data/thresholds.xml` 自定义映射（用户已添加 diag5x5、hlines2x2、hlines2x2a、hlines12x4，
+      `custom_threshold_maps()` 动态解析，改文件即生效）；
+      「均匀色阶（Posterization Levels）」下拉 = [2、6、8,8,4、13]，与阈值图组合为
+      `map,levels` 调用（等价 CLI `-ordered-dither 图,级别`；8,8,4 = R8/G8/B4 332 均匀立方体）；
+      「web安全颜色板」勾选 = 仿色后逐帧 remap 到 216 色板。已移除：帧速、均匀色彩、
+      帧/透明优化、手动导出 GIF。
+    - **gif 合成节点精简**：仅保留帧速、尺寸 %、帧/透明优化；删除路径输入框（颜色数与
+      半调参数一并移除，共享调色板量化固定 256 色 + FloydSteinberg——对已 ≤256 色的上游
+      序列误差为零、不破坏仿色节点成果，对未仿色的原图保持平滑）。执行始终写入节点
+      工作区固定缓存 `preview.gif`（`_execute_step` 清理旧缓存时保留该文件）；「导出…」
+      按钮弹保存框（默认 `output.gif`）把缓存 GIF 直接复制到用户路径，未运行/有未运行修改
+      时提示先运行。`ui._execution_plan` 的 preview_target 路径覆写机制随路径参数一起移除。
+    - **diag5x5 自定义阈值图**：官方 thresholds.xml 不含 diag 系列（7.1.1/7.1.2 均无，仅见于
+      ImageMagick Examples 文档作者本地配置），因此应用自带 `src/anime_gif_node_studio/data/thresholds.xml`
+      注册自定义映射，`configure_imagemagick` 恒把该目录前置到 `MAGICK_CONFIGURE_PATH`；
+      MagickCore 的 `GetThresholdMap` 会遍历配置路径中的全部 thresholds.xml，不会遮蔽安装目录的内建映射。
+    - **GIF 元数据增强**：`_gif_parse` 新增全局/局部颜色表大小解析，`probe_gif` 显示
+      「颜色板颜色数」；「帧时间」不恒定时按从小到大列举（去重）。
+      `probe_gif` 的颜色板条目数与调色板查看节点**同源**（`gif_palette_entries`）：
+      全局颜色表存在且非退化（≥2 种不同条目）时用全局表，否则回退局部表并集——保证两者永远一致。
+18. **仿色节点恢复「颜色数」参数 + 「分析」类别分析节点**（用户设计决策）：
+    - 仿色节点参数恢复为 map（阈值图）/ levels（均匀色阶）/ **colors（颜色数）** / web_safe：
+      `backend.ordered_dither_sequence` 在逐帧有序仿色后，对整条序列做
+      `MagickQuantizeImages` **共享调色板**量化到 colors（NoDither，有序仿色即仿色不再扩散；
+      颜色数不超过上限时无操作），再逐帧导出 PNG。
+    - 新增 `NodeCategory.ANALYSIS`（「分析」，节点库新分组）与两个无输出端点节点，输入为
+      「格式化清单 + 序列图片」双可选端口（按 `isinstance` 识别清单/序列，至少连接其一）：
+      * **gif调色板查看**（`palette_view`）：`backend.analysis_palette` 统计像素 RGB 去重
+        （GIF 逐帧 / 静态序列逐图 / 视频 PyAV 解码逐帧，`getcolors` C 级速度，早停），
+        **颜色数 > 256 直接 raise「不支持」**；`palette_swatch` 绘制 20px 色块色板图
+        （含透明时附棋盘格色块），输出 `AnalysisResult(色板图路径, {颜色数, 含透明})`。
+      * **图片1:1分辨率查看**（`res1to1_view`）：取序列第 0 帧 / 清单首帧（优先预览图），
+        预览框**按 1:1 原始像素不缩放**显示，自适应到图片尺寸（上限 480px，更大图片在框内
+        以 1:1 居中裁剪）；`ParameterPanel(preview_1to1=True)` 是固定 200×200 预览框约定的
+        按节点例外。
+    - `AnalysisResult`（domain.py）为分析节点的输出契约：`describe_output` 合并预览文件信息
+      + 附加元数据；`preview_path_for_node` 取 `path` 显示。`describe_output` 同时为图片路径
+      （png/jpg/webp/bmp）补充「尺寸」（PIL 头读取，廉价）。
+19. **分析节点细化（用户反馈）**：
+    - 图片1:1分辨率查看支持 **GIF 动画播放**：GIF 清单输入直接返回源 GIF 路径，
+      预览走 QMovie 按 1:1 播放（框自适应到动画尺寸，上限 480px；QMovie 无法裁剪，
+      超过上限的 GIF 等比缩小到上限）；元数据同时显示 probe_gif 的帧数/帧时间/颜色板颜色数。
+    - gif调色板查看 **禁用视频**：`analysis_palette` 对 VIDEO 清单直接
+      `raise ValueError("不支持视频输入，仅支持图片序列及 GIF")`（端口类型仍为
+      MANIFEST，无法在连线层区分子类型，故在运行时拒绝）。
+    - 调色板查看改用**与元数据同源的结构解析**（`media_info.gif_palette_entries`）：
+      GIF 输入读取颜色表条目（非退化全局表，否则局部表并集，>256 抛「不支持」），
+      颜色数 = 条目数，与 `probe_gif` 的「颜色板颜色数」天然一致（实测 yy记录.gif 256 == 256，
+      修复了此前「143 色 vs 256 色」的不一致）；序列输入仍统计像素 RGB 去重。
+    - **wand 可行性结论**：wand 无法读取 GIF 存储的颜色表（Python 绑定无 colormap API，
+      解码后图像不保留色表结构）；`Image.histogram` 统计的是 RGBA 像素组合，既无法得到
+      颜色表条目，又会被半透明边缘像素撑爆数量——不能实现本需求的一致性目标，
+      故采用结构解析（PIL getcolors 仅用于序列像素统计）。
 
 ---
 
@@ -340,7 +399,7 @@ Wand 通过 ctypes 绑定 MagickWand/MagickCore 动态库，因此**发行包必
 
 ---
 
-## 附录：节点清单（14 个，`NODE_CLASSES` 顺序）
+## 附录：节点清单（17 个，`NODE_CLASSES` 顺序）
 
 | kind | 类 | 类别 | 输入→输出 | 说明 |
 |---|---|---|---|---|
@@ -356,7 +415,10 @@ Wand 通过 ctypes 绑定 MagickWand/MagickCore 动态库，因此**发行包必
 | `hue` | `HueNode` | 一般处理 | 序列→序列 | 色相 |
 | `color_balance` | `ColorBalanceNode` | 一般处理 | 序列→序列 | RGB 通道缩放 |
 | `ping_pong` | `PingPongNode` | 一般处理 | 序列→序列 | 序列往复；帧滑条预览 |
-| `gif_export` | `GifExportNode` | 输出 | 序列→ | 预览缓存 + 显式导出；路径参数在导出按钮上方 |
+| `gif_export` | `GifExportNode` | 输出 | 序列→ | 帧速/尺寸%/帧透明优化；运行写缓存 preview.gif，「导出…」弹框保存（默认 output.gif） |
+| `dither` | `DitherNode` | 一般处理 | 序列→序列 | 仿色节点：阈值图下拉（官方全部 + data/thresholds.xml 自定义）、均匀色阶下拉 [2、6、8,8,4、13]、颜色数（共享调色板量化）、web安全颜色板；帧滑条预览 |
 | `png_export` | `PngExportNode` | 输出 | 序列→ | PNG 序列复制导出 |
+| `palette_view` | `PaletteViewNode` | 分析 | 清单/序列→（无输出） | gif调色板查看：GIF 读颜色表条目（与元数据一致）、序列统计像素；>256 色报错不支持；禁视频 |
+| `res1to1_view` | `ResolutionViewNode` | 分析 | 清单/序列→（无输出） | 图片1:1分辨率查看：1:1 不缩放，GIF 直接播放动画，框自适应（上限 480px） |
 
 端口约定：`格式化清单`（MANIFEST，橙色）与 `序列图片`（SEQUENCE，蓝色）。连线时按端口类型校验：不同类型端口拒绝连接并提示「非法连接：端口类型不符」；执行时同样校验，报错原因明确为端口类型不符。

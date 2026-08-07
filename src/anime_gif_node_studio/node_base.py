@@ -26,6 +26,7 @@ class NodeCategory(str, Enum):
     FORMAT = "格式化"
     PROCESS = "一般处理"
     OUTPUT = "输出"
+    ANALYSIS = "分析"
 
 
 @dataclass(frozen=True)
@@ -146,6 +147,7 @@ class ParameterPanel(QtWidgets.QWidget):
     geometry_changed = QtCore.Signal()
 
     PREVIEW_SIZE = 200  # 固定预览框边长（1:1），不随预览内容变化
+    MAX_1TO1_PREVIEW = 480  # 「图片1:1分辨率查看」预览框自适应上限（1:1 不缩放）
     STATUS_STYLE = {
         "dirty": ("待运行", "#ffbd59", (125, 82, 24)),
         "running": ("运行", "#62b4ff", (38, 88, 133)),
@@ -153,11 +155,12 @@ class ParameterPanel(QtWidgets.QWidget):
         "error": ("错误", "#ff6868", (135, 38, 45)),
     }
 
-    def __init__(self, definition: NodeDefinition, parent=None, *, export_enabled: bool = False, scrub_frames: bool = False, export_path_param: str | None = None):
+    def __init__(self, definition: NodeDefinition, parent=None, *, export_enabled: bool = False, scrub_frames: bool = False, export_path_param: str | None = None, preview_1to1: bool = False):
         super().__init__(parent)
         self.definition = definition
         self.widgets: dict[str, QtWidgets.QWidget] = {}
         self._scrub_frames = scrub_frames
+        self._preview_1to1 = preview_1to1
         self._frames: list[str] = []
         form = QtWidgets.QFormLayout(self)
         form.setContentsMargins(8, 8, 8, 8)
@@ -184,7 +187,7 @@ class ParameterPanel(QtWidgets.QWidget):
         self.node_info.setWordWrap(True)
         self.node_info.setStyleSheet("color:#b8bdc7;background:#202329;padding:5px;border-radius:3px")
         self.run_button = QtWidgets.QToolButton(arrowType=QtCore.Qt.ArrowType.RightArrow)
-        self.export_button = QtWidgets.QPushButton("导出到指定路径", self)
+        self.export_button = QtWidgets.QPushButton("导出…", self)
         self.export_button.setVisible(export_enabled)
         self.status = QtWidgets.QToolButton()
         actions = QtWidgets.QHBoxLayout()
@@ -315,19 +318,48 @@ class ParameterPanel(QtWidgets.QWidget):
         movie = QtGui.QMovie(str(path)) if str(path).lower().endswith(".gif") else None
         if movie and movie.isValid():
             movie.jumpToFrame(0)
-            movie.setScaledSize(self._fit_preview_size(movie.currentPixmap().size()))
-            self.preview.setMovie(movie)
-            self._movie = movie
-            movie.start()
+            if self._preview_1to1:
+                # 1:1 查看 GIF：不缩放播放；预览框自适应到动画尺寸（上限内为真实 1:1，
+                # 超过上限时 QMovie 只能等比缩小，无法像静态图那样居中裁剪）。
+                size = movie.currentPixmap().size()
+                box = QtCore.QSize(
+                    min(size.width(), self.MAX_1TO1_PREVIEW),
+                    min(size.height(), self.MAX_1TO1_PREVIEW),
+                )
+                movie.setScaledSize(box)
+                self.preview.setFixedSize(box)
+                self.preview.setMovie(movie)
+                self._movie = movie
+                movie.start()
+                self.adjustSize()
+                self.geometry_changed.emit()
+            else:
+                movie.setScaledSize(self._fit_preview_size(movie.currentPixmap().size()))
+                self.preview.setMovie(movie)
+                self._movie = movie
+                movie.start()
         else:
             pixmap = QtGui.QPixmap(str(path))
             if pixmap.isNull():
                 return
-            self.preview.setPixmap(pixmap.scaled(
-                self._fit_preview_size(pixmap.size()),
-                QtCore.Qt.AspectRatioMode.KeepAspectRatio,
-                QtCore.Qt.TransformationMode.SmoothTransformation,
-            ))
+            if self._preview_1to1:
+                # 1:1 分辨率查看：不缩放、不裁剪缩小；预览框自适应到图片尺寸
+                # （上限 MAX_1TO1_PREVIEW，更大的图片在框内以 1:1 居中裁剪显示）。
+                size = pixmap.size()
+                box = QtCore.QSize(
+                    min(size.width(), self.MAX_1TO1_PREVIEW),
+                    min(size.height(), self.MAX_1TO1_PREVIEW),
+                )
+                self.preview.setFixedSize(box)
+                self.preview.setPixmap(pixmap)
+                self.adjustSize()
+                self.geometry_changed.emit()
+            else:
+                self.preview.setPixmap(pixmap.scaled(
+                    self._fit_preview_size(pixmap.size()),
+                    QtCore.Qt.AspectRatioMode.KeepAspectRatio,
+                    QtCore.Qt.TransformationMode.SmoothTransformation,
+                ))
 
     def release_preview(self) -> None:
         movie = getattr(self, "_movie", None)
@@ -337,6 +369,9 @@ class ParameterPanel(QtWidgets.QWidget):
             movie.setFileName("")
             movie.deleteLater()
             self._movie = None
+        if self._preview_1to1:
+            # 1:1 查看：释放时恢复默认框尺寸，避免残留过大的预览框。
+            self.preview.setFixedSize(self.PREVIEW_SIZE, self.PREVIEW_SIZE)
         self.preview.setPixmap(QtGui.QPixmap())
         self.preview.clear()
         self.preview.setText("无预览")

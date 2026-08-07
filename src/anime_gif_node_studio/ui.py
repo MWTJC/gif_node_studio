@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 import time
 from pathlib import Path
 
@@ -8,11 +9,14 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtWidgets import QMenuBar
 
 from .backend import MediaBackend
-from .domain import MediaKind, MediaManifest, SequenceArtifact
+from .domain import AnalysisResult, MediaKind, MediaManifest, SequenceArtifact
 from .media_info import describe_output, display_metadata
 from .node_base import ParameterPanel, PortType, SliderSpinBox, StudioNode
 from .nodes import NODE_CLASSES, NodeCategory, node_class_by_kind, node_definitions
 from .worker import ExecutionWorker, TimedResult
+
+# 无输出端点的 GIF 终端节点：运行写入专用缓存 preview.gif，导出按钮才写用户文件。
+GIF_SINK_KINDS = frozenset({"gif_export"})
 
 
 class HelpWidget(QtWidgets.QWidget):
@@ -297,7 +301,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if not order: node.panel.show_preview(self.preview_path_for_node(node)); return
         request_id = node.id
         try:
-            plan = self._execution_plan(order, preview_target=node if node.KIND == "gif_export" else None)
+            plan = self._execution_plan(order)
         except ValueError as exc:
             self.statusBar().showMessage(f"无法运行：{exc}")
             if self.auto_mode:
@@ -315,12 +319,11 @@ class MainWindow(QtWidgets.QMainWindow):
             current.set_status("running" if current is order[0] else "dirty", "排队" if current is not order[0] else "")
         self.worker.submit_steps(request_id, plan, self._execute_step)
 
-    def _execution_plan(self, order, preview_target=None):
+    def _execution_plan(self, order):
         planned_ids = {node.id for node in order}
         plan = []
         for current in order:
             params = dict(current.params)
-            if current is preview_target: params["path"] = str(self.preview_export_path(current))
             upstream = []
             for input_port in current.input_ports():
                 for output_port in input_port.connected_ports():
@@ -368,15 +371,6 @@ class MainWindow(QtWidgets.QMainWindow):
             actual=self._port_type_label(actual),
         )
 
-    def _node_input_mismatch(self, node):
-        """检查节点全部输入连线的端口类型；返回首个不符描述或 None。"""
-        for input_port in node.input_ports():
-            for output_port in input_port.connected_ports():
-                mismatch = self._connection_type_mismatch(input_port, output_port)
-                if mismatch is not None:
-                    return mismatch
-        return None
-
     def _execute_step(self, step, produced, progress):
         node_id, node_class, params, upstream = step
         inputs = [produced[value] if source == "planned" else value for source, value in upstream]
@@ -413,7 +407,7 @@ class MainWindow(QtWidgets.QMainWindow):
             else describe_output(result)
         )
         current.dirty = False
-        if current.KIND == "gif_export": current.preview_output = self.preview_export_path(current)
+        if current.KIND in GIF_SINK_KINDS: current.preview_output = self.preview_export_path(current)
         current.set_status("clean")
         current.panel.show_preview(self.preview_path_for_node(current))
         if isinstance(result, SequenceArtifact):
@@ -470,6 +464,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def preview_path_for_node(self, node):
         output = node.preview_output or node.output_data
+        if isinstance(output, AnalysisResult):
+            path = Path(output.path)
+            return path if path.exists() else None
         if isinstance(output, SequenceArtifact) and output.frames: return Path(output.frames[0])
         if isinstance(output, MediaManifest):
             if node.KIND == "gif_input" and output.kind is MediaKind.ANIMATED_IMAGE and output.sources:
@@ -482,21 +479,21 @@ class MainWindow(QtWidgets.QMainWindow):
         return None
 
     def export_gif(self, node):
-        if node.KIND != "gif_export" or not node.params.get("path"): QtWidgets.QMessageBox.information(self, "指定导出路径", "请先在节点中选择 GIF 输出路径。"); return
-        mismatch = self._node_input_mismatch(node)
-        if mismatch is not None:
-            QtWidgets.QMessageBox.critical(self, "无法导出", mismatch)
+        """导出缓存 GIF：弹保存框（默认 output.gif），把缓存里计算好的 preview.gif 复制到目标。"""
+        if node.KIND not in GIF_SINK_KINDS:
             return
-        upstream = [up.output_data for nodes in node.connected_input_nodes().values() for up in nodes]
-        if not upstream or upstream[0] is None: self.run_to(node); return
-        node.set_status("running", "正在导出"); params = dict(node.params)
-        self.active_request = (node.id, [node], node); self.active_revisions = {node.id: node.revision}
-        self.worker.submit(
-            node.id,
-            lambda progress: type(node).execute(
-                list(upstream), params, self.backend.for_node(node.id, progress_callback=progress)
-            ),
-        )
+        if self.worker.busy:
+            self.statusBar().showMessage("已有任务运行中")
+            return
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(None, "导出 GIF", "output.gif", "GIF (*.gif)")
+        if not path:
+            return
+        preview = self.preview_export_path(node)
+        if node.dirty or not preview.exists():
+            QtWidgets.QMessageBox.information(self, "尚未生成缓存", "请先运行节点生成缓存 GIF，再点击导出。")
+            return
+        shutil.copy2(preview, path)
+        self.statusBar().showMessage(f"已导出：{path}")
 
     def delete_selection(self):
         if self.worker.busy: self.statusBar().showMessage("节点运行中，暂不能删除"); return

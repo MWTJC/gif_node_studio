@@ -45,6 +45,10 @@ def configure_imagemagick(candidates: Iterable[Path] = DEFAULT_INSTALLS) -> Imag
     返回的 runtime 恒不抛错——Wand 不可用时由调用方（backend）在真正需要
     GIF 能力时给出明确报错。
 
+    MAGICK_CONFIGURE_PATH 恒把应用自带的 ``data/`` 目录放在最前：该目录包含
+    自定义 ``thresholds.xml``（diag5x5 等官方配置没有的阈值图）。ImageMagick
+    会遍历配置路径中的全部 thresholds.xml，因此不会遮蔽安装目录的内建映射。
+
     幂等：每个进程只执行一次。重复调用会再次改写环境变量（PATH 重复前置、
     MAGICK_* 重新指向），实测会导致已加载的 wand/ImageMagick 出现随机性
     原生崩溃（access violation / illegal instruction）；而应用会为每个节点、
@@ -54,12 +58,16 @@ def configure_imagemagick(candidates: Iterable[Path] = DEFAULT_INSTALLS) -> Imag
     if _RUNTIME_CACHE is not None:
         return _RUNTIME_CACHE
     home = next((Path(path) for path in candidates if _has_magick_library(Path(path))), None)
+    # 应用自带配置目录：自定义 thresholds.xml（diag5x5 阈值图）。
+    data_dir = Path(__file__).resolve().parent / "data"
+    configure_path = str(data_dir)
     if home is not None:
         os.environ["MAGICK_HOME"] = str(home)
         os.environ["WAND_MAGICK_LIBRARY_PATH"] = str(home)
-        os.environ["MAGICK_CONFIGURE_PATH"] = str(home)  # colors.xml/policy.xml 等
         os.environ["MAGICK_MODULE_PATH"] = str(home / "modules")
         os.environ["PATH"] = str(home) + os.pathsep + os.environ.get("PATH", "")
+        configure_path += os.pathsep + str(home)
+    os.environ["MAGICK_CONFIGURE_PATH"] = configure_path
     try:
         from wand.image import Image as WandImage
 
