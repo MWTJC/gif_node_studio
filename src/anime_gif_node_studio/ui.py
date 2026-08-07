@@ -8,7 +8,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtWidgets import QMenuBar
 
 from .backend import MediaBackend
-from .domain import MediaManifest, SequenceArtifact
+from .domain import MediaKind, MediaManifest, SequenceArtifact
 from .media_info import describe_output, display_metadata
 from .node_base import ParameterPanel, PortType, SliderSpinBox, StudioNode
 from .nodes import NODE_CLASSES, NodeCategory, node_class_by_kind, node_definitions
@@ -380,7 +380,15 @@ class MainWindow(QtWidgets.QMainWindow):
     def _execute_step(self, step, produced, progress):
         node_id, node_class, params, upstream = step
         inputs = [produced[value] if source == "planned" else value for source, value in upstream]
-        return node_class.execute(inputs, params, self.backend.for_node(node_id, progress_callback=progress))
+        backend = self.backend.for_node(node_id, progress_callback=progress)
+        # 节点由脏状态重新运行：捕获上一次运行留下的缓存，成功后删除
+        # （新产物的 job 目录均为随机名，不会与旧缓存冲突）。
+        snapshot = backend.snapshot_workspace()
+        result = node_class.execute(inputs, params, backend)
+        # 保留被本次运行原地覆盖的固定文件（gif_export 的 preview.gif）；
+        # 删除失败（如 Windows 上文件被占用）不中断运行，留待下次清理。
+        backend.clear_previous_run(snapshot, {backend.workspace / "preview.gif"})
+        return result
 
     def _active_node(self, request_id, node_id):
         if not self.active_request or request_id != self.active_request[0]: return None
@@ -398,7 +406,12 @@ class MainWindow(QtWidgets.QMainWindow):
         result = timed_result.value if isinstance(timed_result, TimedResult) else timed_result
         current.output_data = result
         current.last_elapsed_seconds = timed_result.elapsed_seconds if isinstance(timed_result, TimedResult) else None
-        current.output_metadata = describe_output(result)
+        # 元数据已在工作线程计算（避免大 GIF 探测阻塞 UI），并计入运行耗时。
+        current.output_metadata = (
+            timed_result.metadata
+            if isinstance(timed_result, TimedResult) and timed_result.metadata is not None
+            else describe_output(result)
+        )
         current.dirty = False
         if current.KIND == "gif_export": current.preview_output = self.preview_export_path(current)
         current.set_status("clean")
@@ -420,7 +433,11 @@ class MainWindow(QtWidgets.QMainWindow):
         ):
             order[0].output_data = result
             order[0].last_elapsed_seconds = timed_result.elapsed_seconds if timed_result is not None else self.operation_elapsed.pop(request_id, None)
-            order[0].output_metadata = describe_output(result)
+            order[0].output_metadata = (
+                timed_result.metadata
+                if timed_result is not None and timed_result.metadata is not None
+                else describe_output(result)
+            )
             order[0].preview_output = None
             order[0].dirty = False
             order[0].set_status("clean")
@@ -455,6 +472,10 @@ class MainWindow(QtWidgets.QMainWindow):
         output = node.preview_output or node.output_data
         if isinstance(output, SequenceArtifact) and output.frames: return Path(output.frames[0])
         if isinstance(output, MediaManifest):
+            if node.KIND == "gif_input" and output.kind is MediaKind.ANIMATED_IMAGE and output.sources:
+                # gif 输入节点的预览框直接播放 gif 本身；首帧静态预览图仍经
+                # manifest.preview 输出给下游（裁剪示意/格式化前预览）。
+                return Path(output.sources[0])
             if output.preview: return Path(output.preview)
             if output.sources: return Path(output.sources[0])
         if isinstance(output, Path) and output.suffix.lower() == ".gif" and output.exists(): return output

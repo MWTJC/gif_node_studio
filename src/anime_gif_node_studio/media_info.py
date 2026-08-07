@@ -56,8 +56,128 @@ def probe_video(path: str | Path) -> dict[str, Any]:
     return info
 
 
+def _gif_parse(path: str | Path) -> dict[str, Any] | None:
+    """轻量解析 GIF 文件结构，统计帧数与每帧延迟（不解码像素）。
+
+    返回 ``{"width", "height", "frame_count", "durations_ms", "loop"}``；
+    文件损坏/无法解析时返回 None（调用方回退 PIL 逐帧迭代）。
+
+    大 GIF 的 PIL 迭代需要解码全部帧（帧数越多越慢），UI 会因此卡死；
+    本解析只扫描块结构（GCE 延迟、图像描述符计数），耗时与像素无关。
+    """
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return None
+    if len(data) < 13 or data[:6] not in (b"GIF87a", b"GIF89a"):
+        return None
+    width = data[6] + data[7] * 256
+    height = data[8] + data[9] * 256
+    pos = 6 + 7
+    packed = data[10]  # 逻辑屏幕描述符第 4 字节（偏移 10），bit7=全局颜色表标志
+    if packed & 0x80:  # 全局颜色表
+        pos += 3 * (1 << ((packed & 0x07) + 1))
+    size = len(data)
+    frame_count = 0
+    durations: list[int] = []
+    pending_delay: int | None = None  # 最近一个 GCE 的延迟（毫秒），作用于下一个图像
+    loop: int | None = None
+    while pos < size:
+        block = data[pos]
+        if block == 0x3B:  # trailer
+            break
+        if block == 0x2C:  # 图像描述符 → 一帧
+            frame_count += 1
+            durations.append(pending_delay if pending_delay is not None else 0)
+            pending_delay = None
+            if pos + 10 > size:
+                return None
+            image_packed = data[pos + 9]
+            pos += 10
+            if image_packed & 0x80:  # 局部颜色表
+                pos += 3 * (1 << ((image_packed & 0x07) + 1))
+            if pos >= size:
+                return None
+            pos += 1  # LZW 最小码长
+            while pos < size:
+                sub_size = data[pos]
+                pos += 1
+                if sub_size == 0:
+                    break
+                pos += sub_size
+            continue
+        if block == 0x21:  # 扩展块
+            pos += 1
+            if pos >= size:
+                return None
+            label = data[pos]
+            pos += 1
+            if label == 0xF9:  # 图形控制扩展：size=4, packed, delay_lo, delay_hi, transparent, 0x00
+                if pos + 6 > size:
+                    return None
+                sub_size = data[pos]
+                if sub_size == 4:
+                    pending_delay = (data[pos + 2] + data[pos + 3] * 256) * 10
+                pos += sub_size + 2  # 数据 + 终结字节 0x00
+                continue
+            if label == 0xFF:  # 应用扩展（NETSCAPE2.0 循环次数）
+                if pos < size:
+                    sub_size = data[pos]
+                    pos += 1
+                    if (
+                        sub_size == 11
+                        and pos + sub_size <= size
+                        and data[pos : pos + sub_size] == b"NETSCAPE2.0"
+                    ):
+                        pos += sub_size
+                        if pos + 4 <= size and data[pos] == 0x03 and data[pos + 1] == 0x01:
+                            loop = data[pos + 2] + data[pos + 3] * 256
+                            pos += 4
+                        while pos < size:
+                            s = data[pos]
+                            pos += 1
+                            if s == 0:
+                                break
+                            pos += s
+                        continue
+                    pos -= 1  # 非 NETSCAPE：回退，按通用子块读取
+            while pos < size:
+                sub_size = data[pos]
+                pos += 1
+                if sub_size == 0:
+                    break
+                pos += sub_size
+            continue
+        return None  # 未知块：放弃解析
+    if not frame_count:
+        return None
+    return {
+        "width": width,
+        "height": height,
+        "frame_count": frame_count,
+        "durations_ms": durations,
+        "loop": loop,
+    }
+
+
 def probe_gif(path: str | Path) -> dict[str, Any]:
     path = Path(path)
+    parsed = _gif_parse(path)
+    if parsed is not None:
+        durations = parsed["durations_ms"]
+        frame_count = parsed["frame_count"]
+        constant = len(set(durations)) <= 1
+        duration_text = f"{durations[0]} ms" if constant and durations else "多个值"
+        return {
+            "文件名": path.name,
+            "文件大小": path.stat().st_size,
+            "尺寸": f"{parsed['width']} × {parsed['height']}",
+            "帧数": frame_count,
+            "总时长": f"{sum(durations)} ms",
+            "帧时间是否恒定": "是" if constant else "否",
+            "帧时间": duration_text,
+            "循环次数": parsed["loop"] if parsed["loop"] is not None else "未指定",
+        }
     with Image.open(path) as image:
         durations = [int(frame.info.get("duration", image.info.get("duration", 0)) or 0) for frame in ImageSequence.Iterator(image)]
         frame_count = len(durations)
@@ -97,6 +217,9 @@ def source_frame_count(manifest: MediaManifest) -> int | None:
     first = Path(manifest.sources[0])
     try:
         if manifest.kind is MediaKind.ANIMATED_IMAGE:
+            parsed = _gif_parse(first)
+            if parsed is not None:
+                return parsed["frame_count"]
             with Image.open(first) as image:
                 return sum(1 for _ in ImageSequence.Iterator(image))
         with av.open(str(first)) as container:

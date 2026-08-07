@@ -1,7 +1,7 @@
 # Anime GIF Node Studio — 技术说明与复盘文档
 
 > 本文档面向后续开发/复盘：记录当前架构、设计决策、关键修正及其动机、已知限制与改进方向。
-> 最后更新：节点行为与预览机制大改后（采样帧率移入格式化节点、截取节点拆分、清单携带预览图、裁剪规格合成）。
+> 最后更新：截取节点参数改为「slider 起点% + 持续秒数/帧数」、截取节点起始帧预览、GIF 元数据快速探测（工作线程）、重跑自动清理旧缓存、移除 Wand 进度监视器（随机原生崩溃）、gif 输入节点自身预览直接播放 gif。
 
 ---
 
@@ -143,6 +143,22 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 
 - 预览框固定为 **200×200（1:1）**，不随预览内容变化；显示内容大于预览框时保持纵横比缩小显示，小于等于预览框时原尺寸显示（`ParameterPanel._fit_preview_size`）。
 
+### 5.5 截取节点：起始帧预览
+
+- `TimeTrimNode` / `FrameTrimNode` 运行后（**无需下游格式化**），`backend.extract_start_frame(manifest)`
+  物化截取起点帧并写入 `manifest.preview`，预览框直接显示起点帧：
+  - time 模式（视频）→ PyAV seek 到起点秒解码；
+  - frame 模式：静态序列直接引用 `sources[index]`；GIF 用 PIL `seek(index)`；
+    视频按帧号换算秒后 seek 解码。
+- 尽力而为：提取失败返回 `None`，保留上游预览不中断运行。
+- 语义一致性：下游裁剪节点会基于该起点帧做链式预览，与解码范围一致。
+
+### 5.6 gif 输入节点：自身预览框直接播放 gif
+
+- `manifest.preview` 仍为首帧静态 PNG（供下游裁剪示意/格式化前预览）；
+- 但 `ui.preview_path_for_node` 对 `gif_input` 节点特判：其**自身预览框**直接显示源 gif
+  （`QMovie` 播放动画），而非首帧静态图。源 gif 是用户文件，不参与缓存清理。
+
 ---
 
 ## 6. 规格合成语义（重要修正）
@@ -160,8 +176,10 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 否则预览（数据级累积）与解码（对原始源应用单份规格）必然分叉。
 
 - `CropNode`：`effective = manifest.crop.compose(own)`，写入 `manifest.crop`；预览应用 `own`（叠加在已裁剪的预览图上），两者结果一致。
-- `TimeTrimNode` / `FrameTrimNode`：**同模式**链式合成取交集
-  （`start = max(上游, 自身)`；`end = min(上游, 自身)`；百分比参数在执行时先按源总时长/总帧数换算为绝对单位）；
+- `TimeTrimNode` / `FrameTrimNode`：参数为「**slider 起点百分比** + **数值持续时长**」
+  （时间截取=持续秒数 float，帧位截取=持续帧数 int，`ParamDefinition.widget="spin"` 生成纯数值框）；
+  执行时 `start = 起点% × 源总时长/总帧数`、`end = start + 持续`；**同模式**链式合成取交集
+  （`start = max(上游, 自身)`；`end = min(上游, 自身)`）；
   交集为空时由 `MediaManifest` 校验抛出清晰错误。
 - **跨模式**（时间截取 + 帧位截取混链）：当前模型只存一份 `(range_mode, start, end)`，
   语义上无法表达「时间窗内的帧号」，故**后者生效、边界被替换**（见 §11 已知限制）。
@@ -205,9 +223,13 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 - `MediaManifest`：`媒体类型`、`源文件数`；**仅当 `sample_fps is not None` 时显示 `采样帧率`**
   （默认清单不再携带采样帧率，见 §6/§11）；
   源探测按后缀分派：
-  - `.gif` → `probe_gif`（帧数、总时长、帧时间、循环等，PIL）；
+  - `.gif` → `probe_gif`（帧数、总时长、帧时间、循环等）：优先走 `_gif_parse` 轻量解析器
+    （直接扫描 GIF 块结构：GCE 延迟、图像描述符计数、NETSCAPE 循环，**不解码像素**，
+    大 GIF 也不卡顿）；解析失败回退 PIL 逐帧迭代；
   - 视频后缀（mp4/mkv/mov/webm/avi/...）→ `probe_video`：**总时长**（`h:mm:ss` / `m:ss` / `s`）与**帧率**（PyAV `average_rate`/`base_rate`）；
   - 其它 → 文件名 + 文件大小。
+- 元数据探测（含大 GIF 的 `probe_gif`）在**工作线程**内完成（`worker._run`/`_run_steps`），
+  不阻塞 UI，且计入该步骤「上次运行耗时」。
 - `SequenceArtifact`：帧数、帧率、尺寸、是否含透明通道。
 
 ---
@@ -217,12 +239,18 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 1. UI 线程构建**纯执行计划**：`(node_id, 具体类, params, upstream 引用)`（`ui._execution_plan`）。
 2. `ExecutionWorker.submit_steps` 在工作线程按序执行 `具体类.execute(inputs, params, backend.for_node(node_id))`；执行期间 `backend` 通过注入的 `progress_callback` 把 `(fraction, label)` 经 `progress` 信号上报 UI。
 3. 每步发出 `step_started` / `step_succeeded`，UI 线程立即应用产物、`show_preview`、`set_sequence_frames`、状态与耗时；节点库底部共用进度条由 `progress` 信号驱动（fraction 为 `None` 时显示不确定进度）。
+   - 输出元数据（`describe_output`，可能探测大 GIF）在**工作线程**计算并随 `TimedResult.metadata` 返回，
+     不阻塞 UI，且计入该步骤「上次运行耗时」。
 4. 脏传播：参数/连线变化 → 下游全部 `dirty`；`run_to` 只跑脏祖先；`run_from` 跑脏链路。
    - **手动运行**（节点面板 ▶ 按钮）：`run_to(node, clear_preview=True)`，提交前先清空执行链上各节点预览框；
    - **自动模式**（工具栏「自动」）：仅执行到**用户当前调整的节点**为止（不再联动下游）；全局限频每秒最多 3 次（挂起队列 + 单次 QTimer）；节点报错时自动关闭自动模式并清空挂起请求；
    - **手动启用自动模式时**：立即把全部脏节点的链末端排队执行（启动即开始自动运行）；
    - **删除已连接节点时**：执行链中任何脏节点声明了输入端口却无连线则跳过本次自动运行（不报「节点无输入」），重新连线后自动恢复。
 5. 失败：`failed` 信号 + 状态置 `error`；不清除上次成功产物；自动模式下报错自动关闭自动模式。
+6. **重跑清理旧缓存**：节点由脏状态重新运行时，`_execute_step` 在执行前快照该节点工作区顶层条目
+   （`backend.snapshot_workspace`），执行成功后删除快照中的旧产物（`backend.clear_previous_run`，
+   尽力而为、删除失败不中断运行），仅保留被本次运行原地覆盖的固定文件（gif_export 的 `preview.gif`）；
+   新产物均为随机 job 目录，不会与旧缓存冲突。失败时旧缓存保留（上次成功产物仍可显示）。
 
 ---
 
@@ -240,9 +268,15 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 6. **NodeGraphQt 显示修复**：`StudioNodeItem` 修正标题撑宽与单侧 widget 不居中（§7）。
 7. **端口类型校验与自动模式调整**：连线建立后按 `PortDefinition.type` 校验（MANIFEST/SEQUENCE），不符立即撤销连线并弹「非法连接」；执行计划构建时再次校验，端口类型不符直接以明确原因拒绝运行（兼容旧预设加载的非法连线）；预览框固定 1:1 只缩不放；自动模式改为执行到当前调整节点、3 次/秒限频、报错自动关闭。
 8. **截取百分比化与面板增强**：时间/帧位截取参数改为百分比 slider（0–100%），执行时按源总时长/总帧数换算为绝对秒/帧号（`video_duration_seconds` / `source_frame_count`），同模式链式合成仍取交集；序列往复节点增加帧滑条预览（同格式化）；gif 合成节点的「输出 GIF」路径参数行移到「导出到指定路径」按钮上方；自动模式手动启用时立即运行全部脏节点，删除已连接节点后自动跳过无输入节点、重新连线恢复。
-9. **GIF 后端 Wand 化**：移除 `magick.exe` 子进程，GIF 解包与导出全部走 Wand（ctypes 绑定 MagickWand/MagickCore DLL）。导出流程 = 逐帧载入（缩放/dispose）→ `MagickQuantizeImages` 共享调色板量化（wand 高层 `quantize` 只作用当前帧，故直接调用序列版 API）→ `coalesce` → `optimize_layers` → 重设帧延迟 → 保存；进度经 `MagickSetImageProgressMonitor` 逐行回调（coalesce/optimize_layers 会替换 MagickWand 指针，替换后需重装监视器）。
+9. **GIF 后端 Wand 化**：移除 `magick.exe` 子进程，GIF 解包与导出全部走 Wand（ctypes 绑定 MagickWand/MagickCore DLL）。导出流程 = 逐帧载入（缩放/dispose）→ `MagickQuantizeImages` 共享调色板量化（wand 高层 `quantize` 只作用当前帧，故直接调用序列版 API）→ `coalesce` → `optimize_layers` → 重设帧延迟 → 保存。
 10. **视频流式解码**：`_decode_av` 整段解码并常驻内存 → `_format_video` seek 到窗口起点、解码到窗口终点即停、逐帧 reformat（swscale 缩放+RGBA）+ 裁剪 + 写盘即弃，内存峰值由「全部帧 × RGBA」降为「单帧」，且只解码窗口内帧；帧位截取用 PTS 推算全局帧号。
 11. **节点执行进度**：worker 新增 `progress(request_id, fraction, label)` 信号；`MediaBackend` 持有 `progress_callback`，`for_node` 透传；左侧节点库底部共用一根 QProgressBar（运行行为决定同一时刻只执行一个节点）。
+12. **移除 Wand 进度监视器（关键修复）**：`MagickSetImageProgressMonitor` 与 wand/ImageMagick 组合实测产生**随机性原生崩溃**（access violation / illegal instruction，进程内偶发、崩溃地址随机），导致格式化节点解包 GIF 失败（用户报告的「无法正常解包 gif」根因之一）。GIF 解码/导出路径全部移除监视器，进度改为逐帧/逐阶段显式上报（coalesce/量化/优化期间为不确定进度）。`configure_imagemagick` 同时改为**进程级幂等**（每进程只配置一次）——重复调用会反复改写环境变量（PATH 重复前置、MAGICK_* 重指向），实测同样会破坏已加载的 wand。
+    - 教训：移除监视器时**不得**连带删除模块级 `import ctypes`——`_wand_quantize_all` 的 `MagickQuantizeImages` argtypes/restype 设置仍依赖它，删掉会让 gif 合成节点报 `NameError: name 'ctypes' is not defined`（已由 `test_gif_export_full_chain` 回归测试覆盖）。
+13. **GIF 解包 alpha 修复**：逐帧导出时不得设置 `alpha_channel = True`——实测会把整帧 alpha 清零（无 disposal 的 GIF 全帧透明、disposal=2 的 GIF 首帧透明），coalesce 后的帧已自带正确 alpha 掩码，直接 PNG 导出即可。
+14. **GIF 元数据快速探测**：`_gif_parse` 直接扫描 GIF 块结构（GCE 延迟、图像描述符计数、NETSCAPE 循环）统计帧数/时长/循环，不解码像素；`probe_gif` 与 `source_frame_count` 优先走它，失败回退 PIL。大 GIF 元数据探测从「解码全部帧」降为「扫字节」，并移入工作线程计入运行耗时（修复「读大 GIF 元数据卡死、耗时不含」）。
+15. **截取参数改起点% + 持续时长**：`start`（0–100% slider）+ `duration`（持续秒数 float / 持续帧数 int），执行时 `end = start + duration`，同模式合成仍取交集；运行后物化起点帧预览（§5.5）。
+16. **重跑清理旧缓存**：节点由脏状态重跑成功后删除上一次运行留下的缓存（§9 第 6 条），避免缓存目录无限累积。
 
 ---
 
@@ -254,17 +288,22 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
    如需即时适配，可在重命名路径主动调用 `node.view.draw_node()`（未实现）。
 3. **目录构建需 QApplication**：`_definitions_by_class()` 实例化全部节点类（约 57 ms），
    只能在 QApplication 存在时调用；无 GUI 的脚本场景需先建 Qt 应用。
-4. **旧预设不兼容**：`TrimNode`/`kind="trim"` 已移除；且截取节点参数已从秒/帧号改为百分比（0–100%），
-   旧预设中的 `start`/`end` 数值会被当作百分比重新解释，需重建
-   （无迁移实现；如需兼容，可注册 `TrimNode` 别名类并映射到 `time_trim`）。
+4. **旧预设不兼容**：`TrimNode`/`kind="trim"` 已移除；且截取节点参数已从秒/帧号 → 百分比（0–100%）
+   又改为「起点 % + 持续秒数/帧数」（`start`/`duration`），旧预设中的 `start`/`end` 数值
+   会被重新解释或丢失，需重建（无迁移实现；如需兼容，可注册 `TrimNode` 别名类并映射到 `time_trim`）。
 5. **`engine.py` 未使用**：`ExecutionGraph`/`RuntimeNode` 无任何引用（历史遗留）。
    建议：删除，或作为框架无关引擎恢复用于无 GUI 测试/批处理。
 6. **视频首帧提取成本**：`extract_first_frame` 用 PyAV 解码至首个关键帧（首个 GOP），
    成本随 GOP 长度增长；对预览而言可接受，极端长 GOP 视频可考虑 seek 到首个关键帧。
 7. **GIF 后端**：仅使用 Wand（不再需要 `magick.exe` CLI）。若部署环境连 ImageMagick 动态库都没有，GIF 解包/导出会报错（视频链路不受影响）；发行时需随程序携带 ImageMagick 运行时（§13）。
-8. **测试现状**：`tests/test_nodes_refactor.py` 14 项（offscreen，`QT_QPA_PLATFORM=offscreen`），
-   覆盖目录/构造/预设往返/标题宽度/widget 居中/首帧预览/裁剪合成/截取合成/元数据条件显示；
+8. **进度粒度**：移除 `MagickSetImageProgressMonitor` 后（§10 第 12 条），GIF 的
+   coalesce/量化/优化等长操作期间进度条为不确定态（逐帧/逐阶段仍有显式进度）。
+9. **测试现状**：`tests/test_nodes_refactor.py` 20 项（offscreen，`QT_QPA_PLATFORM=offscreen`），
+   覆盖目录/构造/预设往返/标题宽度/widget 居中/首帧预览/裁剪合成/截取合成（起点%+持续）/元数据条件显示/
+   GIF 解包 alpha/GIF 快速探测/截取起始帧预览/重跑清缓存/GIF 合成导出全链路；
    视频链路在开发期用 PyAV 现场生成 mp4 验证过（未固化为测试文件）；GIF 链路依赖本机 ImageMagick。
+   注意：Hermes 环境的 `PYTHONPATH` 会把 hermes-agent venv 注入 sys.path（PIL 等被遮蔽），
+   测试若出现 wand 原生崩溃/异常，先确认 `sys.path` 中无 `hermes-agent` 条目。
 
 ---
 
@@ -272,7 +311,7 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 
 ```bash
 cd "<workspace>/anime-gif-node-studio"
-./.venv/Scripts/python.exe -m pytest -q        # 14 passed（offscreen 自动设置）
+./.venv/Scripts/python.exe -m pytest -q        # 19 passed（offscreen 自动设置）
 PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
 ```
 
@@ -307,9 +346,9 @@ Wand 通过 ctypes 绑定 MagickWand/MagickCore 动态库，因此**发行包必
 |---|---|---|---|---|
 | `video_input` | `VideoInputNode` | 输入 | → 格式化清单 | 首帧预览；元数据含总时长/帧率 |
 | `image_sequence_input` | `ImageSequenceInputNode` | 输入 | → 格式化清单 | 连续编号序列发现 |
-| `gif_input` | `GifInputNode` | 输入 | → 格式化清单 | 首帧预览 |
-| `time_trim` | `TimeTrimNode` | 预格式化 | 清单→清单 | 仅视频；总时长百分比 slider；同模式合成 |
-| `frame_trim` | `FrameTrimNode` | 预格式化 | 清单→清单 | 总帧数百分比 slider；同模式合成 |
+| `gif_input` | `GifInputNode` | 输入 | → 格式化清单 | 首帧预览；自身预览框直接播放 gif |
+| `time_trim` | `TimeTrimNode` | 预格式化 | 清单→清单 | 仅视频；起点 % slider + 持续秒数；起点帧预览；同模式合成 |
+| `frame_trim` | `FrameTrimNode` | 预格式化 | 清单→清单 | 起点 % slider + 持续帧数（int）；起点帧预览；同模式合成 |
 | `crop` | `CropNode` | 预格式化 | 清单→清单 | 规格合成 + 预览链式处理 |
 | `format` | `FormatNode` | 格式化 | 清单→序列 | 分辨率% + 采样帧率；帧滑动预览 |
 | `brightness` | `BrightnessNode` | 一般处理 | 序列→序列 | 亮度 |

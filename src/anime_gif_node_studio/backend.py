@@ -17,46 +17,6 @@ from .imagemagick import ImageMagickRuntime, configure_imagemagick, require_wand
 ProgressReporter = Callable[[float | None, str], None]
 
 
-# ---------------------------------------------------------------------------
-# Wand 进度监视器
-#
-# MagickSetImageProgressMonitor 实测有效：MagickCore 在长操作（quantize /
-# coalesce / optimize_layers / resize 等）期间按行/块回调，文本形如
-# "Classify/Image/xxx.png"。事件可能极密集（每行一次），内部按 1% 步长节流。
-# coalesce() / optimize_layers() 会以新 MagickWand 替换原指针，替换后需重新安装。
-# ---------------------------------------------------------------------------
-
-_WAND_PROGRESS_CB = ctypes.CFUNCTYPE(
-    ctypes.c_int, ctypes.c_char_p, ctypes.c_int64, ctypes.c_uint64, ctypes.c_void_p
-)
-
-
-def _install_wand_monitor(wand, emit: ProgressReporter) -> _WAND_PROGRESS_CB:
-    """为 wand 安装进度监视器；返回句柄，调用方必须保持引用直到操作结束。"""
-    from wand.api import library
-
-    last = [0.0]
-
-    def _cb(text, offset, extent, _client_data):
-        if extent and extent > 0:
-            fraction = offset / extent
-            if fraction - last[0] >= 0.01 or fraction >= 1.0:
-                last[0] = fraction
-                label = text.decode("utf-8", "replace") if text else ""
-                emit(min(1.0, fraction), label)
-        return 1  # MagickTrue：继续执行
-
-    callback = _WAND_PROGRESS_CB(_cb)
-    library.MagickSetImageProgressMonitor.argtypes = [
-        ctypes.c_void_p,
-        _WAND_PROGRESS_CB,
-        ctypes.c_void_p,
-    ]
-    library.MagickSetImageProgressMonitor.restype = ctypes.c_int
-    library.MagickSetImageProgressMonitor(ctypes.c_void_p(wand), callback, None)
-    return callback
-
-
 def _wand_quantize_all(wand, number_colors: int, dither_index: int) -> None:
     """对整个图像序列做共享调色板量化（等价 CLI 的 `-colors`）。
 
@@ -167,6 +127,63 @@ class MediaBackend:
             return str(target)
 
     # ------------------------------------------------------------------
+    # 截取起点帧预览（时间/帧位截取节点运行后，未格式化时显示）
+    # ------------------------------------------------------------------
+
+    def extract_start_frame(self, manifest: MediaManifest) -> str | None:
+        """物化截取起点的帧作为预览图；尽力而为，失败返回 None 不中断运行。
+
+        - time 模式：视频 PyAV seek 到起点秒解码；
+        - frame 模式：静态序列直接引用源文件，GIF 用 PIL 定位帧号，
+          视频按帧号换算秒后 seek 解码。
+        """
+        try:
+            if manifest.range_mode == "time":
+                if manifest.kind is not MediaKind.VIDEO:
+                    return None
+                seconds = float(manifest.start) if manifest.start is not None else 0.0
+                return self._extract_video_frame(manifest.sources[0], seconds)
+            index = int(manifest.start) if manifest.start is not None else 0
+            if manifest.kind is MediaKind.STATIC_SEQUENCE:
+                if not manifest.sources:
+                    return None
+                return manifest.sources[min(index, len(manifest.sources) - 1)]
+            if manifest.kind is MediaKind.ANIMATED_IMAGE:
+                with Image.open(manifest.sources[0]) as image:
+                    image.seek(index)
+                    target = self._job_dir("preview") / "frame.png"
+                    image.convert("RGBA").save(target, "PNG")
+                    return str(target)
+            with av.open(manifest.sources[0]) as container:
+                stream = container.streams.video[0]
+                fps = float(stream.average_rate or stream.base_rate or 1.0)
+                return self._extract_video_frame(container, index / fps)
+        except Exception:
+            return None
+
+    def _extract_video_frame(self, container_or_path, seconds: float) -> str | None:
+        """解码视频在 seconds 时刻的帧并物化为 PNG；失败返回 None。"""
+        try:
+            if isinstance(container_or_path, (str, Path)):
+                with av.open(container_or_path) as container:
+                    return self._extract_video_frame(container, seconds)
+            container = container_or_path
+            stream = container.streams.video[0]
+            if seconds > 0 and stream.time_base is not None:
+                offset = int(seconds * stream.time_base.denominator / stream.time_base.numerator)
+                container.seek(offset, stream=stream, backward=True)
+            for frame in container.decode(stream):
+                current = float(frame.time) if frame.time is not None else 0.0
+                if current < seconds - 1e-9:
+                    continue  # backward seek 落在关键帧，跳过窗口前的帧
+                target = self._job_dir("preview") / "frame.png"
+                frame.to_image().convert("RGBA").save(target, "PNG")
+                return str(target)
+        except Exception:
+            return None
+        return None
+
+    # ------------------------------------------------------------------
     # 格式化（三种源统一流式：逐帧处理、立即写盘，内存峰值 ≈ 单帧）
     # ------------------------------------------------------------------
 
@@ -218,14 +235,19 @@ class MediaBackend:
     def _format_animated_image(
         self, manifest: MediaManifest, output: Path, sample_fps: float
     ) -> SequenceArtifact:
-        """GIF 输入：Wand 合并部分帧（coalesce）后逐帧导出，再走裁剪/缩放。"""
+        """GIF 输入：Wand 合并部分帧（coalesce）后逐帧导出，再走裁剪/缩放。
+
+        注意：这里不再安装 MagickSetImageProgressMonitor 进度监视器——实测该
+        监视器与 wand/ImageMagick 组合会产生随机性原生内存崩溃（access
+        violation / illegal instruction，进程内偶发），导致解包失败；进度改为
+        逐帧显式上报（``self._progress``），coalesce 阶段显示不确定进度。
+        """
         require_wand(self.imagemagick, "GIF 解码")
         from wand.image import Image as WandImage
 
         written: list[str] = []
         width = height = 0
         with WandImage(filename=manifest.sources[0]) as gif:
-            monitor = _install_wand_monitor(gif.wand, self._progress)
             gif.coalesce()
             total = len(gif.sequence)
             for index in range(total):
@@ -234,7 +256,10 @@ class MediaBackend:
                     continue
                 frame = gif.sequence[index]
                 with WandImage(image=frame) as single:
-                    single.alpha_channel = True
+                    # 注意：不要强制 alpha_channel=True —— 实测会把整个帧的 alpha 清零
+                    # （无 disposal 的 GIF 全部帧透明、disposal=2 的 GIF 首帧透明），
+                    # 导致解包出的帧变成“看不见”的透明图。coalesce 后的帧已自带
+                    # 正确的 alpha 掩码，直接以 PNG 导出即可保留。
                     single.format = "png"
                     blob = single.make_blob()
                 image = Image.open(io.BytesIO(blob)).convert("RGBA")
@@ -454,14 +479,14 @@ class MediaBackend:
                     gif.sequence.append(frame)
                 self._progress((index + 1) / total, "载入帧")
 
-            monitor = _install_wand_monitor(gif.wand, self._progress)
+            # 说明：进度不再依赖 MagickSetImageProgressMonitor（与 wand 组合存在
+            # 随机性原生崩溃，见 _format_animated_image 注释）；各阶段用显式
+            # 进度上报，长操作（量化/优化）期间为不确定进度。
             _wand_quantize_all(gif.wand, max(2, min(256, colors)), dither_method)
             self._progress(1.0, "量化调色板")
 
             if optimize:
-                monitor = _install_wand_monitor(gif.wand, self._progress)
                 gif.coalesce()
-                monitor = _install_wand_monitor(gif.wand, self._progress)  # wand 已替换
                 gif.optimize_layers()
                 self._progress(1.0, "优化帧")
 
@@ -470,7 +495,6 @@ class MediaBackend:
                 frame.delay = delay
             gif.loop = loop
 
-            monitor = _install_wand_monitor(gif.wand, self._progress)
             gif.save(filename=str(path))
             self._progress(1.0, "导出完成")
         return path
@@ -489,6 +513,31 @@ class MediaBackend:
             self.clear_workspace()
             return
         self._remove_path(self.workspace)
+
+    def snapshot_workspace(self) -> list[Path]:
+        """列出本节点工作区顶层的既有产物（上一次运行留下的缓存）。
+
+        在节点重新运行前调用；执行成功后把这些条目交给
+        :meth:`clear_previous_run` 删除。
+        """
+        if not self.workspace.exists():
+            return []
+        return list(self.workspace.iterdir())
+
+    def clear_previous_run(self, snapshot: list[Path], keep: set[Path] | None = None) -> None:
+        """删除节点重新运行前的旧缓存（尽力而为，失败不中断运行）。
+
+        ``snapshot`` 须在本次运行开始前捕获；``keep`` 中的路径跳过
+        （例如被本次运行原地覆盖的固定文件 gif_export 的 preview.gif）。
+        """
+        keep = keep or set()
+        for path in snapshot:
+            if path in keep:
+                continue
+            try:
+                self._remove_path(path)
+            except Exception:
+                pass
 
     @staticmethod
     def _remove_path(path: Path, attempts: int = 5) -> None:

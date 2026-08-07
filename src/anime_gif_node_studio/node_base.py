@@ -43,6 +43,7 @@ class ParamDefinition:
     minimum: float | None = None
     maximum: float | None = None
     choices: tuple[str, ...] = ()
+    widget: str = ""  # "" = 默认（有范围时 slider+数值框）；"spin" = 仅数值框（如截取持续时长/帧数）
 
 
 @dataclass(frozen=True)
@@ -229,6 +230,18 @@ class ParameterPanel(QtWidgets.QWidget):
             widget = QtWidgets.QCheckBox()
             widget.setChecked(bool(parameter.default))
             widget.toggled.connect(lambda _value: self.changed.emit(self.values()))
+            return widget
+        if parameter.widget == "spin":
+            # 仅数值框（无滑条）：用于截取节点的“持续秒数/帧数”等数值输入。
+            widget = QtWidgets.QSpinBox() if parameter.kind == "int" else QtWidgets.QDoubleSpinBox()
+            if not parameter.kind == "int":
+                widget.setDecimals(1)
+            if parameter.minimum is not None:
+                widget.setMinimum(parameter.minimum)
+            if parameter.maximum is not None:
+                widget.setMaximum(parameter.maximum)
+            widget.setValue(parameter.default)
+            widget.valueChanged.connect(lambda _value: self.changed.emit(self.values()))
             return widget
         if parameter.minimum is not None and parameter.maximum is not None:
             widget = SliderSpinBox(

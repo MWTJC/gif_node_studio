@@ -2,16 +2,19 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from PySide6 import QtCore
+
+from .media_info import describe_output
 
 
 @dataclass(frozen=True)
 class TimedResult:
     value: Any
     elapsed_seconds: float
+    metadata: dict[str, Any] | None = field(default=None)
 
 
 class _Runner(QtCore.QObject):
@@ -38,8 +41,12 @@ class _Runner(QtCore.QObject):
                 self.progress.emit(request_id, fraction, label)
 
             result = operation(report)
-            self.operation_timing.emit(request_id, time.perf_counter() - started_at)
-            self.succeeded.emit(request_id, result)
+            # 输出元数据探测（大 GIF 的帧数/时长统计等）在工作线程完成，
+            # 避免阻塞 UI；并计入本次运行耗时，使“上次运行耗时”反映真实总时长。
+            metadata = describe_output(result)
+            elapsed = time.perf_counter() - started_at
+            self.operation_timing.emit(request_id, elapsed)
+            self.succeeded.emit(request_id, TimedResult(result, elapsed, metadata))
         except Exception as exc:
             self.failed.emit(request_id, str(exc))
 
@@ -63,7 +70,10 @@ class _Runner(QtCore.QObject):
 
                 result = operation(step, produced, report)
                 produced[node_id] = result
-                self.step_succeeded.emit(request_id, node_id, TimedResult(result, time.perf_counter() - started_at))
+                # 元数据在工作线程计算并计入耗时（见 _run 注释）。
+                metadata = describe_output(result)
+                elapsed = time.perf_counter() - started_at
+                self.step_succeeded.emit(request_id, node_id, TimedResult(result, elapsed, metadata))
             self.succeeded.emit(request_id, produced)
         except Exception as exc:
             self.failed.emit(request_id, str(exc))

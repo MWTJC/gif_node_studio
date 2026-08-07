@@ -44,7 +44,15 @@ def configure_imagemagick(candidates: Iterable[Path] = DEFAULT_INSTALLS) -> Imag
     配置/模块查找都指向该目录；未找到时交由系统路径解析（仍可能可用）。
     返回的 runtime 恒不抛错——Wand 不可用时由调用方（backend）在真正需要
     GIF 能力时给出明确报错。
+
+    幂等：每个进程只执行一次。重复调用会再次改写环境变量（PATH 重复前置、
+    MAGICK_* 重新指向），实测会导致已加载的 wand/ImageMagick 出现随机性
+    原生崩溃（access violation / illegal instruction）；而应用会为每个节点、
+    每次运行创建新的 MediaBackend，必须保证这里只配置一次。
     """
+    global _RUNTIME_CACHE
+    if _RUNTIME_CACHE is not None:
+        return _RUNTIME_CACHE
     home = next((Path(path) for path in candidates if _has_magick_library(Path(path))), None)
     if home is not None:
         os.environ["MAGICK_HOME"] = str(home)
@@ -64,9 +72,13 @@ def configure_imagemagick(candidates: Iterable[Path] = DEFAULT_INSTALLS) -> Imag
             version = getattr(wand_version, "MAGICK_VERSION", None)
         except Exception:
             pass
-        return ImageMagickRuntime(home, True, version)
+        _RUNTIME_CACHE = ImageMagickRuntime(home, True, version)
     except (ImportError, OSError):
-        return ImageMagickRuntime(home, False, None)
+        _RUNTIME_CACHE = ImageMagickRuntime(home, False, None)
+    return _RUNTIME_CACHE
+
+
+_RUNTIME_CACHE: ImageMagickRuntime | None = None
 
 
 def require_wand(runtime: ImageMagickRuntime, operation: str) -> None:

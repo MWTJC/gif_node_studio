@@ -109,10 +109,10 @@ class TimeTrimNode(ManifestNode):
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
                     P("start", "开始 %", "float", 0.0, 0, 100),
-                    P("end", "结束 %", "float", 100.0, 0, 100),
+                    P("duration", "持续秒数", "float", 5.0, 0.1, 3600, widget="spin"),
                 ),
             ),
-            help="按源视频总时长的百分比截取解码范围，仅支持视频输入。",
+            help="滑条选择起点百分比，数值框指定持续秒数；仅支持视频输入。运行后预览框显示截取起点帧。",
         )
 
     @classmethod
@@ -124,7 +124,7 @@ class TimeTrimNode(ManifestNode):
         if not duration:
             raise ValueError("无法获取视频总时长，无法按百分比截取")
         start = float(params["start"]) / 100.0 * duration
-        end = float(params["end"]) / 100.0 * duration
+        end = start + float(params["duration"])
         if manifest.range_mode == "time":
             # 与前级时间截取合成（取交集），避免后级覆盖前级边界；
             # 若区间无交集，MediaManifest 校验会抛出清晰的错误。
@@ -133,7 +133,12 @@ class TimeTrimNode(ManifestNode):
             end = min(upstream_end, end)
             if end == float("inf"):
                 end = None
-        return replace(manifest, range_mode="time", start=start, end=end)
+        trimmed = replace(manifest, range_mode="time", start=start, end=end)
+        # 运行后（未接格式化时）在预览框显示截取起点帧。
+        preview = backend.extract_start_frame(trimmed) if backend is not None else None
+        if preview is not None:
+            trimmed = replace(trimmed, preview=preview)
+        return trimmed
 
 
 class FrameTrimNode(ManifestNode):
@@ -147,10 +152,10 @@ class FrameTrimNode(ManifestNode):
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
                     P("start", "开始 %", "float", 0.0, 0, 100),
-                    P("end", "结束 %", "float", 100.0, 0, 100),
+                    P("duration", "持续帧数", "int", 30, 1, 100000, widget="spin"),
                 ),
             ),
-            help="按源媒体总帧数的百分比截取范围，适用于视频、GIF 与静态图片序列。",
+            help="滑条选择起点百分比，数值框指定持续帧数（整数）；适用于视频、GIF 与静态图片序列。运行后预览框显示截取起点帧。",
         )
 
     @classmethod
@@ -160,14 +165,19 @@ class FrameTrimNode(ManifestNode):
         if not total:
             raise ValueError("无法确定源总帧数，无法按百分比截取")
         start = round(float(params["start"]) / 100.0 * total)
-        end = round(float(params["end"]) / 100.0 * total)
+        end = start + int(params["duration"])
         if manifest.range_mode == "frame":
             # 与前级帧位截取合成（取交集），避免后级覆盖前级边界。
             start = max(int(manifest.start) if manifest.start is not None else 0, start)
             upstream_end = int(manifest.end) if manifest.end is not None else None
             if upstream_end is not None:
                 end = min(end, upstream_end)
-        return replace(manifest, range_mode="frame", start=start, end=end)
+        trimmed = replace(manifest, range_mode="frame", start=start, end=end)
+        # 运行后（未接格式化时）在预览框显示截取起点帧。
+        preview = backend.extract_start_frame(trimmed) if backend is not None else None
+        if preview is not None:
+            trimmed = replace(trimmed, preview=preview)
+        return trimmed
 
 
 class CropNode(ManifestNode):
