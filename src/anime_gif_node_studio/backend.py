@@ -9,7 +9,7 @@ from pathlib import Path
 import av
 from PIL import Image, ImageEnhance
 
-from .domain import MediaKind, MediaManifest, SequenceArtifact
+from .domain import CropSpec, MediaKind, MediaManifest, SequenceArtifact
 from .imagemagick import configure_imagemagick
 
 
@@ -29,14 +29,59 @@ class MediaBackend:
         path.mkdir(parents=True)
         return path
 
+    def extract_first_frame(self, manifest: MediaManifest) -> str:
+        """Return a representative first-frame image path for the manifest.
+
+        Static sequences already contain images, so their first source is used
+        directly; video and animated images get one frame materialized as PNG
+        into this backend's workspace.
+        """
+        if manifest.kind is MediaKind.STATIC_SEQUENCE:
+            return manifest.sources[0]
+        output = self._job_dir("preview")
+        target = output / "frame_000000.png"
+        if manifest.kind is MediaKind.ANIMATED_IMAGE:
+            with Image.open(manifest.sources[0]) as image:
+                image.seek(0)
+                image.convert("RGBA").save(target, "PNG")
+            return str(target)
+        with av.open(manifest.sources[0]) as container:
+            stream = container.streams.video[0]
+            for frame in container.decode(stream):
+                frame.to_image().convert("RGBA").save(target, "PNG")
+                return str(target)
+        raise ValueError("无法提取视频首帧")
+
+    def crop_preview(self, manifest: MediaManifest, crop: CropSpec) -> str:
+        """Apply the crop to the manifest's preview frame and materialize it.
+
+        Uses the preview image carried by the manifest when present, otherwise
+        falls back to extracting the first frame from the sources.
+        """
+        source = manifest.preview or self.extract_first_frame(manifest)
+        with Image.open(source) as image:
+            rgba = image.convert("RGBA")
+            width, height = rgba.size
+            box = (
+                round(crop.left * width),
+                round(crop.top * height),
+                round(crop.right * width),
+                round(crop.bottom * height),
+            )
+            cropped = rgba.crop(box)
+            target = self._job_dir("crop_preview") / "preview.png"
+            cropped.save(target, "PNG")
+            return str(target)
+
     def format_manifest(self, manifest: MediaManifest) -> SequenceArtifact:
         output = self._job_dir("format")
+        sample_fps = manifest.sample_fps if manifest.sample_fps else 12.0
         if manifest.kind is MediaKind.STATIC_SEQUENCE:
-            source_frames = [(Image.open(path).convert("RGBA"), i / manifest.sample_fps) for i, path in enumerate(manifest.sources)]
+            source_frames = [(Image.open(path).convert("RGBA"), i / sample_fps) for i, path in enumerate(manifest.sources)]
         elif manifest.kind is MediaKind.ANIMATED_IMAGE:
-            source_frames = self._decode_gif_imagemagick(manifest, output / "decoded")
+            source_frames = self._decode_gif_imagemagick(manifest, output / "decoded", sample_fps)
         else:
-            source_frames = self._decode_av(manifest)
+            source_frames = self._decode_av(manifest, sample_fps)
         written: list[str] = []
         width = height = 0
         for index, (image, seconds) in enumerate(source_frames):
@@ -57,9 +102,9 @@ class MediaBackend:
             written.append(str(target))
         if not written:
             raise ValueError("selected range produced no frames")
-        return SequenceArtifact(tuple(written), manifest.sample_fps, width, height, True, str(output))
+        return SequenceArtifact(tuple(written), sample_fps, width, height, True, str(output))
 
-    def _decode_gif_imagemagick(self, manifest: MediaManifest, output: Path) -> list[tuple[Image.Image, float]]:
+    def _decode_gif_imagemagick(self, manifest: MediaManifest, output: Path, sample_fps: float) -> list[tuple[Image.Image, float]]:
         """Coalesce every GIF frame with ImageMagick, retaining partial-frame animations."""
         output.mkdir(parents=True, exist_ok=True)
         source = manifest.sources[0]
@@ -86,26 +131,26 @@ class MediaBackend:
         frames: list[tuple[Image.Image, float]] = []
         for index, path in enumerate(paths):
             with Image.open(path) as image:
-                frames.append((image.convert("RGBA").copy(), index / manifest.sample_fps))
+                frames.append((image.convert("RGBA").copy(), index / sample_fps))
         return frames
 
-    def _decode_av(self, manifest: MediaManifest) -> list[tuple[Image.Image, float]]:
+    def _decode_av(self, manifest: MediaManifest, sample_fps: float) -> list[tuple[Image.Image, float]]:
         frames: list[tuple[Image.Image, float]] = []
         with av.open(manifest.sources[0]) as container:
             stream = container.streams.video[0]
             decoded: list[tuple[Image.Image, float]] = []
             for idx, frame in enumerate(container.decode(stream)):
-                seconds = float(frame.time) if frame.time is not None else idx / float(stream.average_rate or manifest.sample_fps)
+                seconds = float(frame.time) if frame.time is not None else idx / float(stream.average_rate or sample_fps)
                 decoded.append((frame.to_image().convert("RGBA"), seconds))
             if not decoded:
                 return []
             start = float(manifest.start or 0) if manifest.range_mode == "time" else 0
-            end = float(manifest.end) if manifest.range_mode == "time" and manifest.end is not None else decoded[-1][1] + 1 / manifest.sample_fps
+            end = float(manifest.end) if manifest.range_mode == "time" and manifest.end is not None else decoded[-1][1] + 1 / sample_fps
             next_sample = start
             for image, seconds in decoded:
                 if seconds + 1e-9 >= next_sample and seconds < end:
                     frames.append((image, seconds))
-                    next_sample += 1 / manifest.sample_fps
+                    next_sample += 1 / sample_fps
         return frames
 
     @staticmethod

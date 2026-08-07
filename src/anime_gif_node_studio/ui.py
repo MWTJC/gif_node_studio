@@ -221,6 +221,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if current.KIND == "gif_export": current.preview_output = self.preview_export_path(current)
         current.set_status("clean")
         current.panel.show_preview(self.preview_path_for_node(current))
+        if isinstance(result, SequenceArtifact):
+            current.panel.set_sequence_frames(result.frames)
         current.panel.show_runtime_info(current.last_elapsed_seconds, self.backend.for_node(current.id).cache_size())
         if current in self.graph.selected_nodes(): self.help.show_node(current)
 
@@ -241,6 +243,8 @@ class MainWindow(QtWidgets.QMainWindow):
             order[0].dirty = False
             order[0].set_status("clean")
             order[0].panel.show_preview(self.preview_path_for_node(order[0]))
+            if isinstance(result, SequenceArtifact):
+                order[0].panel.set_sequence_frames(result.frames)
             order[0].panel.show_runtime_info(order[0].last_elapsed_seconds, self.backend.for_node(order[0].id).cache_size())
             if order[0] in self.graph.selected_nodes(): self.help.show_node(order[0])
         self.active_request = None; self.active_revisions = {}; self.statusBar().showMessage("节点运行完成")
@@ -261,7 +265,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def preview_path_for_node(self, node):
         output = node.preview_output or node.output_data
         if isinstance(output, SequenceArtifact) and output.frames: return Path(output.frames[0])
-        if isinstance(output, MediaManifest) and output.sources: return Path(output.sources[0])
+        if isinstance(output, MediaManifest):
+            if output.preview: return Path(output.preview)
+            if output.sources: return Path(output.sources[0])
         if isinstance(output, Path) and output.suffix.lower() == ".gif" and output.exists(): return output
         return None
 

@@ -23,6 +23,22 @@ class CropSpec:
         if not (0 <= self.left < self.right <= 1 and 0 <= self.top < self.bottom <= 1):
             raise ValueError("crop bounds must be normalized and increasing")
 
+    def compose(self, inner: "CropSpec") -> "CropSpec":
+        """Combine two normalized crop specs into one equivalent spec.
+
+        ``self`` is applied to the original frame first, then ``inner`` crops
+        within the resulting region. The result is a single spec that produces
+        the same output as applying both in sequence — this keeps chained crop
+        nodes consistent between preview (data-level chaining) and decode
+        (single spec applied to the original source).
+        """
+        return CropSpec(
+            self.left + inner.left * (self.right - self.left),
+            self.top + inner.top * (self.bottom - self.top),
+            self.left + inner.right * (self.right - self.left),
+            self.top + inner.bottom * (self.bottom - self.top),
+        )
+
 
 @dataclass(frozen=True)
 class MediaManifest:
@@ -30,15 +46,16 @@ class MediaManifest:
     sources: tuple[str, ...]
     start: float | int | None = None
     end: float | int | None = None
-    sample_fps: float = 12.0
+    sample_fps: float | None = None
     crop: CropSpec = CropSpec()
     scale_percent: int = 100
     range_mode: str = "time"
+    preview: str | None = None
 
     def __post_init__(self) -> None:
         if not self.sources:
             raise ValueError("at least one source is required")
-        if self.sample_fps <= 0:
+        if self.sample_fps is not None and self.sample_fps <= 0:
             raise ValueError("sample_fps must be positive")
         if not 1 <= self.scale_percent <= 100:
             raise ValueError("scale_percent must be between 1 and 100")

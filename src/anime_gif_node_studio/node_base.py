@@ -153,10 +153,12 @@ class ParameterPanel(QtWidgets.QWidget):
         "error": ("错误", "#ff6868", (135, 38, 45)),
     }
 
-    def __init__(self, definition: NodeDefinition, parent=None, *, export_enabled: bool = False):
+    def __init__(self, definition: NodeDefinition, parent=None, *, export_enabled: bool = False, scrub_frames: bool = False):
         super().__init__(parent)
         self.definition = definition
         self.widgets: dict[str, QtWidgets.QWidget] = {}
+        self._scrub_frames = scrub_frames
+        self._frames: list[str] = []
         form = QtWidgets.QFormLayout(self)
         form.setContentsMargins(8, 8, 8, 8)
         for parameter in definition.params:
@@ -167,6 +169,15 @@ class ParameterPanel(QtWidgets.QWidget):
         self.preview.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.preview.setFixedSize(200, 200)
         self.preview.setStyleSheet("background:#14161a;border:1px solid #444")
+        if scrub_frames:
+            self.frame_slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
+            self.frame_slider.setEnabled(False)
+            self.frame_slider.valueChanged.connect(self._on_scrub)
+            self.frame_label = QtWidgets.QLabel("—")
+            scrub_row = QtWidgets.QHBoxLayout()
+            scrub_row.addWidget(self.frame_slider, 1)
+            scrub_row.addWidget(self.frame_label)
+            form.addRow(scrub_row)
         self.node_info = QtWidgets.QLabel("上次运行耗时：—\n缓存大小：0 B")
         self.node_info.setWordWrap(True)
         self.node_info.setStyleSheet("color:#b8bdc7;background:#202329;padding:5px;border-radius:3px")
@@ -254,6 +265,26 @@ class ParameterPanel(QtWidgets.QWidget):
         text, color, _ = self.STATUS_STYLE[state]
         self.status.setText(text + (f" {detail}" if detail else ""))
         self.status.setStyleSheet(f"background:{color};color:ADR-0111;font-weight:bold")
+
+    def set_sequence_frames(self, frames: list[str]) -> None:
+        """Feed decoded sequence frames to the preview scrubber (if enabled)."""
+        if not self._scrub_frames:
+            return
+        self._frames = list(frames or [])
+        if not self._frames:
+            self.frame_slider.setEnabled(False)
+            self.frame_label.setText("—")
+            return
+        self.frame_slider.setEnabled(True)
+        self.frame_slider.setRange(0, len(self._frames) - 1)
+        self.frame_slider.setValue(0)
+        self._on_scrub(0)
+
+    def _on_scrub(self, index: int) -> None:
+        if not (0 <= index < len(self._frames)):
+            return
+        self.frame_label.setText(f"帧 {index + 1}/{len(self._frames)}")
+        self.show_preview(self._frames[index])
 
     def show_preview(self, path: str | Path | None) -> None:
         # A QMovie keeps its source file open on Windows.  Always detach the

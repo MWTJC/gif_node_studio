@@ -3,9 +3,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import av
 from PIL import Image, ImageSequence
 
 from .domain import MediaManifest, SequenceArtifact
+
+VIDEO_EXTENSIONS = {
+    ".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".flv",
+    ".wmv", ".ts", ".mts", ".m2ts", ".mpg", ".mpeg", ".3gp",
+}
 
 
 def format_bytes(size: int) -> str:
@@ -16,6 +22,38 @@ def format_bytes(size: int) -> str:
             return f"{int(value)} B" if unit == "B" else f"{value:.2f} {unit}"
         value /= 1024
     return f"{value:.2f} TiB"
+
+
+def _format_duration(seconds: float) -> str:
+    seconds = max(0.0, seconds)
+    if seconds >= 3600:
+        hours = int(seconds // 3600)
+        minutes = int((seconds % 3600) // 60)
+        remainder = seconds % 60
+        return f"{hours}:{minutes:02d}:{remainder:05.2f}"
+    if seconds >= 60:
+        minutes = int(seconds // 60)
+        remainder = seconds % 60
+        return f"{minutes}:{remainder:05.2f}"
+    return f"{seconds:.2f} s"
+
+
+def probe_video(path: str | Path) -> dict[str, Any]:
+    path = Path(path)
+    info: dict[str, Any] = {"文件名": path.name, "文件大小": path.stat().st_size}
+    try:
+        with av.open(path) as container:
+            duration = getattr(container, "duration", None)
+            fps: float | None = None
+            if container.streams.video:
+                rate = container.streams.video[0].average_rate or container.streams.video[0].base_rate
+                if rate is not None and float(rate) > 0:
+                    fps = float(rate)
+            info["总时长"] = _format_duration(duration / 1_000_000) if duration else "未知"
+            info["帧率"] = f"{fps:g} fps" if fps else "未知"
+    except Exception:
+        pass
+    return info
 
 
 def probe_gif(path: str | Path) -> dict[str, Any]:
@@ -45,11 +83,15 @@ def describe_output(output: Any) -> dict[str, Any]:
         info: dict[str, Any] = {
             "媒体类型": output.kind.value,
             "源文件数": len(output.sources),
-            "采样帧率": f"{output.sample_fps:g} fps",
         }
+        # 采样帧率只在清单中明确携带时才显示（默认不再必填）。
+        if output.sample_fps is not None:
+            info["采样帧率"] = f"{output.sample_fps:g} fps"
         first = Path(output.sources[0])
         if first.suffix.lower() == ".gif" and first.is_file():
             info.update(probe_gif(first))
+        elif first.suffix.lower() in VIDEO_EXTENSIONS and first.is_file():
+            info.update(probe_video(first))
         elif first.is_file():
             info.update({"文件名": first.name, "文件大小": first.stat().st_size})
         return info

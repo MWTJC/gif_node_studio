@@ -30,7 +30,10 @@ class InputNode(StudioNode):
         path = params.get("path", "")
         if not path:
             raise ValueError("请选择输入文件")
-        return MediaManifest(cls.MEDIA_KIND, cls.resolve_sources(path))
+        sources = cls.resolve_sources(path)
+        manifest = MediaManifest(cls.MEDIA_KIND, sources)
+        # 默认截取第一帧作为后续节点（格式化解码前）的预览图。
+        return replace(manifest, preview=backend.extract_first_frame(manifest))
 
     @classmethod
     def resolve_sources(cls, path: str) -> tuple[str, ...]:
@@ -94,35 +97,77 @@ class ManifestNode(StudioNode):
         return cls.require_input(inputs)
 
 
-class TrimNode(ManifestNode):
-    NODE_NAME = "时间 / 帧位截取"
+class TimeTrimNode(ManifestNode):
+    NODE_NAME = "时间截取"
 
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
-                "trim", self.NODE_NAME, NodeCategory.PREFORMAT,
+                "time_trim", self.NODE_NAME, NodeCategory.PREFORMAT,
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
-                    P("range_mode", "范围单位", "choice", "time", choices=("time", "frame")),
-                    P("start", "开始", "float", 0.0, 0),
-                    P("end", "结束（0=末尾）", "float", 0.0, 0),
-                    P("sample_fps", "采样帧率", "float", 12.0, 0.1, 120),
+                    P("start", "开始（秒）", "float", 0.0, 0),
+                    P("end", "结束（秒，0=末尾）", "float", 0.0, 0),
                 ),
             ),
-            help="按秒或帧编号限制范围，并设置恒定采样帧率。结束值 0 表示直到结尾。",
+            help="按秒限制解码范围，仅支持视频输入。结束值 0 表示直到结尾。",
         )
 
     @classmethod
     def execute(cls, inputs, params, backend):
+        manifest = cls.manifest(inputs)
+        if manifest.kind is not MediaKind.VIDEO:
+            raise ValueError("时间截取仅支持视频输入，当前输入为不支持的类型")
+        start = float(params["start"])
         end = float(params["end"])
-        return replace(
-            cls.manifest(inputs),
-            range_mode=params["range_mode"],
-            start=float(params["start"]),
-            end=end or None,
-            sample_fps=float(params["sample_fps"]),
+        if manifest.range_mode == "time":
+            # 与前级时间截取合成（取交集），避免后级覆盖前级边界；
+            # 若区间无交集，MediaManifest 校验会抛出清晰的错误。
+            start = max(float(manifest.start) if manifest.start is not None else 0.0, start)
+            upstream_end = float(manifest.end) if manifest.end is not None else float("inf")
+            own_end = end if end else float("inf")
+            end = min(upstream_end, own_end)
+            if end == float("inf"):
+                end = None
+        else:
+            end = end or None
+        return replace(manifest, range_mode="time", start=start, end=end)
+
+
+class FrameTrimNode(ManifestNode):
+    NODE_NAME = "帧位截取"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "frame_trim", self.NODE_NAME, NodeCategory.PREFORMAT,
+                inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
+                outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
+                params=(
+                    P("start", "开始帧", "int", 0, 0),
+                    P("end", "结束帧（0=末尾）", "int", 0, 0),
+                ),
+            ),
+            help="按帧编号限制范围，适用于视频、GIF 与静态图片序列。结束值 0 表示直到结尾。",
         )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        manifest = cls.manifest(inputs)
+        start = int(params["start"])
+        end = int(params["end"])
+        if manifest.range_mode == "frame":
+            # 与前级帧位截取合成（取交集），避免后级覆盖前级边界。
+            start = max(int(manifest.start) if manifest.start is not None else 0, start)
+            upstream_end = int(manifest.end) if manifest.end is not None else None
+            if end and upstream_end is not None:
+                end = min(end, upstream_end)
+            elif not end:
+                end = upstream_end
+        else:
+            end = end or None
+        return replace(manifest, range_mode="frame", start=start, end=end)
 
 
 class CropNode(ManifestNode):
@@ -146,8 +191,15 @@ class CropNode(ManifestNode):
 
     @classmethod
     def execute(cls, inputs, params, backend):
-        crop = CropSpec(*(float(params[name]) / 100 for name in ("left", "top", "right", "bottom")))
-        return replace(cls.manifest(inputs), crop=crop)
+        manifest = cls.manifest(inputs)
+        own = CropSpec(*(float(params[name]) / 100 for name in ("left", "top", "right", "bottom")))
+        # 与上游裁剪合成：预览按数据级链式累积，解码规格也必须累积，
+        # 否则链式裁剪时格式化解码只会应用最后一个裁剪节点。
+        effective = manifest.crop.compose(own)
+        # 默认处理前节点（如输入节点）给出的预览帧作为处理示意，
+        # 输出的清单携带处理后的预览图。
+        preview = backend.crop_preview(manifest, own)
+        return replace(manifest, crop=effective, preview=preview)
 
 
 class FormatNode(ManifestNode):
@@ -161,14 +213,24 @@ class FormatNode(ManifestNode):
                 "format", self.NODE_NAME, NodeCategory.FORMAT,
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
-                params=(P("scale_percent", "解码分辨率 %", "int", 100, 1, 100),),
+                params=(
+                    P("scale_percent", "解码分辨率 %", "int", 100, 1, 100),
+                    P("sample_fps", "采样帧率", "float", 12.0, 0.1, 120),
+                ),
             ),
-            help="真正解码并物化为磁盘 RGBA PNG 序列；分辨率百分比跟随此节点。",
+            help="真正解码并物化为磁盘 RGBA PNG 序列；分辨率百分比与采样帧率跟随此节点。",
         )
+
+    def create_panel(self):
+        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
-        manifest = replace(cls.manifest(inputs), scale_percent=int(params["scale_percent"]))
+        manifest = replace(
+            cls.manifest(inputs),
+            scale_percent=int(params["scale_percent"]),
+            sample_fps=float(params["sample_fps"]),
+        )
         return backend.format_manifest(manifest)
 
 
@@ -350,7 +412,8 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     VideoInputNode,
     ImageSequenceInputNode,
     GifInputNode,
-    TrimNode,
+    TimeTrimNode,
+    FrameTrimNode,
     CropNode,
     FormatNode,
     BrightnessNode,
