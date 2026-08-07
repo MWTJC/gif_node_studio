@@ -48,13 +48,13 @@ uv run python -m anime_gif_node_studio
 
 - `domain.py`：不可变 `MediaManifest` 与磁盘序列 `SequenceArtifact`
 - `node_base.py`：节点 class 的抽象基类，以及可复用的端口、参数和内嵌面板组件
-- `nodes.py`：每种节点一个独立 class；节点自身拥有稳定定义、帮助信息、UI 面板工厂与执行算法
+- `nodes.py`：每种节点一个独立 class；节点 class 自身完整拥有稳定定义（kind、标题、分类、端口、参数）、帮助信息、UI 面板工厂与执行算法。端口与参数一律在各自 class 内声明，不使用模块级共享端口常量；目录与按 `kind` 查找由单一 `NODE_CLASSES` 注册表经 `node_definitions()` / `node_class_by_kind()` / `definition_by_kind()` 派生，不再维护平行全局映射
 - `engine.py`：独立可测试的 DAG 脏状态与 run-to 执行语义
 - `backend.py`：PyAV 解码、RGBA PNG 工作流、颜色处理与 ImageMagick GIF 输出
 - `executors.py`：仅保留按稳定 `kind` 查找节点 class 的兼容适配器，不再包含算法分支
 - `ui.py`：NodeGraphQt 画布、图执行调度和窗口级交互；不再按节点类型生成布局或分派算法
 
-新增节点时，继承 `StudioNode`（或 `InputNode`、`ManifestNode`、`SequenceNode` 等族基类），在同一个 class 中声明 `DEFINITION`、`HELP` 与 `execute()`；只有布局确实特殊时才覆写 `create_panel()`。最后将 class 加入 `NODE_CLASSES`，其余目录和映射会自动生成。
+新增节点时，继承 `StudioNode`（或 `InputNode`、`ManifestNode`、`SequenceNode` 等族基类），在同一个 class 中声明 `DEFINITION`（含输入/输出端口与参数）、`HELP` 与 `execute()`；只有布局确实特殊时才覆写 `create_panel()`。最后将 class 加入 `NODE_CLASSES`，其余目录与按 `kind` 查找会自动派生。
 
 程序优先探测 `<programs-dir>\ImageMagick-7.1.1-Q16-HDRI`，设置 `MAGICK_HOME` 后验证 Wand DLL，同时使用该安装的 `magick.exe` 执行多帧 GIF 优化；若 Wand DLL 不可用但 CLI 可用，GIF 导出仍可正常工作。
 

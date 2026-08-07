@@ -27,24 +27,6 @@ class NodeCategory(str, Enum):
     OUTPUT = "输出"
 
 
-CATEGORY_COLORS = {
-    NodeCategory.INPUT: (48, 105, 152),
-    NodeCategory.PREFORMAT: (115, 78, 145),
-    NodeCategory.FORMAT: (35, 130, 112),
-    NodeCategory.PROCESS: (176, 103, 43),
-    NodeCategory.OUTPUT: (145, 58, 67),
-}
-PORT_NAMES = {PortType.MANIFEST: "清单", PortType.SEQUENCE: "序列"}
-PORT_COLORS = {PortType.MANIFEST: (200, 100, 0), PortType.SEQUENCE: (0, 100, 200)}
-
-STATUS_STYLE = {
-    "dirty": ("待运行", "#ffbd59", (125, 82, 24)),
-    "running": ("运行", "#62b4ff", (38, 88, 133)),
-    "clean": ("完成", "#68df91", (31, 108, 62)),
-    "error": ("错误", "#ff6868", (135, 38, 45)),
-}
-
-
 @dataclass(frozen=True)
 class PortDefinition:
     name: str
@@ -163,6 +145,12 @@ class ParameterPanel(QtWidgets.QWidget):
 
     PREVIEW_MAX_WIDTH = 200
     PREVIEW_MAX_HEIGHT = 200
+    STATUS_STYLE = {
+        "dirty": ("待运行", "#ffbd59", (125, 82, 24)),
+        "running": ("运行", "#62b4ff", (38, 88, 133)),
+        "clean": ("完成", "#68df91", (31, 108, 62)),
+        "error": ("错误", "#ff6868", (135, 38, 45)),
+    }
 
     def __init__(self, definition: NodeDefinition, parent=None, *, export_enabled: bool = False):
         super().__init__(parent)
@@ -262,7 +250,7 @@ class ParameterPanel(QtWidgets.QWidget):
                 widget.setValue(value)
 
     def set_status(self, state: str, detail: str = "") -> None:
-        text, color, _ = STATUS_STYLE[state]
+        text, color, _ = self.STATUS_STYLE[state]
         self.status.setText(text + (f" {detail}" if detail else ""))
         self.status.setStyleSheet(f"background:{color};color:ADR-0111;font-weight:bold")
 
@@ -344,20 +332,35 @@ class EmbeddedPanelWidget(NodeBaseWidget):
 
 
 class StudioNode(BaseNode, ABC):
-    """Base for one cohesive node type: declaration, UI factory and algorithm."""
+    """Base for one cohesive node type: declaration, UI factory and algorithm.
+
+    Mirrors the ``TestModule`` convention from GnssUAVApp's TestModuleLib
+    (see GBT43504_2023.py / EXAMPLE.py): every concrete subclass declares its
+    whole definition inline and passes it to ``super().__init__(
+    definition=..., help=...)`` — the parameterless-construction equivalent of
+    ``super().__init__(test_type=..., name=..., ...)``. This base stores the
+    declaration on ``self`` and provides the shared NodeGraphQt machinery.
+    """
 
     __identifier__ = "anime_gif"
     NODE_NAME = "媒体节点"
-    DEFINITION: ClassVar[NodeDefinition]
-    HELP: ClassVar[str] = ""
+    PORT_COLORS: ClassVar[dict[PortType, tuple[int, int, int]]] = {
+        PortType.MANIFEST: (200, 100, 0),
+        PortType.SEQUENCE: (0, 100, 200),
+    }
 
-    def __init__(self):
+    def __init__(self, definition: NodeDefinition, *, help: str = ""):
         super().__init__()
-        self.definition = self.DEFINITION
+        self.definition = definition
+        self.help = help
+        # NodeGraphQt registers and titles nodes from the class-level NODE_NAME;
+        # shadow it with the concrete title so newly created nodes are named
+        # after their declaration instead of the base default.
+        self.NODE_NAME = definition.title
         for port in self.definition.inputs:
-            self.add_input(port.name, display_name=False, color=PORT_COLORS[port.type])
+            self.add_input(port.name, display_name=False, color=self.PORT_COLORS[port.type])
         for port in self.definition.outputs:
-            self.add_output(port.name, display_name=False, color=PORT_COLORS[port.type])
+            self.add_output(port.name, display_name=False, color=self.PORT_COLORS[port.type])
         self.params = self.definition.default_params()
         for name, value in self.params.items():
             self.create_property(name, value)

@@ -10,12 +10,7 @@ from .backend import MediaBackend
 from .domain import MediaManifest, SequenceArtifact
 from .media_info import describe_output, display_metadata
 from .node_base import ParameterPanel, SliderSpinBox, StudioNode
-from .nodes import (
-    NODE_CLASSES,
-    NODE_CLASSES_BY_KIND,
-    NODE_DEFINITIONS,
-    NodeCategory,
-)
+from .nodes import NODE_CLASSES, NodeCategory, node_class_by_kind, node_definitions
 from .worker import ExecutionWorker, TimedResult
 
 
@@ -33,7 +28,7 @@ class HelpWidget(QtWidgets.QWidget):
     def show_node(self, node):
         if isinstance(node, BackdropNode):
             return
-        self.title.setText(node.definition.title); self.category.setText(f"类型：{node.definition.category.value}"); self.text.setText(node.HELP); self.metadata.setText(display_metadata(node.output_metadata))
+        self.title.setText(node.definition.title); self.category.setText(f"类型：{node.definition.category.value}"); self.text.setText(node.help); self.metadata.setText(display_metadata(node.output_metadata))
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -45,7 +40,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.node_context_command_names = []
         self.graph = NodeGraph()
         # set up context menu for the node graph.
-        hotkey_path = Path("hotkeys", "hotkeys.json")
+        hotkey_path = Path(__file__).resolve().parent / "hotkeys" / "hotkeys.json"
         self.graph.set_context_menu_from_file(hotkey_path, "graph")
 
         self.graph.register_nodes(NODE_CLASSES)
@@ -83,7 +78,7 @@ class MainWindow(QtWidgets.QMainWindow):
             box = QtWidgets.QGroupBox(category.value)
             group = QtWidgets.QVBoxLayout(box)
             self.node_category_groups[category] = box
-            for definition in (d for d in NODE_DEFINITIONS if d.category is category):
+            for definition in (d for d in node_definitions() if d.category is category):
                 button = QtWidgets.QPushButton(definition.title)
                 button.clicked.connect(lambda _checked=False, kind=definition.kind: self.create_node(kind))
                 group.addWidget(button)
@@ -115,7 +110,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def create_node(self, kind):
         viewer = self.graph.viewer()
         center = viewer.mapToScene(viewer.viewport().rect().center())
-        node_class = NODE_CLASSES_BY_KIND[kind]
+        node_class = node_class_by_kind(kind)
         node = self.graph.create_node(f"{node_class.__identifier__}.{node_class.__name__}")
         bounds = node.view.boundingRect()
         node.set_pos(center.x() - bounds.width() / 2, center.y() - bounds.height() / 2)
