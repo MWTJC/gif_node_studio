@@ -1,0 +1,295 @@
+# Anime GIF Node Studio — 技术说明与复盘文档
+
+> 本文档面向后续开发/复盘：记录当前架构、设计决策、关键修正及其动机、已知限制与改进方向。
+> 最后更新：节点行为与预览机制大改后（采样帧率移入格式化节点、截取节点拆分、清单携带预览图、裁剪规格合成）。
+
+---
+
+## 1. 项目概览
+
+- 用途：面向动漫/视频片段的节点式 GIF 制作器。
+- 技术栈：PySide6 + NodeGraphQt 0.6.44 + PyAV + Pillow + ImageMagick CLI。
+- 中间帧始终为 RGBA PNG；GIF 只在最终导出时量化（避免把 GIF 当中间格式导致反复量化与透明度损失）。
+- 运行：`uv run anime-gif-node-studio`（需 ImageMagick 7 的 `magick` 在 PATH）。
+- 模块（`src/anime_gif_node_studio/`）：
+  - `domain.py` — 领域模型（`MediaManifest` / `SequenceArtifact` / `CropSpec`）。
+  - `backend.py` — `MediaBackend`：首帧提取、裁剪预览、格式化解码、颜色处理、GIF/PNG 导出、缓存管理。
+  - `imagemagick.py` — ImageMagick 探测（`magick` CLI 与 Wand 可用性）。
+  - `media_info.py` — 输出元数据描述（GIF 探测、视频探测、格式化显示）。
+  - `nodes.py` — 全部具体节点类 + 唯一注册表 `NODE_CLASSES` + 派生目录函数。
+  - `node_base.py` — 领域无关 UI 基座：`StudioNode`、`StudioNodeItem`、`ParameterPanel`、`EmbeddedPanelWidget` 等。
+  - `ui.py` — 主窗口、节点库、执行计划、预览/元数据绑定、预设存取。
+  - `worker.py` — 工作线程执行器（`ExecutionWorker` / `_Runner`）。
+  - `executors.py` — `execute_node(kind, ...)` 兼容边界（当前无调用方，保留给持久化 kind 场景）。
+  - `engine.py` — 框架无关的 `ExecutionGraph`/`RuntimeNode`，**当前无任何模块引用**（历史遗留，见 §11）。
+  - `sequence.py` — 文件名连续数字序列发现。
+
+---
+
+## 2. 架构分层
+
+| 层 | 模块 | 职责 |
+|---|---|---|
+| 领域模型 | `domain.py` | 不可变清单/产物描述符 |
+| 图语义/执行 | `ui.py` 内建计划 + `worker.py` | 脏传播、拓扑执行、工作线程 |
+| 媒体后端 | `backend.py` / `imagemagick.py` / `media_info.py` | 解码、变换、编码、探测 |
+| UI 适配 | `node_base.py` / `ui.py` | 节点图形、参数面板、预览、事件分发 |
+
+原则：媒体命令、图遍历、预设序列化不放入 UI 回调；工作线程只调用**类级** `execute`（不触碰 Qt/NodeGraphQt 节点对象），产物回传 UI 线程应用。
+
+---
+
+## 3. 节点体系约定（用户强制，与 GnssUAVApp `TestModuleLib` 一致）
+
+### 3.1 构造注入声明（`TestModule` / `GBT43504_2023.py` 模式）
+
+- 每个具体节点类在**自身的无参 `__init__`** 中，把完整声明通过
+  `super().__init__(definition=NodeDefinition(...), help=...)` 传给基类 `StudioNode`，
+  等价于 `TestModule` 的 `super().__init__(test_type=..., name=..., ...)`。
+- `StudioNode.__init__(self, definition, *, help="")` 把声明存入 `self.definition`，并
+  `self.NODE_NAME = definition.title`（实例遮蔽类属性，使新创建节点按声明标题命名）。
+- 声明只存在于实例上（`self.definition`），**不得**放模块级全局变量，也不得拆成平行类属性。
+
+### 3.2 允许保留的类属性（仅限框架契约或单类执行常量）
+
+- `NODE_NAME` — NodeGraphQt 注册索引与 Tab 搜索按类级读取（`NodeItem` 注册必需）。
+- `MEDIA_KIND`（输入族）/ `CHANNEL`（颜色族）— 被共享的 `classmethod execute` 读取的每类执行常量。
+- `PORT_COLORS` / `__identifier__` — 家族共享常量。
+
+### 3.3 注册表与目录派生
+
+- 唯一有序注册表：`NODE_CLASSES`（当前 14 个具体类）。
+- 由于声明只在实例上，目录按 `TestModuleLib.get_all_test()` 的方式**实例化每个类一次**并记忆化
+  （`_definitions_by_class()`），再派生：
+  - `node_definitions()` — 目录（类别分组、按钮标题）；
+  - `node_class_by_kind(kind)` — kind → 类（`create_node` 用）；
+  - `definition_by_kind(kind)` — kind → 定义。
+- 实测：目录构建（实例化 14 个节点）约 **57 ms**，缓存后 kind 查找约 **4 µs**；
+  目录只在 QApplication 存在时调用（运行时安全）。
+- 禁止平行注册表（`NODE_DEFINITIONS` / `NODE_TYPES_BY_KIND` / `NODE_HELP` 等历史形态已移除）。
+
+### 3.4 族基类
+
+- `InputNode` / `ManifestNode` / `SequenceNode` / `ColorAdjustmentNode` 只拥有共享行为
+  （源解析、必填输入校验 `require_input`/`manifest`/`sequence`、通道类执行），无自身 `__init__`。
+
+---
+
+## 4. 数据模型
+
+### 4.1 `MediaManifest`（不可变 dataclass）
+
+```python
+MediaManifest(
+    kind: MediaKind,            # VIDEO / STATIC_SEQUENCE / ANIMATED_IMAGE
+    sources: tuple[str, ...],   # 源路径（序列为有序帧路径）
+    start: float|int|None,      # 截取起点（time: 秒；frame: 帧号）
+    end: float|int|None,        # 截取终点（0/None 表示开放）
+    sample_fps: float|None,     # 采样帧率 —— 默认 None，仅由格式化节点设置（见 §6）
+    crop: CropSpec,             # 归一化裁剪（默认恒等 (0,0,1,1)）
+    scale_percent: int,         # 解码分辨率百分比（仅格式化节点设置）
+    range_mode: str,            # "time" / "frame"
+    preview: str|None,          # 代表性预览图路径（首帧，输入节点物化）
+)
+```
+
+校验：`end <= start` 抛错（同模式截取合成后若无交集，会在 `replace` 时得到清晰报错）。
+
+### 4.2 `SequenceArtifact`（格式化解码产物）
+
+`frames: tuple[str,...]`、`fps`、`width`、`height`、`has_alpha`、`cache_dir`。
+
+### 4.3 `CropSpec.compose(inner)`
+
+两个归一化裁剪合成（先应用 `self`，再在其区域内应用 `inner`）为一个等效规格：
+
+```
+left   = self.left   + inner.left   * (self.right - self.left)
+top    = self.top    + inner.top    * (self.bottom - self.top)
+right  = self.left   + inner.right  * (self.right - self.left)
+bottom = self.top    + inner.bottom * (self.bottom - self.top)
+```
+
+---
+
+## 5. 预览机制（清单携带预览图）
+
+### 5.1 输入节点：默认首帧预览
+
+- `InputNode.execute` 调用 `backend.extract_first_frame(manifest)` 并把结果写入 `manifest.preview`：
+  - `STATIC_SEQUENCE` → 直接引用 `sources[0]`（本身即图像）；
+  - `ANIMATED_IMAGE` → PIL 取第 0 帧保存 RGBA PNG；
+  - `VIDEO` → PyAV 解码第一帧保存 PNG。
+- 预览图写入**该节点自己的缓存目录**（`backend.for_node(node_id)`）；清缓存后重跑即重建。
+
+### 5.2 裁剪节点：预览链式处理
+
+- `CropNode.execute` 调用 `backend.crop_preview(manifest, own)`：
+  以 `manifest.preview`（若无则回退 `extract_first_frame`）为源，按自身裁剪参数生成处理示意图，
+  并把结果写回 `manifest.preview`。因此「输入→裁剪→裁剪」时，第二个裁剪的预览基于第一个裁剪的预览（数据级累积）。
+
+### 5.3 格式化节点：帧滑动预览
+
+- `FormatNode.create_panel()` 返回 `ParameterPanel(..., scrub_frames=True)`，
+  预览区下方有帧滑条 + 「帧 i/N」标签；无输出时禁用。
+- UI 在步骤成功/单节点成功后，若结果为 `SequenceArtifact`，
+  调用 `panel.set_sequence_frames(result.frames)` 喂入帧路径；拖动滑条即时切换预览帧。
+
+### 5.4 UI 预览路径优先级（`ui.preview_path_for_node`）
+
+```
+node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] → MediaManifest.preview → MediaManifest.sources[0] → Path(.gif)
+```
+
+- 预览显示统一按 `KeepAspectRatio` 缩放（视频首帧/序列帧/裁剪示意均**纵横比不变缩小显示**）。
+
+---
+
+## 6. 规格合成语义（重要修正）
+
+### 6.1 问题背景（已修复）
+
+「视频输入 → 画面裁剪 → 画面裁剪 → 格式化」时：
+- 第二个裁剪的**预览**正确（基于第一个裁剪的预览图，数据级累积）；
+- 但**格式化输出**只有第二个裁剪生效——因为裁剪节点把 `manifest.crop` **替换**成自身规格，
+  而解码只应用清单里的一份规格。
+
+### 6.2 修复原则
+
+**凡在清单上携带归一化规格的变换节点，链式时必须与上游规格“合成”，而不是“替换”**，
+否则预览（数据级累积）与解码（对原始源应用单份规格）必然分叉。
+
+- `CropNode`：`effective = manifest.crop.compose(own)`，写入 `manifest.crop`；预览应用 `own`（叠加在已裁剪的预览图上），两者结果一致。
+- `TimeTrimNode` / `FrameTrimNode`：**同模式**链式合成取交集
+  （`start = max(上游, 自身)`；`end = min(上游, 自身)`，开放端视作无穷大/无界）；
+  交集为空时由 `MediaManifest` 校验抛出清晰错误。
+- **跨模式**（时间截取 + 帧位截取混链）：当前模型只存一份 `(range_mode, start, end)`，
+  语义上无法表达「时间窗内的帧号」，故**后者生效、边界被替换**（见 §11 已知限制）。
+
+### 6.3 验证
+
+- 两次右半裁剪（40×20 源）：预览 10×20、`manifest.crop.right == 0.25`、格式化产物 10×20 —— 三者一致。
+- 回归测试：`test_chained_crops_compose_in_manifest`、`test_same_mode_trims_compose`。
+
+---
+
+## 7. NodeGraphQt 显示层修复（`StudioNodeItem`）
+
+两处 0.6.44 默认布局缺陷，通过**继承**修复：`BaseNode.__init__(qgraphics_item=...)` 是官方扩展点，
+`StudioNode.__init__` 传入 `StudioNodeItem(NodeItem)` 子类，无需 monkeypatch。
+
+### 7.1 节点宽度被标题撑大（已修复）
+
+- 原公式：`width = port_width + max(标题宽, 端口标签宽) + padding + widget宽`
+  —— 标题宽度被**无条件累加**，每多一个字节点等宽变宽；0.6.44 全库无文字省略机制。
+- 修复公式：`width = port_width + max(标题宽, 端口标签宽 + widget宽) + padding`
+  —— 标题只在比整体内容更宽时才撑大节点；标题比内容短时节点宽由内容决定，标题居中且余量充足。
+- 实测：修复前「视频输入」421 px /「静态图片序列输入」469 px（Δ=标题差 48）；
+  修复后两者均 365 px；超长标题（356 px）节点 403 px（标题比内容宽时才增长，且完整显示）。
+
+### 7.2 单侧端口节点 widget 不居中（已修复）
+
+- 原 `_align_widgets_horizontal`：仅输出 → 贴左（`rect.left()+10`）；仅输入 → 贴右；双侧 → 居中。
+- 修复：无条件 `x = rect.center().x() - widget宽/2` 且 `setTitleAlign('center')`。
+- 实测：修复前 输出型 −53.5 px、输入型 +53.5 px；修复后均为 0。
+
+### 7.3 已知边界
+
+- NodeGraphQt 的 `PropertyChangedCmd` 对非自定义属性 `name` 不触发 `draw_node`，
+  因此**重命名不会重新布局节点尺寸**（尺寸在创建时定型）——属于库行为，当前接受。
+
+---
+
+## 8. 元数据展示规则（`media_info.describe_output`）
+
+- `MediaManifest`：`媒体类型`、`源文件数`；**仅当 `sample_fps is not None` 时显示 `采样帧率`**
+  （默认清单不再携带采样帧率，见 §6/§11）；
+  源探测按后缀分派：
+  - `.gif` → `probe_gif`（帧数、总时长、帧时间、循环等，PIL）；
+  - 视频后缀（mp4/mkv/mov/webm/avi/...）→ `probe_video`：**总时长**（`h:mm:ss` / `m:ss` / `s`）与**帧率**（PyAV `average_rate`/`base_rate`）；
+  - 其它 → 文件名 + 文件大小。
+- `SequenceArtifact`：帧数、帧率、尺寸、是否含透明通道。
+
+---
+
+## 9. 执行链路
+
+1. UI 线程构建**纯执行计划**：`(node_id, 具体类, params, upstream 引用)`（`ui._execution_plan`）。
+2. `ExecutionWorker.submit_steps` 在工作线程按序执行 `具体类.execute(inputs, params, backend.for_node(node_id))`。
+3. 每步发出 `step_started` / `step_succeeded`，UI 线程立即应用产物、`show_preview`、`set_sequence_frames`、状态与耗时。
+4. 脏传播：参数/连线变化 → 下游全部 `dirty`；`run_to` 只跑脏祖先；`run_from` 跑脏链路；自动模式联动。
+5. 失败：`failed` 信号 + 状态置 `error`；不清除上次成功产物。
+
+---
+
+## 10. 关键决策记录（复盘时间线）
+
+1. **节点声明改为 TestModule 式构造注入**：从模块级共享端口常量 `M`/`S` 与平行注册表
+   （`NODE_DEFINITIONS`、`NODE_CLASSES_BY_KIND`、`CATEGORY_COLORS`、`PORT_NAMES` 等）
+   收敛为「每类自持声明 + 单一 `NODE_CLASSES` + 记忆化实例化派生目录」。
+2. **采样帧率去默认化**：不再是所有清单的必有字段；由格式化节点独占（默认 12 fps），
+   元数据按是否存在条件显示。截取节点不再携带采样帧率。
+3. **截取节点拆分**：`TrimNode(kind="trim")` → `TimeTrimNode(kind="time_trim")` +
+   `FrameTrimNode(kind="frame_trim")`；时间截取仅接受视频，否则抛错。
+4. **清单携带预览图**：输入节点默认物化首帧 → `manifest.preview`，供下游裁剪示意与 UI 预览使用。
+5. **裁剪规格合成**：修复链式裁剪「预览正确、解码只应用最后一个」的不一致（§6）。
+6. **NodeGraphQt 显示修复**：`StudioNodeItem` 修正标题撑宽与单侧 widget 不居中（§7）。
+
+---
+
+## 11. 已知限制与改进方向
+
+1. **跨模式截取混链不可合成**：时间截取 + 帧位截取时后者生效、前边界丢失。
+   需要更丰富的范围模型（如截取操作链）才能表达「时间窗内的帧号」。当前语义：后者替换。
+2. **重命名不重排布局**：NodeGraphQt 对 `name` 属性不触发 `draw_node`，节点尺寸创建时定型。
+   如需即时适配，可在重命名路径主动调用 `node.view.draw_node()`（未实现）。
+3. **目录构建需 QApplication**：`_definitions_by_class()` 实例化全部节点类（约 57 ms），
+   只能在 QApplication 存在时调用；无 GUI 的脚本场景需先建 Qt 应用。
+4. **旧预设不兼容**：`TrimNode`/`kind="trim"` 已移除；旧 `anime_gif.TrimNode` 预设需重建
+   （无迁移实现；如需兼容，可注册 `TrimNode` 别名类并映射到 `time_trim`）。
+5. **`engine.py` 未使用**：`ExecutionGraph`/`RuntimeNode` 无任何引用（历史遗留）。
+   建议：删除，或作为框架无关引擎恢复用于无 GUI 测试/批处理。
+6. **视频首帧提取成本**：`extract_first_frame` 用 PyAV 解码至首个关键帧（首个 GOP），
+   成本随 GOP 长度增长；对预览而言可接受，极端长 GOP 视频可考虑 `-ss` 快速 seek。
+7. **GIF 后端**：实际走 ImageMagick CLI（`magick` 子进程）；`imagemagick.py` 探测 Wand 可用性
+   但后端路径未使用 Wand。若部署环境缺 CLI，需实现 Wand 适配。
+8. **测试现状**：`tests/test_nodes_refactor.py` 14 项（offscreen，`QT_QPA_PLATFORM=offscreen`），
+   覆盖目录/构造/预设往返/标题宽度/widget 居中/首帧预览/裁剪合成/截取合成/元数据条件显示；
+   视频链路在开发期用 PyAV 现场生成 mp4 验证过（未固化为测试文件）；GIF 链路依赖本机 ImageMagick。
+
+---
+
+## 12. 验证方式
+
+```bash
+cd "<workspace>/anime-gif-node-studio"
+./.venv/Scripts/python.exe -m pytest -q        # 14 passed（offscreen 自动设置）
+PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
+```
+
+- pyproject 已配置 `pythonpath=["src"]`、`testpaths=["tests"]`。
+- 手动冒烟：`uv run anime-gif-node-studio`（真实窗口）。
+- 临时验证脚本模式：写一次性脚本 → 运行 → 删除（不进入工作区）。
+
+---
+
+## 附录：节点清单（14 个，`NODE_CLASSES` 顺序）
+
+| kind | 类 | 类别 | 输入→输出 | 说明 |
+|---|---|---|---|---|
+| `video_input` | `VideoInputNode` | 输入 | → 格式化清单 | 首帧预览；元数据含总时长/帧率 |
+| `image_sequence_input` | `ImageSequenceInputNode` | 输入 | → 格式化清单 | 连续编号序列发现 |
+| `gif_input` | `GifInputNode` | 输入 | → 格式化清单 | 首帧预览 |
+| `time_trim` | `TimeTrimNode` | 预格式化 | 清单→清单 | 仅视频；秒；同模式合成 |
+| `frame_trim` | `FrameTrimNode` | 预格式化 | 清单→清单 | 帧号；同模式合成 |
+| `crop` | `CropNode` | 预格式化 | 清单→清单 | 规格合成 + 预览链式处理 |
+| `format` | `FormatNode` | 格式化 | 清单→序列 | 分辨率% + 采样帧率；帧滑动预览 |
+| `brightness` | `BrightnessNode` | 一般处理 | 序列→序列 | 亮度 |
+| `saturation` | `SaturationNode` | 一般处理 | 序列→序列 | 饱和度 |
+| `hue` | `HueNode` | 一般处理 | 序列→序列 | 色相 |
+| `color_balance` | `ColorBalanceNode` | 一般处理 | 序列→序列 | RGB 通道缩放 |
+| `ping_pong` | `PingPongNode` | 一般处理 | 序列→序列 | 序列往复 |
+| `gif_export` | `GifExportNode` | 输出 | 序列→ | 预览缓存 + 显式导出 |
+| `png_export` | `PngExportNode` | 输出 | 序列→ | PNG 序列复制导出 |
+
+端口约定：`格式化清单`（MANIFEST，橙色）与 `序列图片`（SEQUENCE，蓝色），NodeGraphQt 按端口名匹配连线。
