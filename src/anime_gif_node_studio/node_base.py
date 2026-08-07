@@ -147,7 +147,6 @@ class ParameterPanel(QtWidgets.QWidget):
     geometry_changed = QtCore.Signal()
 
     PREVIEW_SIZE = 200  # 固定预览框边长（1:1），不随预览内容变化
-    MAX_1TO1_PREVIEW = 480  # 「图片1:1分辨率查看」预览框自适应上限（1:1 不缩放）
     STATUS_STYLE = {
         "dirty": ("待运行", "#ffbd59", (125, 82, 24)),
         "running": ("运行", "#62b4ff", (38, 88, 133)),
@@ -319,15 +318,12 @@ class ParameterPanel(QtWidgets.QWidget):
         if movie and movie.isValid():
             movie.jumpToFrame(0)
             if self._preview_1to1:
-                # 1:1 查看 GIF：不缩放播放；预览框自适应到动画尺寸（上限内为真实 1:1，
-                # 超过上限时 QMovie 只能等比缩小，无法像静态图那样居中裁剪）。
+                # 1:1 查看 GIF：完全不缩放，预览框 = 动画原始画布尺寸
+                # （QMovie 不调 setScaledSize 即按原始尺寸播放）。
                 size = movie.currentPixmap().size()
-                box = QtCore.QSize(
-                    min(size.width(), self.MAX_1TO1_PREVIEW),
-                    min(size.height(), self.MAX_1TO1_PREVIEW),
-                )
-                movie.setScaledSize(box)
-                self.preview.setFixedSize(box)
+                if size.isEmpty():
+                    size = QtCore.QSize(self.PREVIEW_SIZE, self.PREVIEW_SIZE)
+                self.preview.setFixedSize(size)
                 self.preview.setMovie(movie)
                 self._movie = movie
                 movie.start()
@@ -343,14 +339,9 @@ class ParameterPanel(QtWidgets.QWidget):
             if pixmap.isNull():
                 return
             if self._preview_1to1:
-                # 1:1 分辨率查看：不缩放、不裁剪缩小；预览框自适应到图片尺寸
-                # （上限 MAX_1TO1_PREVIEW，更大的图片在框内以 1:1 居中裁剪显示）。
+                # 1:1 分辨率查看：完全不缩放、不裁剪，预览框 = 图片原始像素尺寸。
                 size = pixmap.size()
-                box = QtCore.QSize(
-                    min(size.width(), self.MAX_1TO1_PREVIEW),
-                    min(size.height(), self.MAX_1TO1_PREVIEW),
-                )
-                self.preview.setFixedSize(box)
+                self.preview.setFixedSize(size)
                 self.preview.setPixmap(pixmap)
                 self.adjustSize()
                 self.geometry_changed.emit()

@@ -1,7 +1,7 @@
 # Anime GIF Node Studio — 技术说明与复盘文档
 
 > 本文档面向后续开发/复盘：记录当前架构、设计决策、关键修正及其动机、已知限制与改进方向。
-> 最后更新：图片1:1分辨率查看支持 GIF 动画播放（QMovie 按 1:1 显示）；gif调色板查看改用与元数据同源的结构解析（GIF 颜色表条目，退化占位表回退局部表并集，颜色数与「颜色板颜色数」天然一致），并禁用视频类型（仅支持图片序列及 GIF）。
+> 最后更新：图片1:1分辨率查看预览框改为**完全按素材原始尺寸显示、不缩放**（移除 480px 上限）；顶栏新增「停止」按钮（协作式取消，工作线程在进度检查点中断）；右侧面板用 QGroupBox 分割节点说明/输出元数据；hotkeys 由 JSON 改为代码实现（仅保留 Graph/Nodes/Pipes 菜单）。
 
 ---
 
@@ -315,16 +315,16 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
         **颜色数 > 256 直接 raise「不支持」**；`palette_swatch` 绘制 20px 色块色板图
         （含透明时附棋盘格色块），输出 `AnalysisResult(色板图路径, {颜色数, 含透明})`。
       * **图片1:1分辨率查看**（`res1to1_view`）：取序列第 0 帧 / 清单首帧（优先预览图），
-        预览框**按 1:1 原始像素不缩放**显示，自适应到图片尺寸（上限 480px，更大图片在框内
-        以 1:1 居中裁剪）；`ParameterPanel(preview_1to1=True)` 是固定 200×200 预览框约定的
-        按节点例外。
+        预览框**完全按输入素材原始像素尺寸显示，不缩放、不裁剪**（超大素材会把预览框撑大，
+        这是 1:1 查看的语义，画布可平移缩放）；`ParameterPanel(preview_1to1=True)` 是固定
+        200×200 预览框约定的按节点例外。
     - `AnalysisResult`（domain.py）为分析节点的输出契约：`describe_output` 合并预览文件信息
       + 附加元数据；`preview_path_for_node` 取 `path` 显示。`describe_output` 同时为图片路径
       （png/jpg/webp/bmp）补充「尺寸」（PIL 头读取，廉价）。
 19. **分析节点细化（用户反馈）**：
     - 图片1:1分辨率查看支持 **GIF 动画播放**：GIF 清单输入直接返回源 GIF 路径，
-      预览走 QMovie 按 1:1 播放（框自适应到动画尺寸，上限 480px；QMovie 无法裁剪，
-      超过上限的 GIF 等比缩小到上限）；元数据同时显示 probe_gif 的帧数/帧时间/颜色板颜色数。
+      预览走 QMovie 按原始尺寸 1:1 播放（预览框 = 动画画布尺寸，不缩放）；
+      元数据同时显示 probe_gif 的帧数/帧时间/颜色板颜色数。
     - gif调色板查看 **禁用视频**：`analysis_palette` 对 VIDEO 清单直接
       `raise ValueError("不支持视频输入，仅支持图片序列及 GIF")`（端口类型仍为
       MANIFEST，无法在连线层区分子类型，故在运行时拒绝）。
@@ -336,6 +336,33 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
       解码后图像不保留色表结构）；`Image.histogram` 统计的是 RGBA 像素组合，既无法得到
       颜色表条目，又会被半透明边缘像素撑爆数量——不能实现本需求的一致性目标，
       故采用结构解析（PIL getcolors 仅用于序列像素统计）。
+20. **1:1 查看预览框：完全按素材原始尺寸显示（不缩放）**（用户反馈，big.gif 956×488）：
+    原实现 `box = (min(w,480), min(h,480))` 对非方形大 GIF 得到 480×480，而
+    `QMovie.setScaledSize` 会**强制**把帧缩放到该尺寸（不保持纵横比），导致动画被
+    纵向拉伸变形、预览框被撑成错误尺寸。中间方案为保持纵横比的等比缩小
+    （`_fit_1to1_box`，956×488 → 480×245），随后按用户预期收敛为**彻底不缩放**：
+    移除 480px 上限与 `_fit_1to1_box`，静态图与 GIF 的 1:1 预览框都直接取素材
+    原始像素尺寸（GIF 不调 `setScaledSize`，QMovie 按画布原始尺寸播放）。
+    超大素材会把节点预览框撑大——这是 1:1 查看的语义，画布本身可平移缩放。
+21. **顶栏「停止」按钮（立即终止运行节点）**：`ExecutionWorker` 增加
+    `threading.Event` 协作式取消——`cancel()` 置位后，工作线程在**下一个进度检查点**
+    （`_Runner.report` 闭包，即后端每次 `self._progress` 上报处）抛出
+    `ExecutionCancelled`，`_Runner` 单独捕获并发出 `cancelled` 信号（不进入
+    failed 路径）；`submit`/`submit_steps` 每次运行前清除取消标志。顶栏「停止」
+    按钮仅在 `worker.busy` 时可用（`started` 信号启用、成功/失败/取消后禁用），
+    点击后：置取消标志、关闭自动模式（避免取消后立刻重算）、`_run_cancelled`
+    把未完成节点重置回「待运行」（保留上次成功产物，不标错误）；
+    `shutdown()` 在忙时先置取消再等待线程退出，避免关闭窗口卡死。
+    注意：取消是**协作式**的，单次长 C 调用（wand coalesce/量化/优化/保存）内
+    无法中断，会在其返回后的下一个检查点生效。
+22. **右侧面板 QGroupBox 分割**：`HelpWidget` 的说明文本与输出元数据分别包进
+    `QGroupBox("节点说明")` / `QGroupBox("输出元数据")`，标题即分组名；
+    顶部保留动态节点名标题。`metadata_title` 标签移除。
+23. **hotkeys 由 JSON 改为代码实现**：删除 `hotkeys/hotkeys.json`，不再调用
+    `graph.set_context_menu_from_file`；`MainWindow._build_graph_context_menu()`
+    用 NodeGraphQt 菜单 API（`get_context_menu("graph")` → `add_menu`/
+    `add_command`/`add_separator`）直接构建画布右键菜单，**仅保留 Graph/Nodes/Pipes**
+    三个菜单（File/Edit 等不保留），快捷键与功能函数（`hotkey_functions.py`）不变。
 
 ---
 
@@ -357,7 +384,8 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 7. **GIF 后端**：仅使用 Wand（不再需要 `magick.exe` CLI）。若部署环境连 ImageMagick 动态库都没有，GIF 解包/导出会报错（视频链路不受影响）；发行时需随程序携带 ImageMagick 运行时（§13）。
 8. **进度粒度**：移除 `MagickSetImageProgressMonitor` 后（§10 第 12 条），GIF 的
    coalesce/量化/优化等长操作期间进度条为不确定态（逐帧/逐阶段仍有显式进度）。
-9. **测试现状**：`tests/test_nodes_refactor.py` 20 项（offscreen，`QT_QPA_PLATFORM=offscreen`），
+9. **测试现状**：`tests/test_nodes_refactor.py` 30+ 项 + `tests/test_stop_and_preview.py` 5 项
+   （offscreen，`QT_QPA_PLATFORM=offscreen`），
    覆盖目录/构造/预设往返/标题宽度/widget 居中/首帧预览/裁剪合成/截取合成（起点%+持续）/元数据条件显示/
    GIF 解包 alpha/GIF 快速探测/截取起始帧预览/重跑清缓存/GIF 合成导出全链路；
    视频链路在开发期用 PyAV 现场生成 mp4 验证过（未固化为测试文件）；GIF 链路依赖本机 ImageMagick。
@@ -370,11 +398,15 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 
 ```bash
 cd "<workspace>/anime-gif-node-studio"
-./.venv/Scripts/python.exe -m pytest -q        # 19 passed（offscreen 自动设置）
+./.venv/Scripts/python.exe -m pytest -q        # 38 项：37 passed + 1 项既有失败（见下）
 PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
 ```
 
 - pyproject 已配置 `pythonpath=["src"]`、`testpaths=["tests"]`。
+- 新增 `tests/test_stop_and_preview.py`：1:1 预览框完全按素材原始尺寸显示
+  （big.gif 956×488、toki-2.gif 194×194、静态 800×400 PNG 均不缩放）、释放后恢复
+  200×200、`ExecutionWorker.cancel()` 中断运行、顶栏「停止」按钮与代码构建的
+  Graph/Nodes/Pipes 菜单。
 - 手动冒烟：`uv run anime-gif-node-studio`（真实窗口）。
 - 临时验证脚本模式：写一次性脚本 → 运行 → 删除（不进入工作区）。
 
@@ -419,6 +451,6 @@ Wand 通过 ctypes 绑定 MagickWand/MagickCore 动态库，因此**发行包必
 | `dither` | `DitherNode` | 一般处理 | 序列→序列 | 仿色节点：阈值图下拉（官方全部 + data/thresholds.xml 自定义）、均匀色阶下拉 [2、6、8,8,4、13]、颜色数（共享调色板量化）、web安全颜色板；帧滑条预览 |
 | `png_export` | `PngExportNode` | 输出 | 序列→ | PNG 序列复制导出 |
 | `palette_view` | `PaletteViewNode` | 分析 | 清单/序列→（无输出） | gif调色板查看：GIF 读颜色表条目（与元数据一致）、序列统计像素；>256 色报错不支持；禁视频 |
-| `res1to1_view` | `ResolutionViewNode` | 分析 | 清单/序列→（无输出） | 图片1:1分辨率查看：1:1 不缩放，GIF 直接播放动画，框自适应（上限 480px） |
+| `res1to1_view` | `ResolutionViewNode` | 分析 | 清单/序列→（无输出） | 图片1:1分辨率查看：完全按素材原始尺寸显示（不缩放不裁剪），GIF 直接播放动画，框 = 素材像素尺寸 |
 
 端口约定：`格式化清单`（MANIFEST，橙色）与 `序列图片`（SEQUENCE，蓝色）。连线时按端口类型校验：不同类型端口拒绝连接并提示「非法连接：端口类型不符」；执行时同样校验，报错原因明确为端口类型不符。

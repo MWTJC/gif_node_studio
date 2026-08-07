@@ -416,7 +416,7 @@ class DitherNode(SequenceNode):
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
                     P("map", "仿色方式", "choice", "o8x8", choices=ordered_dither_map_names()),
-                    P("levels", "均匀色阶（Posterization Levels）", "choice", "6", choices=POSTERIZE_LEVELS),
+                    P("levels", "均匀色阶", "choice", "6", choices=POSTERIZE_LEVELS),
                     P("colors", "颜色数", "int", 256, 2, 256),
                     P("web_safe", "web安全颜色板", "bool", False),
                 ),
@@ -494,9 +494,9 @@ class ResolutionViewNode(StudioNode):
                 ),
             ),
             help=(
-                "按 1:1 原始分辨率查看图片（不缩放）：预览框自适应到图片尺寸"
-                "（上限 480px，更大的图片在框内以 1:1 居中显示局部）。"
-                "GIF 输入直接以 1:1 播放动画（超过 480px 时等比缩小到上限）；"
+                "按 1:1 原始分辨率查看图片（不缩放、不裁剪）：预览框完全按素材"
+                "原始像素尺寸显示（超大素材会把预览框撑大，画布可平移缩放）。"
+                "GIF 输入直接以原始尺寸 1:1 播放动画；"
                 "序列取第 0 帧 / 其他清单取首帧。可接清单或序列，至少连接其一。"
             ),
         )

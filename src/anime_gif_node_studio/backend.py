@@ -639,7 +639,7 @@ class MediaBackend:
 
         from PIL import ImageDraw
 
-        cell, gap = 20, 2
+        cell, gap = 12, 1
         entries: list[tuple[int, int, int] | None] = list(colors)
         if has_transparency:
             entries.append(None)  # None = 透明（棋盘格）

@@ -21,19 +21,37 @@ GIF_SINK_KINDS = frozenset({"gif_export"})
 
 class HelpWidget(QtWidgets.QWidget):
     def __init__(self):
-        super().__init__(); layout = QtWidgets.QVBoxLayout(self)
-        self.title = QtWidgets.QLabel("节点说明"); self.title.setStyleSheet("font-size:18px;font-weight:bold")
-        self.category = QtWidgets.QLabel(); self.text = QtWidgets.QLabel("选择节点以查看用途与操作说明。")
-        self.text.setWordWrap(True); self.text.setAlignment(QtCore.Qt.AlignmentFlag.AlignTop)
-        self.metadata_title = QtWidgets.QLabel("输出元数据"); self.metadata_title.setStyleSheet("font-size:16px;font-weight:bold")
+        super().__init__()
+        layout = QtWidgets.QVBoxLayout(self)
+        self.title = QtWidgets.QLabel("节点说明")
+        self.title.setStyleSheet("font-size:18px;font-weight:bold")
+        # 用 QGroupBox 对右侧面板的输出文本内容进行分割：节点说明一组、
+        # 输出元数据一组，标题即分组名，便于按区块阅读。
+        self.info_box = QtWidgets.QGroupBox("节点说明")
+        info_layout = QtWidgets.QVBoxLayout(self.info_box)
+        self.category = QtWidgets.QLabel()
+        self.text = QtWidgets.QLabel("选择节点以查看用途与操作说明。")
+        self.text.setWordWrap(True)
+        self.text.setAlignment(QtCore.Qt.AlignmentFlag.AlignTop)
+        info_layout.addWidget(self.category)
+        info_layout.addWidget(self.text)
+        self.metadata_box = QtWidgets.QGroupBox("输出元数据")
+        metadata_layout = QtWidgets.QVBoxLayout(self.metadata_box)
         self.metadata = QtWidgets.QLabel("运行节点后将在此显示输出元数据。")
-        self.metadata.setWordWrap(True); self.metadata.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(self.title); layout.addWidget(self.category); layout.addWidget(self.text); layout.addWidget(self.metadata_title); layout.addWidget(self.metadata, 1)
+        self.metadata.setWordWrap(True)
+        self.metadata.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+        metadata_layout.addWidget(self.metadata)
+        layout.addWidget(self.title)
+        layout.addWidget(self.info_box)
+        layout.addWidget(self.metadata_box, 1)
 
     def show_node(self, node):
         if isinstance(node, BackdropNode):
             return
-        self.title.setText(node.definition.title); self.category.setText(f"类型：{node.definition.category.value}"); self.text.setText(node.help); self.metadata.setText(display_metadata(node.output_metadata))
+        self.title.setText(node.definition.title)
+        self.category.setText(f"类型：{node.definition.category.value}")
+        self.text.setText(node.help)
+        self.metadata.setText(display_metadata(node.output_metadata))
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -52,9 +70,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._auto_timer.timeout.connect(self._flush_auto_run)
         self.node_context_command_names = []
         self.graph = NodeGraph()
-        # set up context menu for the node graph.
-        hotkey_path = Path(__file__).resolve().parent / "hotkeys" / "hotkeys.json"
-        self.graph.set_context_menu_from_file(hotkey_path, "graph")
+        # 上下文菜单（Graph/Nodes/Pipes）由代码构建，不再读取 hotkeys.json。
+        self._build_graph_context_menu()
 
         self.graph.register_nodes(NODE_CLASSES)
         self.setCentralWidget(self.graph.widget)
@@ -75,6 +92,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.graph.port_disconnected.connect(self._on_connection_changed)
         self.worker.succeeded.connect(self._run_succeeded)
         self.worker.failed.connect(self._run_failed)
+        self.worker.cancelled.connect(self._run_cancelled)
+        self.worker.started.connect(lambda _request_id: self.stop_action.setEnabled(True))
         self.worker.rejected.connect(lambda _id: self.statusBar().showMessage("已有任务运行中"))
         self.worker.step_started.connect(self._step_started)
         self.worker.step_succeeded.connect(self._step_succeeded)
@@ -146,6 +165,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.auto_action = toolbar.addAction("自动")
         self.auto_action.setCheckable(True)
         self.auto_action.toggled.connect(self._on_auto_toggled)
+        # 立即停止当前节点运行（顶栏按钮；仅运行中可用）。
+        self.stop_action = toolbar.addAction("停止")
+        self.stop_action.setEnabled(False)
+        self.stop_action.triggered.connect(self._on_stop_clicked)
         toolbar.addAction("保存", self.save_preset)
         toolbar.addAction("读取", self.load_preset)
         toolbar.addAction("删除", self.delete_selection)
@@ -157,6 +180,48 @@ class MainWindow(QtWidgets.QMainWindow):
         for node_class in NODE_CLASSES:
             menu.add_command("删除节点", lambda graph, node: self.delete_nodes([node]), node_class=node_class)
         self.node_context_command_names.append("删除节点")
+
+    def _build_graph_context_menu(self):
+        """用代码构建画布右键菜单（原 hotkeys.json 的 graph 段），仅保留
+        Graph / Nodes / Pipes 三个菜单；功能函数仍复用 hotkey_functions。"""
+        from .hotkeys.hotkey_functions import (
+            angle_pipe,
+            bg_grid_dots,
+            bg_grid_lines,
+            bg_grid_none,
+            curved_pipe,
+            expand_group_node,
+            layout_graph_down,
+            layout_graph_up,
+            layout_h_mode,
+            layout_v_mode,
+            straight_pipe,
+            toggle_node_search,
+        )
+
+        menu = self.graph.get_context_menu("graph")
+
+        graph_menu = menu.add_menu("&Graph")
+        background = graph_menu.add_menu("&Background")
+        background.add_command("None", bg_grid_none, shortcut="Alt+1")
+        background.add_command("Lines", bg_grid_lines, shortcut="Alt+2")
+        background.add_command("Dots", bg_grid_dots, shortcut="Alt+3")
+        layout = graph_menu.add_menu("&Layout")
+        layout.add_command("Horizontal", layout_h_mode, shortcut="Shift+1")
+        layout.add_command("Vertical", layout_v_mode, shortcut="Shift+2")
+
+        nodes_menu = menu.add_menu("&Nodes")
+        nodes_menu.add_command("Node Search", toggle_node_search, shortcut="Tab")
+        nodes_menu.add_separator()
+        nodes_menu.add_command("Auto Layout Up Stream", layout_graph_up, shortcut="L")
+        nodes_menu.add_command("Auto Layout Down Stream", layout_graph_down, shortcut="Ctrl+L")
+        nodes_menu.add_separator()
+        nodes_menu.add_command("Expand Group Node", expand_group_node, shortcut="Alt+Enter")
+
+        pipes_menu = menu.add_menu("&Pipes")
+        pipes_menu.add_command("Curved", curved_pipe, shortcut="Ctrl+1")
+        pipes_menu.add_command("Straight", straight_pipe, shortcut="Ctrl+2")
+        pipes_menu.add_command("Angle", angle_pipe, shortcut="Ctrl+3")
 
     def create_node(self, kind):
         viewer = self.graph.viewer()
@@ -441,7 +506,30 @@ class MainWindow(QtWidgets.QMainWindow):
             order[0].panel.show_runtime_info(order[0].last_elapsed_seconds, self.backend.for_node(order[0].id).cache_size())
             if order[0] in self.graph.selected_nodes(): self.help.show_node(order[0])
         self.active_request = None; self.active_revisions = {}; self.statusBar().showMessage("节点运行完成")
+        self.stop_action.setEnabled(False)
         self._hide_progress()
+
+    def _run_cancelled(self, request_id):
+        """用户点击「停止」后：运行被中断，相关节点回到待运行状态。"""
+        if self.active_request and request_id == self.active_request[0]:
+            _, order, _ = self.active_request
+            for current in order:
+                if current.dirty:
+                    # 未完成的节点保持脏状态（运行结果作废，不标记为错误）。
+                    current.set_status("dirty")
+        self.active_request = None; self.active_revisions = {}
+        self.stop_action.setEnabled(False)
+        self._hide_progress()
+        self.statusBar().showMessage("已停止运行")
+
+    def _on_stop_clicked(self):
+        """顶栏「停止」：请求工作线程在下一个进度检查点立即中断当前节点运行。"""
+        self.stop_action.setEnabled(False)
+        self.statusBar().showMessage("正在停止当前节点运行…")
+        if self.auto_mode:
+            # 自动模式下停止也要关闭自动模式，避免取消后立刻重算。
+            self.auto_action.setChecked(False)
+        self.worker.cancel()
 
     def _run_failed(self, request_id, message):
         if self.active_request and request_id == self.active_request[0]:
@@ -451,6 +539,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     current.set_status("error", message[:0])  # 改为不显示具体报错信息
                 break
         self.active_request = None; self.active_revisions = {}
+        self.stop_action.setEnabled(False)
         self._hide_progress()
         if self.auto_mode:
             # 自动模式下遇节点报错自动关闭自动模式，避免错误状态下的连续重算。
