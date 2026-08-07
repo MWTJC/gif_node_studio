@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import time
 import uuid
 from pathlib import Path
 
@@ -13,10 +14,15 @@ from .imagemagick import configure_imagemagick
 
 
 class MediaBackend:
-    def __init__(self, workspace: str | Path):
+    def __init__(self, workspace: str | Path, root_workspace: str | Path | None = None, imagemagick=None):
         self.workspace = Path(workspace)
+        self.root_workspace = Path(root_workspace) if root_workspace is not None else self.workspace
         self.workspace.mkdir(parents=True, exist_ok=True)
-        self.imagemagick = configure_imagemagick()
+        self.imagemagick = imagemagick or configure_imagemagick()
+
+    def for_node(self, node_id: str) -> "MediaBackend":
+        safe_id = "".join(character if character.isalnum() or character in "-_" else "_" for character in node_id)
+        return MediaBackend(self.root_workspace / "nodes" / safe_id, self.root_workspace, self.imagemagick)
 
     def _job_dir(self, prefix: str) -> Path:
         path = self.workspace / f"{prefix}_{uuid.uuid4().hex[:10]}"
@@ -177,6 +183,34 @@ class MediaBackend:
         return path
 
     def clear_workspace(self) -> None:
+        self.workspace.mkdir(parents=True, exist_ok=True)
         for child in self.workspace.iterdir():
-            if child.is_dir():
-                shutil.rmtree(child, ignore_errors=True)
+            self._remove_path(child)
+
+    def clear_cache(self) -> None:
+        if self.workspace == self.root_workspace:
+            self.clear_workspace()
+            return
+        self._remove_path(self.workspace)
+
+    @staticmethod
+    def _remove_path(path: Path, attempts: int = 5) -> None:
+        """Remove a cache path, tolerating short Windows handle-release races."""
+        for attempt in range(attempts):
+            try:
+                if path.is_dir():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink(missing_ok=True)
+                return
+            except FileNotFoundError:
+                return
+            except PermissionError:
+                if attempt == attempts - 1:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+
+    def cache_size(self) -> int:
+        if not self.workspace.exists():
+            return 0
+        return sum(path.stat().st_size for path in self.workspace.rglob("*") if path.is_file())

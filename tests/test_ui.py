@@ -94,3 +94,102 @@ def test_node_context_menu_contains_delete_command(qtbot, tmp_path: Path):
     window = MainWindow(tmp_path / "cache")
     qtbot.addWidget(window)
     assert "删除节点" in window.node_context_command_names
+
+
+def test_window_clears_stale_workspace_when_opened(qtbot, tmp_path: Path):
+    workspace = tmp_path / "cache"
+    workspace.mkdir()
+    stale = workspace / "stale.tmp"
+    stale.write_bytes(b"old")
+
+    window = MainWindow(workspace)
+    qtbot.addWidget(window)
+
+    assert not stale.exists()
+
+
+def test_node_panel_shows_runtime_and_cache_information(qtbot, tmp_path: Path):
+    window = MainWindow(tmp_path / "cache")
+    qtbot.addWidget(window)
+    node = window.graph.create_node("anime_gif.GifInputNode")
+
+    node.panel.show_runtime_info(elapsed_seconds=0.125, cache_bytes=2048)
+
+    assert "上次运行耗时：125 ms" in node.panel.node_info.text()
+    assert "缓存大小：2.00 KiB" in node.panel.node_info.text()
+
+
+def test_selected_node_metadata_is_displayed_in_right_panel(qtbot, tmp_path: Path):
+    window = MainWindow(tmp_path / "cache")
+    qtbot.addWidget(window)
+    node = window.graph.create_node("anime_gif.GifInputNode")
+    node.output_metadata = {"帧数": 4, "帧时间是否恒定": "否"}
+
+    window._on_selected(node)
+
+    assert "帧数：4" in window.help.metadata.text()
+    assert "帧时间是否恒定：否" in window.help.metadata.text()
+
+
+def test_deleting_node_removes_its_cache(qtbot, tmp_path: Path):
+    window = MainWindow(tmp_path / "cache")
+    qtbot.addWidget(window)
+    node = window.graph.create_node("anime_gif.GifInputNode")
+    cache_file = window.backend.for_node(node.id)._job_dir("probe") / "data.bin"
+    cache_file.write_bytes(b"cache")
+    node.set_selected(True)
+
+    window.delete_selection()
+
+    assert not cache_file.exists()
+
+
+def test_clear_cache_releases_outputs_and_marks_nodes_dirty(qtbot, tmp_path: Path):
+    window = MainWindow(tmp_path / "cache")
+    qtbot.addWidget(window)
+    node = window.graph.create_node("anime_gif.FormatNode")
+    cache_file = window.backend.for_node(node.id)._job_dir("format") / "frame.png"
+    cache_file.write_bytes(b"cache")
+    node.output_data = object()
+    node.preview_output = cache_file
+    node.dirty = False
+
+    window.clear_cache()
+
+    assert node.output_data is None
+    assert node.preview_output is None
+    assert node.dirty
+    assert node.panel.status.text().startswith("待运行")
+    assert not cache_file.exists()
+
+
+def test_delete_is_rejected_while_worker_is_busy(qtbot, tmp_path: Path):
+    window = MainWindow(tmp_path / "cache")
+    qtbot.addWidget(window)
+    node = window.graph.create_node("anime_gif.GifInputNode")
+    node.set_selected(True)
+    window.worker._busy = True
+
+    window.delete_selection()
+
+    assert node in window.graph.all_nodes()
+    assert "运行中" in window.statusBar().currentMessage()
+    window.worker._busy = False
+
+
+def test_loading_preset_cleans_old_node_cache(qtbot, tmp_path: Path, monkeypatch):
+    window = MainWindow(tmp_path / "cache")
+    qtbot.addWidget(window)
+    old_node = window.graph.create_node("anime_gif.GifInputNode")
+    old_cache = window.backend.for_node(old_node.id)._job_dir("probe") / "data.bin"
+    old_cache.write_bytes(b"cache")
+    preset = tmp_path / "empty.json"
+    empty = MainWindow(tmp_path / "other-cache")
+    qtbot.addWidget(empty)
+    empty.graph.save_session(str(preset))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *args: (str(preset), ""))
+
+    window.load_preset()
+
+    assert not old_cache.exists()
+    assert old_node.id not in window.panels

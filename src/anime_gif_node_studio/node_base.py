@@ -9,7 +9,9 @@ from typing import Any, ClassVar
 
 from NodeGraphQt import BaseNode, NodeBaseWidget
 from PySide6 import QtCore, QtGui, QtWidgets
+
 from .backend import MediaBackend
+from .media_info import format_bytes
 
 
 class PortType(str, Enum):
@@ -32,10 +34,12 @@ CATEGORY_COLORS = {
     NodeCategory.PROCESS: (176, 103, 43),
     NodeCategory.OUTPUT: (145, 58, 67),
 }
-PORT_COLORS = {PortType.MANIFEST: (104, 184, 255), PortType.SEQUENCE: (255, 184, 77)}
+PORT_NAMES = {PortType.MANIFEST: "清单", PortType.SEQUENCE: "序列"}
+PORT_COLORS = {PortType.MANIFEST: (200, 100, 0), PortType.SEQUENCE: (0, 100, 200)}
+
 STATUS_STYLE = {
     "dirty": ("待运行", "#ffbd59", (125, 82, 24)),
-    "running": ("运行中", "#62b4ff", (38, 88, 133)),
+    "running": ("运行", "#62b4ff", (38, 88, 133)),
     "clean": ("完成", "#68df91", (31, 108, 62)),
     "error": ("错误", "#ff6868", (135, 38, 45)),
 }
@@ -157,22 +161,26 @@ class ParameterPanel(QtWidgets.QWidget):
     export_requested = QtCore.Signal()
     geometry_changed = QtCore.Signal()
 
-    PREVIEW_MAX_WIDTH = 300
-    PREVIEW_MAX_HEIGHT = 360
+    PREVIEW_MAX_WIDTH = 200
+    PREVIEW_MAX_HEIGHT = 200
 
     def __init__(self, definition: NodeDefinition, parent=None, *, export_enabled: bool = False):
         super().__init__(parent)
         self.definition = definition
         self.widgets: dict[str, QtWidgets.QWidget] = {}
         form = QtWidgets.QFormLayout(self)
+        form.setContentsMargins(8, 8, 8, 8)
         for parameter in definition.params:
             widget = self.make_parameter_widget(parameter)
             self.widgets[parameter.name] = widget
             form.addRow(parameter.label, widget)
         self.preview = QtWidgets.QLabel("无预览")
         self.preview.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        self.preview.setFixedSize(200, 150)
+        self.preview.setFixedSize(200, 200)
         self.preview.setStyleSheet("background:#14161a;border:1px solid #444")
+        self.node_info = QtWidgets.QLabel("上次运行耗时：—\n缓存大小：0 B")
+        self.node_info.setWordWrap(True)
+        self.node_info.setStyleSheet("color:#b8bdc7;background:#202329;padding:5px;border-radius:3px")
         self.run_button = QtWidgets.QToolButton(arrowType=QtCore.Qt.ArrowType.RightArrow)
         self.export_button = QtWidgets.QPushButton("导出到指定路径", self)
         self.export_button.setVisible(export_enabled)
@@ -183,9 +191,21 @@ class ParameterPanel(QtWidgets.QWidget):
         form.addRow(self.preview)
         form.addRow(self.export_button)
         form.addRow(actions)
+        form.addRow(self.node_info)
         self.run_button.clicked.connect(self.run_requested)
         self.export_button.clicked.connect(self.export_requested)
         self.set_status("dirty")
+
+    def show_runtime_info(self, elapsed_seconds: float | None, cache_bytes: int) -> None:
+        if elapsed_seconds is None:
+            elapsed = "—"
+        elif elapsed_seconds < 1:
+            elapsed = f"{elapsed_seconds * 1000:.0f} ms"
+        else:
+            elapsed = f"{elapsed_seconds:.2f} s"
+        self.node_info.setText(f"上次运行耗时：{elapsed}\n缓存大小：{format_bytes(cache_bytes)}")
+        self.adjustSize()
+        self.geometry_changed.emit()
 
     def make_parameter_widget(self, parameter: ParamDefinition):
         if parameter.kind in {"video", "gif", "image", "directory", "save_gif"}:
@@ -243,10 +263,14 @@ class ParameterPanel(QtWidgets.QWidget):
 
     def set_status(self, state: str, detail: str = "") -> None:
         text, color, _ = STATUS_STYLE[state]
-        self.status.setText(text + (f" · {detail}" if detail else ""))
+        self.status.setText(text + (f" {detail}" if detail else ""))
         self.status.setStyleSheet(f"background:{color};color:ADR-0111;font-weight:bold")
 
     def show_preview(self, path: str | Path | None) -> None:
+        # A QMovie keeps its source file open on Windows.  Always detach the
+        # previous preview before replacing it, otherwise old cache files stay
+        # locked even though a different preview is visible.
+        self.release_preview()
         if not path:
             return
         movie = QtGui.QMovie(str(path)) if str(path).lower().endswith(".gif") else None
@@ -266,6 +290,18 @@ class ParameterPanel(QtWidgets.QWidget):
                 QtCore.Qt.AspectRatioMode.KeepAspectRatio,
                 QtCore.Qt.TransformationMode.SmoothTransformation,
             ))
+
+    def release_preview(self) -> None:
+        movie = getattr(self, "_movie", None)
+        if movie is not None:
+            movie.stop()
+            self.preview.setMovie(None)
+            movie.setFileName("")
+            movie.deleteLater()
+            self._movie = None
+        self.preview.setPixmap(QtGui.QPixmap())
+        self.preview.clear()
+        self.preview.setText("无预览")
 
     def _resize_preview(self, source_size: QtCore.QSize) -> None:
         if source_size.isEmpty():
@@ -335,7 +371,10 @@ class StudioNode(BaseNode, ABC):
         self.embedded.sync_geometry()
         self.output_data = None
         self.dirty = True
+        self.revision = 0
         self.preview_output = None
+        self.output_metadata: dict[str, Any] = {}
+        self.last_elapsed_seconds: float | None = None
         self.set_status("dirty")
 
     @property
@@ -354,7 +393,7 @@ class StudioNode(BaseNode, ABC):
     @staticmethod
     def require_input(inputs: list[Any]) -> Any:
         if not inputs or inputs[0] is None:
-            raise ValueError("节点缺少输入连接")
+            raise ValueError("节点无输入")
         return inputs[0]
 
     def set_status(self, state: str, detail: str = "") -> None:

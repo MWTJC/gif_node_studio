@@ -11,9 +11,13 @@ def test_execution_worker_runs_callable_off_gui_thread(qtbot):
     qtbot.addWidget if False else None
     gui_thread = threading.get_ident()
     seen = {}
+    def operation():
+        seen["thread"] = threading.get_ident()
+        return "ok"
     with qtbot.waitSignal(worker.succeeded, timeout=2000) as signal:
-        worker.submit("request-1", lambda: seen.setdefault("thread", threading.get_ident()) or "ok")
+        worker.submit("request-1", operation)
     assert signal.args[0] == "request-1"
+    assert signal.args[1] == "ok"
     assert seen["thread"] != gui_thread
     worker.shutdown()
 

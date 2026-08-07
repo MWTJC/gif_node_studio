@@ -1,24 +1,61 @@
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from PySide6 import QtCore
 
 
+@dataclass(frozen=True)
+class TimedResult:
+    value: Any
+    elapsed_seconds: float
+
+
 class _Runner(QtCore.QObject):
     succeeded = QtCore.Signal(str, object)
     failed = QtCore.Signal(str, str)
+    step_started = QtCore.Signal(str, str)
+    step_succeeded = QtCore.Signal(str, str, object)
+    operation_timing = QtCore.Signal(str, float)
     execute = QtCore.Signal(str, object)
+    execute_steps = QtCore.Signal(str, object, object)
 
     def __init__(self) -> None:
         super().__init__()
         self.execute.connect(self._run)
+        self.execute_steps.connect(self._run_steps)
 
     @QtCore.Slot(str, object)
     def _run(self, request_id: str, operation: Callable[[], Any]) -> None:
         try:
-            self.succeeded.emit(request_id, operation())
+            started_at = time.perf_counter()
+            result = operation()
+            self.operation_timing.emit(request_id, time.perf_counter() - started_at)
+            self.succeeded.emit(request_id, result)
+        except Exception as exc:
+            self.failed.emit(request_id, str(exc))
+
+    @QtCore.Slot(str, object, object)
+    def _run_steps(
+        self,
+        request_id: str,
+        steps: list[Any],
+        operation: Callable[[Any, dict[str, Any]], Any],
+    ) -> None:
+        """Execute a plan sequentially and publish each materialized result."""
+        produced: dict[str, Any] = {}
+        try:
+            for step in steps:
+                node_id = step[0]
+                self.step_started.emit(request_id, node_id)
+                started_at = time.perf_counter()
+                result = operation(step, produced)
+                produced[node_id] = result
+                self.step_succeeded.emit(request_id, node_id, TimedResult(result, time.perf_counter() - started_at))
+            self.succeeded.emit(request_id, produced)
         except Exception as exc:
             self.failed.emit(request_id, str(exc))
 
@@ -28,6 +65,9 @@ class ExecutionWorker(QtCore.QObject):
     succeeded = QtCore.Signal(str, object)
     failed = QtCore.Signal(str, str)
     rejected = QtCore.Signal(str)
+    step_started = QtCore.Signal(str, str)
+    step_succeeded = QtCore.Signal(str, str, object)
+    operation_timing = QtCore.Signal(str, float)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -37,6 +77,9 @@ class ExecutionWorker(QtCore.QObject):
         self._runner.moveToThread(self._thread)
         self._runner.succeeded.connect(self._succeeded)
         self._runner.failed.connect(self._failed)
+        self._runner.step_started.connect(self.step_started)
+        self._runner.step_succeeded.connect(self.step_succeeded)
+        self._runner.operation_timing.connect(self.operation_timing)
         self._thread.start()
 
     @property
@@ -52,6 +95,21 @@ class ExecutionWorker(QtCore.QObject):
         self._runner.execute.emit(request_id, operation)
         return True
 
+    def submit_steps(
+        self,
+        request_id: str,
+        steps: list[Any],
+        operation: Callable[[Any, dict[str, Any]], Any],
+    ) -> bool:
+        """Submit a sequential plan whose results are observable step by step."""
+        if self._busy:
+            self.rejected.emit(request_id)
+            return False
+        self._busy = True
+        self.started.emit(request_id)
+        self._runner.execute_steps.emit(request_id, steps, operation)
+        return True
+
     @QtCore.Slot(str, object)
     def _succeeded(self, request_id: str, result: Any) -> None:
         self._busy = False
@@ -65,6 +123,13 @@ class ExecutionWorker(QtCore.QObject):
     def shutdown(self) -> None:
         if not self._thread.isRunning():
             return
+        if self._busy:
+            loop = QtCore.QEventLoop()
+            self.succeeded.connect(loop.quit)
+            self.failed.connect(loop.quit)
+            loop.exec()
+            self.succeeded.disconnect(loop.quit)
+            self.failed.disconnect(loop.quit)
         self._thread.quit()
         self._thread.wait(5000)
 
