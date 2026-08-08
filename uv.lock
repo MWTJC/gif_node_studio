@@ -10,9 +10,11 @@ dependencies = [
     { name = "av" },
     { name = "looseversion" },
     { name = "nodegraphqt" },
+    { name = "nuitka" },
     { name = "pillow" },
     { name = "platformdirs" },
     { name = "pyside6" },
+    { name = "qtawesome" },
     { name = "wand" },
 ]
 
@@ -27,9 +29,11 @@ requires-dist = [
     { name = "av", specifier = ">=18.0.0" },
     { name = "looseversion", specifier = ">=1.3.0" },
     { name = "nodegraphqt", specifier = ">=0.6.44" },
+    { name = "nuitka", specifier = ">=4.1.3" },
     { name = "pillow", specifier = ">=12.3.0" },
     { name = "platformdirs", specifier = ">=4.11.0" },
     { name = "pyside6", specifier = ">=6.11.1" },
+    { name = "qtawesome", specifier = ">=1.4.2" },
     { name = "wand", specifier = ">=0.7.2" },
 ]
 
@@ -103,6 +107,12 @@ sdist = { url = "https://mirrors.cloud.tencent.com/pypi/packages/57/23/4966003f7
 wheels = [
     { url = "https://mirrors.cloud.tencent.com/pypi/packages/c5/d7/deb8ddfbe1df5710407acb4f4d4e679845841c78924cd67ee3a4e428b418/nodegraphqt-0.6.44-py3-none-any.whl", hash = "sha256:2ea4bcef7ac73827bd52d7c1bd9120e886cfb8395b187f3dd471244790dd8cb3" },
 ]
+
+[[package]]
+name = "nuitka"
+version = "4.1.3"
+source = { registry = "https://mirrors.cloud.tencent.com/pypi/simple/" }
+sdist = { url = "https://mirrors.cloud.tencent.com/pypi/packages/3f/d8/bdb7febea4b4fe5d3d6fe2610f946771f03e792e05a5e8ec00b62c00b265/nuitka-4.1.3.tar.gz", hash = "sha256:838ff8899dc2f0b652d4fcf6c5d7466cb7ad5abcb005668ac622d1e40f4d8a8d" }
 
 [[package]]
 name = "packaging"
@@ -313,6 +323,30 @@ dependencies = [
 sdist = { url = "https://mirrors.cloud.tencent.com/pypi/packages/5b/a4/08498c869bc529660b25fb523daa9244a639de5d09e6e0aa8e2921ee8bd5/qt_py-2.0.5.tar.gz", hash = "sha256:aa5bc8cb0a11bc7b7babcb8e75dfc0ed1a1d84a56e951cd5584ee7a6591a348d" }
 wheels = [
     { url = "https://mirrors.cloud.tencent.com/pypi/packages/1a/6f/75c055ef70b8a65a9bae18573a2ed4f33dd89e34daf3a916f7fd05aeb95f/qt_py-2.0.5-py3-none-any.whl", hash = "sha256:c5b6255493a9c47e94527b07d8f58cdaa7764a7f4f9af88d7d020f673da747cc" },
+]
+
+[[package]]
+name = "qtawesome"
+version = "1.4.2"
+source = { registry = "https://mirrors.cloud.tencent.com/pypi/simple/" }
+dependencies = [
+    { name = "qtpy" },
+]
+sdist = { url = "https://mirrors.cloud.tencent.com/pypi/packages/cf/bc/475c8df94de4f358bbf7703747c13b16ae3c0c4cda50d5243b99cb45e2a8/qtawesome-1.4.2.tar.gz", hash = "sha256:b2bf9351beb335095006892796f072ffd9755a2d7e5113dc71918dcd9ba4ef4a" }
+wheels = [
+    { url = "https://mirrors.cloud.tencent.com/pypi/packages/25/b1/da1d826ccc9258674b26dd0abcbbb1c55cab06e7fbf2697518b67edc79fc/qtawesome-1.4.2-py3-none-any.whl", hash = "sha256:dbf08524428fa2df73918ce362153254cd44f089380576d84bfaad8f40eece45" },
+]
+
+[[package]]
+name = "qtpy"
+version = "2.4.3"
+source = { registry = "https://mirrors.cloud.tencent.com/pypi/simple/" }
+dependencies = [
+    { name = "packaging" },
+]
+sdist = { url = "https://mirrors.cloud.tencent.com/pypi/packages/70/01/392eba83c8e47b946b929d7c46e0f04b35e9671f8bb6fc36b6f7945b4de8/qtpy-2.4.3.tar.gz", hash = "sha256:db744f7832e6d3da90568ba6ccbca3ee2b3b4a890c3d6fbbc63142f6e4cdf5bb" }
+wheels = [
+    { url = "https://mirrors.cloud.tencent.com/pypi/packages/69/76/37c0ccd5ab968a6a438f9c623aeecc84c202ab2fabc6a8fd927580c15b5a/QtPy-2.4.3-py3-none-any.whl", hash = "sha256:72095afe13673e017946cc258b8d5da43314197b741ed2890e563cf384b51aa1" },
 ]
 
 [[package]]

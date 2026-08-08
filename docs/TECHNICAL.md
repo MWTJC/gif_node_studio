@@ -429,6 +429,37 @@ Wand 通过 ctypes 绑定 MagickWand/MagickCore 动态库，因此**发行包必
 
 启动时 `configure_imagemagick()` 会设置：`MAGICK_HOME`、`WAND_MAGICK_LIBRARY_PATH`（Wand 的 ctypes 加载器）、`MAGICK_CONFIGURE_PATH`（配置 XML）、`MAGICK_MODULE_PATH`（modules/）、`PATH`（VC 运行库与依赖 DLL 解析）。
 
+### 13.1 Nuitka standalone 打包（2026-08 修正：exe 启动报错排查）
+
+构建命令（配置写在 `src/anime_gif_node_studio/__main__.py` 的 `# nuitka-project:` 指令里）：
+
+```bash
+uv run nuitka .\src\anime_gif_node_studio
+```
+
+即 `--mode=standalone --output-dir=dist --enable-plugin=pyside6,upx`，外加两个关键修正：
+
+1. **`--include-module=PySide6.QtSvg`**：NodeGraphQt 经 `Qt.py`（qt_py shim）使用 QtSvg，
+   Qt.py 用 `__import__("PySide6.QtSvg")` **动态导入**，Nuitka 静态分析看不到 → standalone 包缺
+   `PySide6/QtSvg.pyd`（但 qt6svg.dll 与 qsvg 插件都在）→ 启动报
+   `ImportError: cannot import name 'QtSvg' from 'Qt' (…dist\Qt.py)`（来自
+   `NodeGraphQt/qgraphics/node_svg.py` 第 4 行 `from Qt import QtCore, QtGui, QtSvg, QtWidgets`）。
+   注意：Nuitka standalone 的导入是**封闭世界**——编译期未注册的模块运行时不可导入，
+   把 QtSvg.pyd 事后拷进 dist **无效**，必须在编译期注册。
+
+2. **`_nuitka_av_shim.py`**（`__main__.py` 中 import）：PyAV 的 Python 模块是 Cython 编译的
+   `.pyd`，它们在**运行时**才 `import av.utils` 等 cimport 伙伴模块（如 av/stream.pyd 解析
+   cimport 符号），而这些模块没有任何静态导入者 → Nuitka 不注册 → 启动报
+   `ModuleNotFoundError: No module named 'av.utils'`。shim 把 17 个运行时模块显式静态导入
+   （集合由差分 `import av` 后 `sys.modules` 与包内静态导入语句算出，脚本见
+   `<workspace>\nuitka-qt-repro\av_dynamic.py`）。**不能用 `--include-package=av` 替代**：
+   它会重复包含已静态导入的 `av.codec.context`，在 Nuitka 4.1.3 触发
+   `AssertionError: av.codec.context`（ModuleNodes.py avoid_duplicates，Nuitka 自身的 bug）。
+   升级 PyAV 后若出现新的 `No module named 'av.xxx'`，重跑差分脚本扩充 shim 即可。
+
+验证：`dist/anime_gif_node_studio.dist\anime_gif_node_studio.exe` 应能启动
+（`QT_QPA_PLATFORM=offscreen` 下存活超过数秒即通过导入阶段；修复前 1 秒内退出并打印 traceback）。
+
 ---
 
 ## 附录：节点清单（17 个，`NODE_CLASSES` 顺序）

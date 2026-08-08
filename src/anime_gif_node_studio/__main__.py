@@ -1,3 +1,13 @@
+# nuitka-project: --mode=standalone
+# nuitka-project: --windows-console-mode=attach
+# nuitka-project: --output-dir=dist
+# nuitka-project: --enable-plugin=pyside6,upx
+# nuitka-project: --include-module=PySide6.QtSvg
+# nuitka-project: --include-data-files={MAIN_DIRECTORY}/data/thresholds.xml=./data/
+
 from anime_gif_node_studio import main
+
+# Nuitka: register PyAV's runtime-cimport modules (see _nuitka_av_shim.py).
+from anime_gif_node_studio import _nuitka_av_shim  # noqa: F401
 
 raise SystemExit(main())
