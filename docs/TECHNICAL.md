@@ -1,7 +1,7 @@
 # Anime GIF Node Studio — 技术说明与复盘文档
 
 > 本文档面向后续开发/复盘：记录当前架构、设计决策、关键修正及其动机、已知限制与改进方向。
-> 最后更新：格式化节点移除「采样帧率」参数（输出帧率 = 源原生帧率），新增「抽帧」节点（序列→序列，按 定义帧速/输出帧速 比值抽帧）；截取节点为串行合成（与 CropSpec.compose 同语义）；节点执行日志接入 loguru（软件根目录 `logs/app.log`，1 MB 覆盖）；临时缓存目录迁至软件根目录 `cache/`。
+> 最后更新：新增「背景框」（NodeGraphQt BackdropNode，节点库「背景」分组）：创建时若已有选中节点则自动覆盖其范围；双击背景框弹框重命名；初始尺寸/位置不入撤销栈（第一次撤销即删除背景框）。
 
 ---
 
@@ -451,6 +451,28 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
     `~/anime-gif-node-studio/cache` 改为**软件根目录 `cache/`**
     （`app_root_dir() / "cache"`，打包后为 exe 目录下 `cache/`）；状态栏照常显示
     当前临时工作区路径。`logs/`、`cache/` 已加入 `.gitignore`。
+31. **背景框（BackdropNode）**（用户需求）：节点库新增「背景」分组与「背景框」
+    按钮，创建 NodeGraphQt 内置 `BackdropNode`（分组框，**不是** `StudioNode`：
+    不进 `NODE_CLASSES` 注册表/执行链/参数面板，`_bind_node`/克隆/自动模式/预设
+    加载等 `isinstance(StudioNode)` 过滤天然跳过它）。要点：
+    - **创建覆盖选中节点**：`create_backdrop()` 读取 `graph.selected_nodes()`
+      （排除背景框自身），有选中节点时用 `node.view.calc_backdrop_size([n.view ...])`
+      计算外扩 40px 的包围矩形作为新背景框尺寸/位置；无选中节点时在画布视口中央
+      创建默认尺寸（80×80）。
+    - **第一次撤销即删除**：尺寸/位置以 `push_undo=False` 写入（`width`/`height`/`pos`
+      三个属性），与 `create_node` 对 `pos` 的处理一致——创建命令是栈上唯一一条，
+      撤销直接删除背景框；重做后尺寸/位置从 model 恢复（`PropertyChangedCmd.redo`
+      已把值写进 model）。
+    - **双击更名**：连接 `graph.node_double_clicked`；`BackdropNodeItem` 的
+      `mouseDoubleClickEvent` 恒发该信号（标题/正文任意位置双击皆可，右下角缩放
+      手柄双击仍走库内建 auto-resize）。处理器弹 `QInputDialog`，确认后
+      `rename_backdrop()`：`node.set_name()`（经 `set_property('name')` 入撤销栈、
+      自动唯一化）后手动 `node.view.update()` 刷新标题——`name` 是标准属性，
+      `set_property` 不触发 view 重绘，而 backdrop 的 `draw_node()` 是空操作
+      （普通节点的标题双击仍是库内建的内联文本编辑，不受影响）。
+    - 库内建 `BackdropNodeItem.mousePressEvent` 点击背景框会连带选中框内节点，
+      属于库行为；删除背景框只移除框本身（`delete_nodes` 对非 StudioNode 仅做
+      缓存目录清理 + 图删除，框内节点保留）；预设保存/读取往返后名称保持。
 
 ---
 
@@ -475,10 +497,10 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 8. **进度粒度**：移除 `MagickSetImageProgressMonitor` 后（§10 第 12 条），GIF 的
    coalesce/量化/优化等长操作期间进度条为不确定态（逐帧/逐阶段仍有显式进度）。
 9. **测试现状**：`tests/test_nodes_refactor.py` 40+ 项 + `tests/test_stop_and_preview.py` 5 项
-   + `tests/test_logging_and_cache.py` 3 项
+   + `tests/test_logging_and_cache.py` 3 项 + `tests/test_backdrop.py` 8 项
    （offscreen，`QT_QPA_PLATFORM=offscreen`），
    覆盖目录/构造/预设往返/标题宽度/widget 居中/首帧预览/裁剪合成/截取合成（同模式与**跨模式串行叠加**）/格式化原生帧率/抽帧（整数与小数比值）/
-   GIF 解包 alpha/GIF 快速探测/截取起始帧预览/重跑清缓存/GIF 合成导出全链路/日志与缓存目录；
+   GIF 解包 alpha/GIF 快速探测/截取起始帧预览/重跑清缓存/GIF 合成导出全链路/日志与缓存目录/背景框（节点库按钮、覆盖选中节点、无选中居中、双击改名、撤销删除、删除不影响框内节点、预设往返）；
    视频链路在开发期用 PyAV 现场生成 mp4 验证过（未固化为测试文件）；GIF 链路依赖本机 ImageMagick。
    注意：Hermes 环境的 `PYTHONPATH` 会把 hermes-agent venv 注入 sys.path（PIL 等被遮蔽），
    测试若出现 wand 原生崩溃/异常，先确认 `sys.path` 中无 `hermes-agent` 条目。
@@ -489,7 +511,7 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 
 ```bash
 cd "<workspace>/anime-gif-node-studio"
-./.venv/Scripts/python.exe -m pytest -q        # 57 项：全部通过
+./.venv/Scripts/python.exe -m pytest -q        # 65 项：全部通过
 PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
 ```
 
@@ -579,6 +601,10 @@ uv run nuitka .\src\anime_gif_node_studio
 ---
 
 ## 附录：节点清单（18 个，`NODE_CLASSES` 顺序）
+
+> 节点库除下列 18 个节点外，另有「背景」分组的**背景框**按钮（NodeGraphQt
+> `BackdropNode`，`kind="backdrop"`）——它不是 StudioNode，不进 `NODE_CLASSES`，
+> 无端口/参数/执行，仅作画布分组框；详见 §10 第 31 条。
 
 | kind | 类 | 类别 | 输入→输出 | 说明 |
 |---|---|---|---|---|

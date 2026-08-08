@@ -27,6 +27,7 @@ class NodeCategory(str, Enum):
     PROCESS = "一般处理"
     OUTPUT = "输出"
     ANALYSIS = "分析"
+    BACKDROP = "背景"
 
 
 @dataclass(frozen=True)
