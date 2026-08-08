@@ -20,6 +20,11 @@ from .worker import ExecutionWorker, TimedResult
 # 无输出端点的 GIF 终端节点：运行写入专用缓存 preview.gif，导出按钮才写用户文件。
 GIF_SINK_KINDS = frozenset({"gif_export"})
 
+# 无输出端点的 PNG 序列终端节点：运行写入专用缓存 preview_frames/，
+# 导出按钮才把帧复制到用户选择的目录（默认文件名前缀 sequence_）。
+PNG_SINK_KIND = "png_export"
+PNG_EXPORT_DEFAULT_PREFIX = "sequence_"
+
 # 背景框（NodeGraphQt BackdropNode）：不是 StudioNode，不进 NODE_CLASSES/执行链，
 # 仅作为画布分组框存在。创建时若已有选中节点则自动覆盖其范围；双击任意位置可重命名。
 BACKDROP_TYPE = f"{BackdropNode.__identifier__}.{BackdropNode.__name__}"
@@ -105,12 +110,61 @@ class LibraryButton(QtWidgets.QPushButton):
         super().leaveEvent(event)
 
 
+class StatusBar(QtWidgets.QStatusBar):
+    """底部状态栏（继承重写）。
+
+    调用方未指定持续时间（``timeout=0``）时，统一按 3Hz 闪烁 3 下（约 1 秒），
+    随后持续显示「持续处理」5 秒后自动恢复（清除）；调用方指定了持续时间则
+    直接按原语义显示。所有未指定持续时间的调用行为一致（统一）。
+    """
+
+    FLASH_HZ = 3            # 闪烁频率（Hz）：3Hz = 每周期约 333ms
+    FLASH_COUNT = 3         # 闪烁次数
+    PROCESSING_TEXT = "持续处理"
+    PROCESSING_MS = 5000    # 「持续处理」持续显示时长
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._flash_message = ""
+        self._flash_ticks = 0
+        self._flash_timer = QtCore.QTimer(self)
+        # 一个闪烁周期 = 亮/灭两拍，3Hz 下每拍约 167ms。
+        self._flash_timer.setInterval(round(1000 / (2 * self.FLASH_HZ)))
+        self._flash_timer.timeout.connect(self._on_flash_tick)
+
+    def showMessage(self, message, timeout=0):
+        # 调用方指定了持续时间：按 QStatusBar 原语义显示（含自动清除），并中止闪烁。
+        if timeout:
+            self._flash_timer.stop()
+            super().showMessage(message, timeout)
+            return
+        # 未指定持续时间：先亮起消息，再开始 3Hz 闪烁。
+        self._flash_timer.stop()
+        self._flash_message = message or ""
+        self._flash_ticks = 0
+        super().showMessage(self._flash_message)
+        self._flash_timer.start()
+
+    def _on_flash_tick(self):
+        self._flash_ticks += 1
+        if self._flash_ticks % 2 == 1:
+            super().showMessage(self._flash_message)   # 亮
+        else:
+            super().clearMessage()                     # 灭
+        if self._flash_ticks >= 2 * self.FLASH_COUNT:
+            self._flash_timer.stop()
+            super().showMessage(self.PROCESSING_TEXT, self.PROCESSING_MS)
+
+
 class MainWindow(QtWidgets.QMainWindow):
     # 自动模式全局执行限频：每秒最多 3 次（防止拖动参数时频繁重算）。
     AUTO_MIN_INTERVAL = 1.0 / 3.0
 
     def __init__(self, workspace=None):
         super().__init__()
+        # 底部状态栏使用继承重写的 StatusBar：未指定持续时间时统一
+        # 3Hz 闪烁 3 下 → 「持续处理」5 秒（见 StatusBar 类说明）。
+        self.setStatusBar(StatusBar(self))
         # 日志初始化（进程内幂等）：节点执行日志写入软件根目录 logs/app.log。
         setup_logging()
         self.setWindowTitle("GIF Node Studio")
@@ -429,7 +483,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.panels[node.id] = node.panel
         node.panel.changed.connect(lambda values, n=node: self._params_changed(n, values))
         node.panel.run_requested.connect(lambda n=node: self.run_to(n, clear_preview=True))
-        node.panel.export_requested.connect(lambda n=node: self.export_gif(n))
+        node.panel.export_requested.connect(lambda n=node: self.export_node(n))
 
     def _on_selected(self, node):
         self._selected_node = node if isinstance(node, StudioNode) else None
@@ -634,8 +688,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self._auto_pending.clear()
             self._auto_timer.stop()
         else:
-            # 手动启用自动模式时，立即开始自动运行：把全部脏节点的链末端排队。
-            self._queue_dirty_runs()
+            # # 手动启用自动模式时，立即开始自动运行：把全部脏节点的链末端排队。
+            # self._queue_dirty_runs()  # 当存在多条独立链路时，也不该全部都运行，先注释掉
+            pass
 
     def _queue_dirty_runs(self) -> None:
         dirty = {n for n in self.graph.all_nodes() if isinstance(n, StudioNode) and n.dirty}
@@ -787,9 +842,13 @@ class MainWindow(QtWidgets.QMainWindow):
         # （新产物的 job 目录均为随机名，不会与旧缓存冲突）。
         snapshot = backend.snapshot_workspace()
         result = node_class.execute(inputs, params, backend)
-        # 保留被本次运行原地覆盖的固定文件（gif_export 的 preview.gif）；
+        # 保留被本次运行原地覆盖的固定文件（gif_export 的 preview.gif、
+        # png_export 的 preview_frames/ 缓存帧）；
         # 删除失败（如 Windows 上文件被占用）不中断运行，留待下次清理。
-        backend.clear_previous_run(snapshot, {backend.workspace / "preview.gif"})
+        backend.clear_previous_run(
+            snapshot,
+            {backend.workspace / "preview.gif", backend.workspace / "preview_frames"},
+        )
         return result
 
     def _active_node(self, request_id, node_id):
@@ -926,6 +985,46 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         shutil.copy2(preview, path)
         self.statusBar().showMessage(f"已导出：{path}")
+
+    def export_node(self, node):
+        """导出按钮统一出口：按节点类型分发（gif 合成 → 复制缓存 GIF；
+        格式化 PNG 输出 → 复制缓存 PNG 序列到用户选择的目录）。"""
+        if node.KIND in GIF_SINK_KINDS:
+            self.export_gif(node)
+        elif node.KIND == PNG_SINK_KIND:
+            self.export_png(node)
+
+    def export_png(self, node):
+        """导出缓存 PNG 序列：弹保存框（默认文件名 sequence_，即导出文件前缀），
+        把缓存里计算好的 preview_frames/ 帧复制到用户选择的目录，命名为
+        ``<前缀>0001.png``、``<前缀>0002.png``…（与 gif 合成节点同款交互）。"""
+        if node.KIND != PNG_SINK_KIND:
+            return
+        if self.worker.busy:
+            self.statusBar().showMessage("已有任务运行中")
+            return
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            None, "导出 PNG 序列", f"{PNG_EXPORT_DEFAULT_PREFIX}.png", "PNG (*.png)"
+        )
+        if not path:
+            return
+        target = Path(path)
+        prefix = target.name
+        if prefix.lower().endswith(".png"):
+            prefix = prefix[:-4]
+        cache_dir = self.backend.for_node(node.id).workspace / "preview_frames"
+        frames = sorted(cache_dir.glob("*.png")) if cache_dir.is_dir() else []
+        if node.dirty or not frames:
+            QtWidgets.QMessageBox.information(self, "尚未生成缓存", "请先运行节点生成 PNG 序列缓存，再点击导出。")
+            return
+        out_dir = target.parent
+        out_dir.mkdir(parents=True, exist_ok=True)
+        written = []
+        for index, source in enumerate(frames):
+            dest = out_dir / f"{prefix}{index + 1:04d}.png"
+            shutil.copy2(source, dest)
+            written.append(dest)
+        self.statusBar().showMessage(f"已导出 {len(written)} 个 PNG：{out_dir}")
 
     def delete_selection(self):
         if self.worker.busy: self.statusBar().showMessage("节点运行中，暂不能删除"); return

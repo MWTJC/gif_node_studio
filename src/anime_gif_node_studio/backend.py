@@ -512,13 +512,13 @@ class MediaBackend:
             artifact.width, artifact.height, artifact.has_alpha, str(output),
         )
 
-    def export_pngs(self, artifact: SequenceArtifact, directory: str | Path) -> tuple[Path, ...]:
+    def export_pngs(self, artifact: SequenceArtifact, directory: str | Path, prefix: str = "frame_") -> tuple[Path, ...]:
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
         written = []
         total = len(artifact.frames)
         for index, source in enumerate(artifact.frames):
-            target = directory / f"frame_{index:06d}.png"
+            target = directory / f"{prefix}{index:06d}.png"
             shutil.copy2(source, target)
             written.append(target)
             self._progress((index + 1) / total, "导出 PNG")

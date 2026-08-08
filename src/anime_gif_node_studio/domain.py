@@ -57,6 +57,9 @@ def compose_trim(
     与 ``CropSpec.compose`` 同一语义：**后者基于前者的结果进一步截取**——
     当前节点的 ``start%`` 是相对上游窗口长度的百分比，``duration`` 是相对
     该窗口的持续长度（秒 / 帧数），不是取交集、也不是相对整段源。
+    后级**最多只能处理前级交给它的窗口**：合成窗口按上游窗口边界钳制
+    （``end`` 不超出上游窗口终点），因此「截取1(50%,30帧) → 截取2(0%,50帧)」
+    的结果是前级的 30 帧而非按源坐标系外扩的 50 帧。
 
     - 上游未截取（``start`` 与 ``end`` 均为 ``None``）：以源全长为窗口；
     - 上游 time 窗口：长度 = end - start（开放终点用 ``total_seconds`` 补全）；
@@ -94,6 +97,8 @@ def compose_trim(
         if own_mode == "time":
             start = base + own_start_pct / 100.0 * length
             end = start + float(own_duration)
+            # 后级最多只能处理前级交给它的窗口：终点不超出上游窗口。
+            end = min(end, base + length)
             return "time", start, end
         if fps is None:
             raise ValueError("无法合成跨模式截取：缺少视频帧率")
@@ -101,6 +106,8 @@ def compose_trim(
         window_len = round(length * fps)
         start = window_first + round(own_start_pct / 100.0 * window_len)
         end = start + int(own_duration)
+        # 后级最多只能处理前级交给它的窗口：终点不超出上游窗口。
+        end = min(end, window_first + window_len)
         return "frame", start, end
 
     # upstream_mode == "frame"
@@ -117,6 +124,8 @@ def compose_trim(
     if own_mode == "frame":
         start = base + round(own_start_pct / 100.0 * length)
         end = start + int(own_duration)
+        # 后级最多只能处理前级交给它的窗口：终点不超出上游窗口。
+        end = min(end, base + length)
         return "frame", start, end
     if fps is None:
         raise ValueError("无法合成跨模式截取：缺少视频帧率")
@@ -124,6 +133,8 @@ def compose_trim(
     window_len_s = length / fps
     start = window_start_s + own_start_pct / 100.0 * window_len_s
     end = start + float(own_duration)
+    # 后级最多只能处理前级交给它的窗口：终点不超出上游窗口。
+    end = min(end, window_start_s + window_len_s)
     return "time", start, end
 
 

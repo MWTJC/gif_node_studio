@@ -474,6 +474,10 @@ class SamplingNode(SequenceNode):
             ),
         )
 
+    def create_panel(self):
+        # 与格式化节点一致：可拖动滑条逐帧预览序列图片。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
     @classmethod
     def execute(cls, inputs, params, backend):
         return backend.sample_frames(
@@ -559,16 +563,22 @@ class PngExportNode(SequenceNode):
             definition=NodeDefinition(
                 "png_export", self.NODE_NAME, NodeCategory.OUTPUT,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
-                params=(P("path", "输出文件夹", "directory", ""),),
             ),
             help="输入图片序列\n把上游 RGBA PNG 序列输出到所选文件夹。",
         )
 
+    def create_panel(self):
+        # 与 gif 合成节点一致：运行写入本节点缓存，导出按钮弹框选择目标路径。
+        return ParameterPanel(self.definition, export_enabled=True)
+
     @classmethod
     def execute(cls, inputs, params, backend):
-        if not params.get("path"):
-            raise ValueError("请选择 PNG 输出文件夹")
-        return backend.export_pngs(cls.sequence(inputs), params["path"])
+        # 无路径参数：始终写入本节点工作区的固定缓存目录 preview_frames/，
+        # 导出按钮把其中的帧复制到用户选择的目录（默认前缀 sequence_）。
+        # 重新运行时先清空该固定缓存，避免残留上一轮的旧帧（导出会一并复制）。
+        cache_dir = backend.workspace / "preview_frames"
+        backend._remove_path(cache_dir)
+        return backend.export_pngs(cls.sequence(inputs), cache_dir)
 
 
 # 唯一的有序具体类注册表：目录与按 kind 查找一律由它派生，不再维护平行全局映射。

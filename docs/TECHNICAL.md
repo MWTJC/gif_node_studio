@@ -1,7 +1,7 @@
 # Anime GIF Node Studio — 技术说明与复盘文档
 
 > 本文档面向后续开发/复盘：记录当前架构、设计决策、关键修正及其动机、已知限制与改进方向。
-> 最后更新：新增「背景框」（NodeGraphQt BackdropNode，节点库「背景」分组）：创建时若已有选中节点则自动覆盖其范围；双击背景框弹框重命名；初始尺寸/位置不入撤销栈（第一次撤销即删除背景框）。
+> 最后更新：抽帧节点帧滑条预览；截取串行合成窗口钳制（后级最多只能处理前级交给它的窗口）；底部状态栏继承重写（未指定持续时间时 3Hz 闪烁 3 下 → 「持续处理」5 秒）；格式化 PNG 输出改为点击导出弹窗（默认前缀 sequence_）。
 
 ---
 
@@ -128,9 +128,10 @@ bottom = self.top    + inner.bottom * (self.bottom - self.top)
   以 `manifest.preview`（若无则回退 `extract_first_frame`）为源，按自身裁剪参数生成处理示意图，
   并把结果写回 `manifest.preview`。因此「输入→裁剪→裁剪」时，第二个裁剪的预览基于第一个裁剪的预览（数据级累积）。
 
-### 5.3 帧滑动预览（格式化 / 序列往复节点）
+### 5.3 帧滑动预览（格式化 / 序列往复 / 仿色 / 抽帧节点）
 
-- `FormatNode` 与 `PingPongNode.create_panel()` 返回 `ParameterPanel(..., scrub_frames=True)`，
+- `FormatNode`、`PingPongNode`、`DitherNode`、`SamplingNode` 的 `create_panel()`
+  返回 `ParameterPanel(..., scrub_frames=True)`，
   预览区下方有帧滑条 + 「帧 i/N」标签；无输出时禁用。
 - UI 在步骤成功/单节点成功后，若结果为 `SequenceArtifact`，
   调用 `panel.set_sequence_frames(result.frames)` 喂入帧路径；拖动滑条即时切换预览帧。
@@ -188,8 +189,12 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
   - 同模式：`start = 上游起点 + 百分比 × 上游长度`，`end = start + duration`；
   - 跨模式（time↔frame，仅视频）：按 `fps ≈ 总帧数/总时长` 换算窗口边界后同样串行合成，
     帧窗口取「上游窗口内首帧 + 百分比 × 窗口帧数」，时间窗口取「上游窗口起始秒 + 百分比 × 窗口秒数」；
+  - **窗口钳制（用户需求修正）**：后级最多只能处理前级交给它的窗口——合成结果的
+    `end` 按上游窗口终点钳制（`min(end, 上游窗口终点)`），因此
+    「帧位截取1(50%,30帧) → 帧位截取2(0%,50帧)」的结果是前级的 30 帧，
+    而非按源坐标系外扩的 50 帧（修复前格式化产物为 50 帧）；
   - 窗口为空（长度 ≤ 0）或缺少探测数据时抛出清晰中文错误；
-  - 后级结果可能超出源末尾，解码时以源末尾为界自然截断。
+  - 后级结果不再超出源末尾（各层窗口均被钳制到上游边界，最上游以源为界）。
   同一节点重复运行只会用当前参数重新合成（其输入是上游清单的合成窗口，不含自身旧结果）。
 
 ### 6.3 验证
@@ -197,9 +202,11 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 - 两次右半裁剪（40×20 源）：预览 10×20、`manifest.crop.right == 0.25`、格式化产物 10×20 —— 三者一致。
 - 跨模式截取（2s@10fps 视频）：时间截取 [0.5s, 2.0s] → 帧位截取 40%+2 帧 → 帧窗口
   [11, 13)（相对时间窗帧 5..19 取 40% 起点 = 帧 11）、格式化产物恰 2 帧（后级基于前级结果进一步截取）。
+- 窗口钳制（100 帧静态序列）：帧位截取 50%+30 帧 → 帧位截取 0%+50 帧 → 合成窗口
+  [50, 80)（终点 100 被钳制到前级终点 80）、格式化产物恰 30 帧（而非 50 帧）。
 - 回归测试：`test_chained_crops_compose_in_manifest`、`test_same_mode_trims_compose`、
   `test_cross_mode_trims_compose_on_video`、`test_cross_mode_trims_reverse_order_composes`、
-  `test_trim_chain_uses_relative_percent`。
+  `test_trim_chain_uses_relative_percent`、`test_frame_trim_chain_clamped_to_upstream_window`。
 
 ---
 
@@ -473,6 +480,36 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
     - 库内建 `BackdropNodeItem.mousePressEvent` 点击背景框会连带选中框内节点，
       属于库行为；删除背景框只移除框本身（`delete_nodes` 对非 StudioNode 仅做
       缓存目录清理 + 图删除，框内节点保留）；预设保存/读取往返后名称保持。
+32. **抽帧节点帧滑条预览**（用户需求）：`SamplingNode.create_panel()` 返回
+    `ParameterPanel(..., scrub_frames=True)`，与格式化/序列往复/仿色节点一致——
+    运行后拖动滑条逐帧预览抽帧结果（`set_sequence_frames` 已对全部
+    `SequenceArtifact` 产物生效）。
+33. **截取串行合成窗口钳制**（用户需求）：`compose_trim` 合成结果的终点按
+    上游窗口终点钳制（`end = min(end, 上游窗口终点)`，同模式与跨模式均生效），
+    即**后级最多只能处理前级交给它的窗口**——「帧位截取1(50%,30帧) →
+    帧位截取2(0%,50帧) → 格式化」修复前产物为 50 帧（按源坐标系外扩），
+    修复后为前级的 30 帧。原「后级结果可能超出源末尾、解码时自然截断」的
+    文档语义随之废弃（各层窗口均被钳制到上游边界，最上游以源为界）。
+    `test_same_mode_trims_compose`/`test_cross_mode_trims_reverse_order_composes`
+    的越界断言同步更新为钳制后的窗口。
+34. **底部状态栏继承重写**（用户需求）：新增 `StatusBar(QStatusBar)` 子类并
+    `MainWindow.setStatusBar(StatusBar(self))`（`statusBar()` 返回子类实例）。
+    重写 `showMessage`：调用方指定持续时间（`timeout>0`）→ 按原语义显示；
+    **未指定持续时间（timeout=0）→ 统一**先亮起消息，再按 3Hz 闪烁 3 下
+    （每拍约 167ms，共约 1 秒），随后持续显示「持续处理」5 秒后自动清除。
+    闪烁用 `QTimer`（interval = 1000/(2×Hz)）逐拍亮/灭实现，新消息到来时
+    重置闪烁计数。常量（`FLASH_HZ`/`FLASH_COUNT`/`PROCESSING_TEXT`/
+    `PROCESSING_MS`）为类属性，便于测试压缩时长。
+35. **格式化 PNG 输出改为点击导出弹窗**（用户需求）：`PngExportNode` 移除
+    「输出文件夹」路径参数，改为与 gif 合成节点同款交互——运行把帧写入
+    本节点工作区固定缓存 `preview_frames/`（重新运行先清空该目录，避免残留
+    旧帧；`_execute_step` 清理旧缓存时保留该目录，与 `preview.gif` 并列），
+    「导出…」按钮弹保存框（`QFileDialog.getSaveFileName`，默认文件名
+    `sequence_` 即导出文件前缀），把缓存帧复制到用户选择的目录，命名为
+    `<前缀>0001.png`、`<前缀>0002.png`…（4 位序号）；未运行/有未运行修改时
+    提示先运行。导出按钮信号改为 `export_node` 统一出口按 kind 分发
+    （`gif_export` → `export_gif`，`png_export` → `export_png`）。
+    `backend.export_pngs` 增加 `prefix="frame_"` 参数（默认命名不变）。
 
 ---
 
@@ -498,6 +535,7 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
    coalesce/量化/优化等长操作期间进度条为不确定态（逐帧/逐阶段仍有显式进度）。
 9. **测试现状**：`tests/test_nodes_refactor.py` 40+ 项 + `tests/test_stop_and_preview.py` 5 项
    + `tests/test_logging_and_cache.py` 3 项 + `tests/test_backdrop.py` 8 项
+   + `tests/test_status_bar.py` 4 项 + `tests/test_png_export.py` 5 项
    （offscreen，`QT_QPA_PLATFORM=offscreen`），
    覆盖目录/构造/预设往返/标题宽度/widget 居中/首帧预览/裁剪合成/截取合成（同模式与**跨模式串行叠加**）/格式化原生帧率/抽帧（整数与小数比值）/
    GIF 解包 alpha/GIF 快速探测/截取起始帧预览/重跑清缓存/GIF 合成导出全链路/日志与缓存目录/背景框（节点库按钮、覆盖选中节点、无选中居中、双击改名、撤销删除、删除不影响框内节点、预设往返）；
@@ -511,7 +549,7 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 
 ```bash
 cd "<workspace>/anime-gif-node-studio"
-./.venv/Scripts/python.exe -m pytest -q        # 65 项：全部通过
+./.venv/Scripts/python.exe -m pytest -q        # 76 项：全部通过
 PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
 ```
 
@@ -545,6 +583,15 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
 - 新增 `tests/test_toolbar_undo_redo_shortcuts.py`：撤销/重做按钮与常规快捷键
   （Ctrl+Z/Ctrl+Y/Ctrl+Shift+Z、保存 Ctrl+S）；单次撤销删除刚创建的节点、重做恢复、
   撤销后选中跟踪清理、空栈禁用；空格键切换自动模式、数值输入框获得焦点时放行。
+- 新增 `tests/test_status_bar.py`：`MainWindow` 使用 `StatusBar` 子类；指定持续时间
+  时按原语义显示并自动清除；未指定持续时间时先亮起 → 3Hz 闪烁 3 下 → 「持续处理」
+  （测试把 `FLASH_HZ`/`PROCESSING_MS` 压缩到几十毫秒）→ 自动清除；新消息重置闪烁。
+- 新增 `tests/test_png_export.py`：PNG 输出节点无路径参数、面板带「导出…」按钮；
+  运行写固定缓存 `preview_frames/` 且重新运行清空旧帧；导出按钮弹保存框并把缓存帧
+  复制为 `sequence_0001.png`…；未运行/有未运行修改时提示先运行；`export_node` 按
+  kind 分发到 `export_gif`/`export_png`。
+- 新增 `tests/test_nodes_refactor.py`：`test_sampling_node_has_scrubber`（抽帧滑条预览）、
+  `test_frame_trim_chain_clamped_to_upstream_window`（截取串行合成窗口钳制 → 30 帧）。
 - 手动冒烟：`uv run anime-gif-node-studio`（真实窗口）。
 - 临时验证脚本模式：写一次性脚本 → 运行 → 删除（不进入工作区）。
 
@@ -622,8 +669,8 @@ uv run nuitka .\src\anime_gif_node_studio
 | `ping_pong` | `PingPongNode` | 一般处理 | 序列→序列 | 序列往复；帧滑条预览 |
 | `gif_export` | `GifExportNode` | 输出 | 序列→ | 帧速/尺寸%/帧透明优化；运行写缓存 preview.gif，「导出…」弹框保存（默认 output.gif） |
 | `dither` | `DitherNode` | 一般处理 | 序列→序列 | 仿色节点：阈值图下拉（官方全部 + data/thresholds.xml 自定义）、均匀色阶下拉 [2、6、8,8,4、13]、颜色数（共享调色板量化）、web安全颜色板；帧滑条预览 |
-| `sampling` | `SamplingNode` | 一般处理 | 序列→序列 | 抽帧：定义帧速/输出帧速（int，纯数值框）按比值抽帧（间隔=定义/输出，目标帧驱动，如 30→12 取源 0、2、5、8…）；输出 ≥ 定义时不抽帧；产物帧率=输出帧速 |
-| `png_export` | `PngExportNode` | 输出 | 序列→ | PNG 序列复制导出 |
+| `sampling` | `SamplingNode` | 一般处理 | 序列→序列 | 抽帧：定义帧速/输出帧速（int，纯数值框）按比值抽帧（间隔=定义/输出，目标帧驱动，如 30→12 取源 0、2、5、8…）；输出 ≥ 定义时不抽帧；产物帧率=输出帧速；帧滑条预览 |
+| `png_export` | `PngExportNode` | 输出 | 序列→ | 运行写缓存 preview_frames/；「导出…」弹框保存（默认前缀 sequence_，命名 sequence_0001.png…） |
 | `palette_view` | `PaletteViewNode` | 分析 | 清单/序列→（无输出） | gif调色板查看：GIF 读颜色表条目（与元数据一致）、序列统计像素；>256 色报错不支持；禁视频 |
 | `res1to1_view` | `ResolutionViewNode` | 分析 | 清单/序列→（无输出） | 图片1:1分辨率查看：完全按素材原始尺寸显示（不缩放不裁剪），GIF 直接播放动画，框 = 素材像素尺寸 |
 
