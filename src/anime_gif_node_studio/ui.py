@@ -6,8 +6,8 @@ from pathlib import Path
 
 from NodeGraphQt import NodeGraph, BackdropNode
 from PySide6 import QtCore, QtGui, QtWidgets
-from PySide6.QtWidgets import QMenuBar
-
+from PySide6.QtWidgets import QMenuBar, QSpacerItem
+import qtawesome as qta
 from .backend import MediaBackend
 from .domain import AnalysisResult, MediaKind, MediaManifest, SequenceArtifact
 from .media_info import describe_output, display_metadata
@@ -25,8 +25,7 @@ class HelpWidget(QtWidgets.QWidget):
         layout = QtWidgets.QVBoxLayout(self)
         self.title = QtWidgets.QLabel("节点说明")
         self.title.setStyleSheet("font-size:18px;font-weight:bold")
-        # 用 QGroupBox 对右侧面板的输出文本内容进行分割：节点说明一组、
-        # 输出元数据一组，标题即分组名，便于按区块阅读。
+        # 用 QGroupBox 对右侧面板的输出文本内容进行分割：节点说明一组、输出元数据一组，标题即分组名，便于按区块阅读。
         self.info_box = QtWidgets.QGroupBox("节点说明")
         info_layout = QtWidgets.QVBoxLayout(self.info_box)
         self.category = QtWidgets.QLabel()
@@ -35,12 +34,14 @@ class HelpWidget(QtWidgets.QWidget):
         self.text.setAlignment(QtCore.Qt.AlignmentFlag.AlignTop)
         info_layout.addWidget(self.category)
         info_layout.addWidget(self.text)
+        info_layout.addItem(QSpacerItem(20, 20, QtWidgets.QSizePolicy.Policy.Minimum, QtWidgets.QSizePolicy.Policy.Expanding))
         self.metadata_box = QtWidgets.QGroupBox("输出元数据")
         metadata_layout = QtWidgets.QVBoxLayout(self.metadata_box)
         self.metadata = QtWidgets.QLabel("运行节点后将在此显示输出元数据。")
         self.metadata.setWordWrap(True)
         self.metadata.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         metadata_layout.addWidget(self.metadata)
+        metadata_layout.addItem(QSpacerItem(20, 20, QtWidgets.QSizePolicy.Policy.Minimum, QtWidgets.QSizePolicy.Policy.Expanding))
         layout.addWidget(self.title)
         layout.addWidget(self.info_box)
         layout.addWidget(self.metadata_box, 1)
@@ -59,7 +60,9 @@ class MainWindow(QtWidgets.QMainWindow):
     AUTO_MIN_INTERVAL = 1.0 / 3.0
 
     def __init__(self, workspace=None):
-        super().__init__(); self.setWindowTitle("Anime GIF Node Studio")
+        super().__init__()
+        self.setWindowTitle("GIF Node Studio")
+        self.setWindowIcon(qta.icon('mdi.animation', color='grey'))
         self.backend = MediaBackend(workspace or Path.home() / ".anime-gif-node-studio" / "cache")
         self.backend.clear_workspace()
         self.worker = ExecutionWorker(self); self.active_request = None; self.active_revisions = {}; self.operation_elapsed = {}; self.auto_mode = False
@@ -76,7 +79,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.graph.register_nodes(NODE_CLASSES)
         self.setCentralWidget(self.graph.widget)
         self.help = HelpWidget()
-        help_dock = QtWidgets.QDockWidget("节点说明与用法", self)
+        help_dock = QtWidgets.QDockWidget("用法说明/元数据", self)
         help_dock.setFeatures(QtWidgets.QDockWidget.DockWidgetFeature.NoDockWidgetFeatures)
         help_dock.setFixedWidth(280)
         help_dock.setWidget(self.help)
@@ -163,17 +166,26 @@ class MainWindow(QtWidgets.QMainWindow):
         self.addToolBar(QtCore.Qt.ToolBarArea.TopToolBarArea, toolbar)
 
         self.auto_action = toolbar.addAction("自动")
+        self.auto_action.setIcon(qta.icon('msc.run-all', color="green"))
         self.auto_action.setCheckable(True)
         self.auto_action.toggled.connect(self._on_auto_toggled)
         # 立即停止当前节点运行（顶栏按钮；仅运行中可用）。
         self.stop_action = toolbar.addAction("停止")
+        self.stop_action.setIcon(qta.icon('msc.stop-circle', color="red"))
         self.stop_action.setEnabled(False)
         self.stop_action.triggered.connect(self._on_stop_clicked)
-        toolbar.addAction("保存", self.save_preset)
-        toolbar.addAction("读取", self.load_preset)
-        toolbar.addAction("删除", self.delete_selection)
-        toolbar.addAction("清缓存", self.clear_cache)
-        delete_action = QtGui.QAction("删除所选节点/连接", self); delete_action.setShortcut(QtGui.QKeySequence.StandardKey.Delete); delete_action.triggered.connect(self.delete_selection); self.addAction(delete_action)
+        self.save_json_action = toolbar.addAction("保存", self.save_preset)
+        self.save_json_action.setIcon(qta.icon('msc.save-as'))
+        self.read_json_action = toolbar.addAction("读取", self.load_preset)
+        self.read_json_action.setIcon(qta.icon('msc.folder-opened'))
+        self.del_node_action = toolbar.addAction("删除", self.delete_selection)
+        self.del_node_action.setIcon(qta.icon('ri.chat-delete-fill'))
+        self.clc_cache_action = toolbar.addAction("清缓存", self.clear_cache)
+        self.clc_cache_action.setIcon(qta.icon('mdi.delete-empty-outline'))
+        delete_node_action = QtGui.QAction("删除所选节点/连接", self)
+        delete_node_action.setShortcut(QtGui.QKeySequence.StandardKey.Delete)
+        delete_node_action.triggered.connect(self.delete_selection)
+        self.addAction(delete_node_action)
 
     def _build_context_menus(self):
         menu = self.graph.context_nodes_menu()
@@ -227,7 +239,10 @@ class MainWindow(QtWidgets.QMainWindow):
         viewer = self.graph.viewer()
         center = viewer.mapToScene(viewer.viewport().rect().center())
         node_class = node_class_by_kind(kind)
-        node = self.graph.create_node(f"{node_class.__identifier__}.{node_class.__name__}")
+        node = self.graph.create_node(
+            f"{node_class.__identifier__}.{node_class.__name__}",
+            # color='#1e1e1e'  # fution暗黑色
+        )
         bounds = node.view.boundingRect()
         node.set_pos(center.x() - bounds.width() / 2, center.y() - bounds.height() / 2)
         return node
@@ -662,5 +677,5 @@ class MainWindow(QtWidgets.QMainWindow):
 
 
 def apply_theme(app):
-    pass
-    # app.setStyle("Fusion")
+    app.setStyle("Fusion")
+    app.styleHints().setColorScheme(QtGui.Qt.ColorScheme.Dark)

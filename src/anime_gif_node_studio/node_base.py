@@ -172,6 +172,7 @@ class ParameterPanel(QtWidgets.QWidget):
         self.preview = QtWidgets.QLabel("无预览")
         self.preview.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.preview.setFixedSize(self.PREVIEW_SIZE, self.PREVIEW_SIZE)
+        # self.preview.setStyleSheet("background:#969696;padding:5px;border-radius:3px;")
         self.preview.setStyleSheet("background:#14161a;border:1px solid #444")
         if scrub_frames:
             self.frame_slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
