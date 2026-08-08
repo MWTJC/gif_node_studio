@@ -52,7 +52,7 @@ class VideoInputNode(InputNode):
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(P("path", "视频文件", "video", ""),),
             ),
-            help="选择单个视频文件，输出轻量格式化清单。媒体不会在连线上以内存帧传递。",
+            help="选择单个视频文件，\n输出格式化清单。",
         )
 
 
@@ -67,7 +67,7 @@ class ImageSequenceInputNode(InputNode):
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(P("path", "序列首图", "image", ""),),
             ),
-            help="选择文件名末尾带连续数字的任意一帧，自动发现同前后缀图片并按数字排序。",
+            help="选择诸如“abc_0001.png”图片序列的首张并自动识别，\n输出格式化清单。",
         )
 
     @classmethod
@@ -86,7 +86,7 @@ class GifInputNode(InputNode):
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(P("path", "GIF 文件", "gif", ""),),
             ),
-            help="选择单个 GIF。格式化时由 ImageMagick coalesce 解包全部帧为完整 RGBA PNG。",
+            help="导入单个 GIF 文件，\n输出格式化清单",
         )
 
 
@@ -112,7 +112,7 @@ class TimeTrimNode(ManifestNode):
                     P("duration", "持续秒数", "float", 5.0, 0.1, 3600, widget="spin"),
                 ),
             ),
-            help="滑条选择起点百分比，数值框指定持续秒数；仅支持视频输入。运行后预览框显示截取起点帧。",
+            help="输入格式化清单（仅视频）\n滑条定义起点百分比，数值框指定持续秒数；\n输出格式化清单。",
         )
 
     @classmethod
@@ -160,7 +160,7 @@ class FrameTrimNode(ManifestNode):
                     P("duration", "持续帧数", "int", 30, 1, 100000, widget="spin"),
                 ),
             ),
-            help="滑条选择起点百分比，数值框指定持续帧数（整数）；适用于视频、GIF 与静态图片序列。运行后预览框显示截取起点帧。",
+            help="输入格式化清单\n滑条定义起点百分比，数值框指定持续帧数（整数；）\n输出格式化清单。",
         )
 
     @classmethod
@@ -211,7 +211,7 @@ class CropNode(ManifestNode):
                     P("bottom", "下 %", "float", 100.0, 1, 100),
                 ),
             ),
-            help="用左、上、右、下百分比裁剪。必须满足左<右、上<下。",
+            help="输入格式化清单\n用左、上、右、下百分比裁剪。必须满足左<右、上<下；\n输出格式化清单。",
         )
 
     @classmethod
@@ -241,9 +241,7 @@ class FormatNode(ManifestNode):
                 params=(P("scale_percent", "解码分辨率 %", "int", 100, 1, 100),),
             ),
             help=(
-                "真正解码并物化为磁盘 RGBA PNG 序列；分辨率百分比跟随此节点。"
-                "输出帧率 = 源原生帧率（视频=源帧率，GIF=帧时间换算，静态序列=12）。"
-                "如需改帧速/抽帧请在其后接「抽帧」节点。"
+                "输入格式化清单\n解码节点，将清单格式化为图片序列；\n输出图片序列。"
             ),
         )
 
@@ -287,7 +285,7 @@ class BrightnessNode(ColorAdjustmentNode):
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(P("amount", "亮度", "float", 0.0, -100, 100),),
             ),
-            help="调整序列亮度。0 为不变，负值变暗，正值变亮。",
+            help="输入图片序列\n调整亮度。\n输出图片序列",
         )
 
 
@@ -303,7 +301,7 @@ class SaturationNode(ColorAdjustmentNode):
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(P("amount", "饱和度", "float", 0.0, -100, 200),),
             ),
-            help="调整颜色饱和度。-100 为灰度，0 为不变。",
+            help="输入图片序列\n调整饱和度。\n输出图片序列",
         )
 
 
@@ -319,7 +317,7 @@ class HueNode(ColorAdjustmentNode):
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(P("amount", "色相", "float", 0.0, -180, 180),),
             ),
-            help="旋转色相，范围 -180° 到 180°。",
+            help="输入图片序列\n旋转色相。\n输出图片序列",
         )
 
 
@@ -338,7 +336,7 @@ class ColorBalanceNode(SequenceNode):
                     P("blue", "蓝", "float", 0.0, -100, 100),
                 ),
             ),
-            help="分别缩放红、绿、蓝通道，同时保留 Alpha。",
+            help="输入图片序列\n分别缩放红、绿、蓝通道，不处理 Alpha。\n输出图片序列",
         )
 
     @classmethod
@@ -370,7 +368,7 @@ class PingPongNode(SequenceNode):
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
             ),
-            help="把逆序帧附加到原序列，形成往复动画。",
+            help="输入图片序列\n把逆序帧附加到原序列，往复一遍。\n输出图片序列",
         )
 
     def create_panel(self):
@@ -397,9 +395,7 @@ class GifExportNode(SequenceNode):
                 ),
             ),
             help=(
-                "运行时把序列合成为缓存 GIF（preview.gif）供预览；点击“导出…”按钮弹出保存框，"
-                "默认文件名 output.gif，直接保存缓存里计算好的 GIF。共享调色板量化固定 256 色；"
-                "如需仿色控制请在上游接「仿色节点」。"
+                "输入图片序列\n合并图片序列为gif文件"
             ),
         )
 
@@ -437,14 +433,9 @@ class DitherNode(SequenceNode):
                 ),
             ),
             help=(
-                "逐帧有序仿色（MagickOrderedDitherImage），仿色方式 = 阈值图 + 均匀色阶级别："
-                "两者组合等价 CLI 的 `-ordered-dither 图,级别`（如 o8x8,6 = 图章 8×8 + 每通道 6 级，"
-                "即 6³=216 色）。阈值图下拉包含 ImageMagick 全部官方映射与应用自带 "
-                "data/thresholds.xml 中的自定义映射（diag5x5、hlines2x2、hlines2x2a、hlines12x4）；"
-                "级别 8,8,4 表示 R/G/B 各 8/8/4 级（332 均匀立方体）。"
-                "「颜色数」对整条序列做共享调色板量化（不超过该上限）；"
-                "勾选「web安全颜色板」把颜色强制落在 216 色 web-safe 调色板。"
-                "仿色只作用于 RGB，Alpha 保留。"
+                "输入图片序列\n逐帧有序仿色(MagickOrderedDitherImage)"
+                "等价 CLI -ordered-dither [图],[级别]（如 o8x8,6）。\n"
+                "只作用于 RGB，不处理 Alpha。\n输出图片序列"
             ),
         )
 
@@ -478,11 +469,8 @@ class SamplingNode(SequenceNode):
                 ),
             ),
             help=(
-                "按定义帧速与输出帧速的**比值**抽帧（序列 → 序列）："
-                "抽帧间隔 = 定义帧速 / 输出帧速（源帧数 / 输出帧），"
-                "按目标帧驱动精确取帧（如 30→12 间隔 2.5：取源 0、2、5、8…帧）。"
-                "输出帧速 ≥ 定义帧速时不抽帧（不插值放大），保留全部帧并重标帧率；"
-                "输出产物帧率 = 输出帧速。"
+                "输入图片序列\n按定义帧速与输出帧速的比值抽帧；"
+                "\n输出图片序列"
             ),
         )
 
@@ -510,10 +498,8 @@ class PaletteViewNode(StudioNode):
                 ),
             ),
             help=(
-                "查看输入的调色板：GIF 输入读取其颜色表条目（与 GIF 元数据「颜色板颜色数」"
-                "一致，含未使用条目）；图片序列输入统计像素 RGB 去重。含透明时附加棋盘格色块，"
-                "元数据显示颜色数与是否含透明；颜色数大于 256 时直接报错「不支持」。"
-                "仅支持图片序列及 GIF，不支持视频；可接清单或序列，至少连接其一。"
+                "输入图片序列/格式化清单\n"
+                "查看图片序列及 GIF 的调色板，可能不准确，不支持视频；"
             ),
         )
 
@@ -543,10 +529,8 @@ class ResolutionViewNode(StudioNode):
                 ),
             ),
             help=(
-                "按 1:1 原始分辨率查看图片（不缩放、不裁剪）：预览框完全按素材"
-                "原始像素尺寸显示（超大素材会把预览框撑大，画布可平移缩放）。"
-                "GIF 输入直接以原始尺寸 1:1 播放动画；"
-                "序列取第 0 帧 / 其他清单取首帧。可接清单或序列，至少连接其一。"
+                "输入图片序列/格式化清单\n"
+                "序列取第 0 帧 / 其他清单取首帧。"
             ),
         )
 
@@ -577,7 +561,7 @@ class PngExportNode(SequenceNode):
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(P("path", "输出文件夹", "directory", ""),),
             ),
-            help="把上游 RGBA PNG 序列复制到所选文件夹。",
+            help="输入图片序列\n把上游 RGBA PNG 序列输出到所选文件夹。",
         )
 
     @classmethod
