@@ -1,7 +1,7 @@
 # Anime GIF Node Studio — 技术说明与复盘文档
 
 > 本文档面向后续开发/复盘：记录当前架构、设计决策、关键修正及其动机、已知限制与改进方向。
-> 最后更新：抽帧节点帧滑条预览；截取串行合成窗口钳制（后级最多只能处理前级交给它的窗口）；底部状态栏继承重写（未指定持续时间时 3Hz 闪烁 3 下 → 「持续处理」5 秒）；格式化 PNG 输出改为点击导出弹窗（默认前缀 sequence_）；序列图片产物不再携带帧率/帧速信息（需要帧率的节点由用户输入帧速参数）。
+> 最后更新：颜色深度节点「调色板先行」「取色方式（频次中位切割）」两轮实验已回退（大颜色数下表现劣化），研究成果独立存档于 docs/RESEARCH_PS_COLOR_REDUCTION.md。
 
 ---
 
@@ -130,7 +130,7 @@ bottom = self.top    + inner.bottom * (self.bottom - self.top)
   以 `manifest.preview`（若无则回退 `extract_first_frame`）为源，按自身裁剪参数生成处理示意图，
   并把结果写回 `manifest.preview`。因此「输入→裁剪→裁剪」时，第二个裁剪的预览基于第一个裁剪的预览（数据级累积）。
 
-### 5.3 帧滑动预览（格式化 / 序列往复 / 仿色 / 抽帧节点）
+### 5.3 帧滑动预览（格式化 / 序列往复 / 颜色深度 / 抽帧节点）
 
 - `FormatNode`、`PingPongNode`、`DitherNode`、`SamplingNode` 的 `create_panel()`
   返回 `ParameterPanel(..., scrub_frames=True)`，
@@ -525,6 +525,62 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
     - 其余序列节点（色彩/往复/仿色/PNG 输出）不再透传帧率。
     `test_format_outputs_native_fps` 随需求删除，新增
     `test_sequence_artifact_has_no_fps_field`（字段不存在 + 元数据无「帧率」）。
+37. **仿色节点扩展为「颜色深度」节点（PS 式）**（用户设计决策，2026-08）：
+    - **背景**：用户希望在节点式工作流里实现 PS「存储为 Web 所用格式」的
+      「减低颜色深度算法」（随样性/可感知/可选择/受限/黑白/灰度/Windows/Mac OS）
+      与「仿色算法」（图案/扩散/杂色/无仿色）。调研结论：ImageMagick 的
+      `MagickQuantizeImages` 的 **colorspace 参数**（等价 CLI `-quantize`）正是
+      「降低颜色深度算法」的实现载体——octree 量化在 sRGB 空间 = PS 自适应，
+      在 Lab 感知空间 = PS 随样性；「受限(Web)」与 Windows/Mac OS = 逐帧
+      `MagickRemapImage` 到**固定色板图像**（216 web-safe / 系统色板 PNG）。
+      仿色侧：`DitherMethod` 只有 no/riemersma/floyd_steinberg（扩散系），
+      「图案」走 `MagickOrderedDitherImage` 阈值图，「杂色」= 均匀加噪后
+      无仿色量化（IM 无 noise DitherMethod，需组合实现）。
+      **「可选择 Selective」为 Adobe 私有算法（自适应 + 大面积纯色偏好 +
+      web 色保护），ImageMagick 无等价物，按用户指示不实现。**
+    - **节点改造**：`DitherNode`（kind 不变 `dither`，NODE_NAME 改为「颜色深度」）
+      参数由 map/levels/colors/web_safe 改为：
+      `algorithm`（降低颜色深度算法下拉：可感知(自适应)/随样性(感知)/受限(Web)/
+      灰度/黑白/Windows/Mac OS）、`colors`（颜色数）、`dither`（仿色算法下拉：
+      扩散/无仿色/图案/杂色）、`map`（图案阈值图）、`levels`（均匀色阶）。
+      web_safe 独立勾选移除，由「受限(Web)」算法承担（PS 同语义）。
+    - **后端**：`ordered_dither_sequence` 重写为 `color_reduce_sequence`：
+      逐帧预处理（可选灰度转换/有序仿色/加噪/固定色板 remap，只作用 RGB 保留
+      Alpha）→ 调色板策略（octree 路径 `MagickQuantizeImages` 按算法选
+      colorspace + 仿色；固定色板路径逐帧 remap，仿色=扩散时 method=
+      floyd_steinberg，其余 no）→ 导出 PNG。`_wand_quantize_all` 增加
+      `colorspace` 参数（原写死 sRGB 索引 23，现动态取 `COLORSPACE_TYPES`）。
+    - **系统色板按 palette PNG 实现**：`data/palettes/windows.png` /
+      `macos.png`（256×1 RGB）随程序分发；`system_palette_blob(name)` 优先读
+      文件（用户可替换自定义色板），缺失时用内置色表
+      （`windows_palette_colors`/`macos_palette_colors`）生成并写盘（自愈）。
+      Windows 3.1 色板 = 首 10 系统色 + 216 web + 20 灰阶 + 末 10 系统色
+      （含与 web 立方体重复色，remap 只看颜色集合）；Mac OS = 216 web +
+      灰/红/绿/蓝各 10 级渐变。均为标准结构的近似，索引位置不保证逐位一致。
+    - **范围说明**：`colors` 仅对可感知/随样性/灰度生效；受限(Web) 固定 216 色、
+      黑白固定 2 色、Windows/Mac OS 固定 256 色（PS 同类选项同样禁用颜色数）。
+      map/levels 仅在仿色算法=图案时生效（面板无条件显隐，帮助文本说明）。
+    - 测试：`test_dither_node_registered_and_panel`（新参数结构）、
+      `test_dither_sequence_reduces_colors`（可感知+图案）、
+      `test_dither_sequence_restrictive_web`（受限(Web) → 216 web-safe）、
+      `test_dither_sequence_all_maps_and_levels`（官方+自定义阈值图×级别）、
+      新增 `test_color_depth_perceptual_reduces_colors`（Lab 量化）、
+      `test_color_depth_grayscale_and_bw`（灰度 R==G==B / 黑白 2 色）、
+      `test_color_depth_noise_dither`（杂色 ≤32 色 + alpha）、
+      `test_color_depth_system_palettes_windows_macos`（输出 ⊆ 色板集合）、
+      `test_system_palette_png_files`（PNG 存在/自愈/可替换）。
+38. **「调色板先行」修正（已回退，2026-08）**：曾把 `color_reduce_sequence` 改为
+    两段式（NoDither 量化定共享调色板 → 提取 affinity → 逐帧 prep+remap 分配），
+    使四种仿色下调色板恒等（PS 语义）。实测小颜色数有效，但**大颜色数
+    （128/256）下表现劣化**（affinity 提取精度损失、remap 分配不如直接共享
+    量化、多一次解码），已整体回退。动机/实现/实证详见
+    docs/RESEARCH_PS_COLOR_REDUCTION.md §2。
+39. **「取色方式」参数（已回退，2026-08）**：曾新增「取色方式」（octree /
+    频次中位切割(PS近似)）——PS Adaptive 为私有「频次+感知加权」选色，IM
+    octree 叶均值会丢失小面积醒目色（取色_001.jpg 实测丢失橙色，家族命中
+    2/4）；Lab 空间频次中位切割可恢复到 3/4 但**大颜色数下劣化**（16 级桶
+    粒度限制多样性），且「可选择 Selective」本就无法复刻，已整体回退。
+    详见 docs/RESEARCH_PS_COLOR_REDUCTION.md §3。
 
 ---
 
@@ -548,12 +604,13 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 7. **GIF 后端**：仅使用 Wand（不再需要 `magick.exe` CLI）。若部署环境连 ImageMagick 动态库都没有，GIF 解包/导出会报错（视频链路不受影响）；发行时需随程序携带 ImageMagick 运行时（§13）。
 8. **进度粒度**：移除 `MagickSetImageProgressMonitor` 后（§10 第 12 条），GIF 的
    coalesce/量化/优化等长操作期间进度条为不确定态（逐帧/逐阶段仍有显式进度）。
-9. **测试现状**：`tests/test_nodes_refactor.py` 40+ 项 + `tests/test_stop_and_preview.py` 5 项
+9. **测试现状**：`tests/test_nodes_refactor.py` 47+ 项 + `tests/test_stop_and_preview.py` 5 项
    + `tests/test_logging_and_cache.py` 3 项 + `tests/test_backdrop.py` 8 项
    + `tests/test_status_bar.py` 4 项 + `tests/test_png_export.py` 5 项
    （offscreen，`QT_QPA_PLATFORM=offscreen`），
    覆盖目录/构造/预设往返/标题宽度/widget 居中/首帧预览/裁剪合成/截取合成（同模式与**跨模式串行叠加**）/抽帧（整数与小数比值）/序列产物无帧率字段/
-   GIF 解包 alpha/GIF 快速探测/截取起始帧预览/重跑清缓存/GIF 合成导出全链路/日志与缓存目录/背景框（节点库按钮、覆盖选中节点、无选中居中、双击改名、撤销删除、删除不影响框内节点、预设往返）；
+   GIF 解包 alpha/GIF 快速探测/截取起始帧预览/重跑清缓存/GIF 合成导出全链路/日志与缓存目录/背景框（节点库按钮、覆盖选中节点、无选中居中、双击改名、撤销删除、删除不影响框内节点、预设往返）/
+   颜色深度节点（PS 式参数结构、可感知+图案、受限(Web)→216 web-safe、阈值图×级别、Lab 随样性、灰度与黑白、杂色仿色、Windows/Mac OS 系统色板、色板 PNG 自愈与可替换）；
    视频链路在开发期用 PyAV 现场生成 mp4 验证过（未固化为测试文件）；GIF 链路依赖本机 ImageMagick。
    注意：Hermes 环境的 `PYTHONPATH` 会把 hermes-agent venv 注入 sys.path（PIL 等被遮蔽），
    测试若出现 wand 原生崩溃/异常，先确认 `sys.path` 中无 `hermes-agent` 条目。
@@ -564,7 +621,7 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 
 ```bash
 cd "<workspace>/anime-gif-node-studio"
-./.venv/Scripts/python.exe -m pytest -q        # 76 项：全部通过
+./.venv/Scripts/python.exe -m pytest -q        # 81 项：全部通过
 PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
 ```
 
@@ -588,6 +645,17 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
   不抽帧）、`test_sampling_node_rejects_nonpositive_fps`；序列产物无帧率字段：
   `test_sequence_artifact_has_no_fps_field`（`SequenceArtifact` 无 `fps` 字段 +
   元数据不含「帧率」）。
+- 「颜色深度」节点回归（`DitherNode`，PS 式）：`test_dither_node_registered_and_panel`
+  （algorithm/colors/dither/map/levels 参数结构与默认值）、
+  `test_dither_sequence_reduces_colors`（可感知 + 图案 o8x8,6 → ≤216 色 + alpha 保留）、
+  `test_dither_sequence_restrictive_web`（受限(Web) → 全部落在 216 web-safe 色板）、
+  `test_dither_sequence_all_maps_and_levels`（官方 19 + 自定义 diag5x5/hlines* × 级别）、
+  `test_color_depth_perceptual_reduces_colors`（随样性 = Lab 空间量化 ≤16 色）、
+  `test_color_depth_grayscale_and_bw`（灰度 R==G==B 且 ≤8 色；黑白扩散 ≤2 色）、
+  `test_color_depth_noise_dither`（杂色 = 均匀加噪后无仿色量化 ≤32 色）、
+  `test_color_depth_system_palettes_windows_macos`（Windows/Mac OS 输出 ⊆ 系统色板集合）、
+  `test_system_palette_png_files`（data/palettes/*.png 存在可解析、缺失自愈生成、
+  已有文件优先即用户可替换）。
 - 新增 `tests/test_stop_and_preview.py`：1:1 预览框完全按素材原始尺寸显示
   （big.gif 956×488、toki-2.gif 194×194、静态 800×400 PNG 均不缩放）、释放后恢复
   200×200、`ExecutionWorker.cancel()` 中断运行、顶栏「停止」按钮与代码构建的
@@ -684,7 +752,7 @@ uv run nuitka .\src\anime_gif_node_studio
 | `color_balance` | `ColorBalanceNode` | 一般处理 | 序列→序列 | RGB 通道缩放 |
 | `ping_pong` | `PingPongNode` | 一般处理 | 序列→序列 | 序列往复；帧滑条预览 |
 | `gif_export` | `GifExportNode` | 输出 | 序列→ | 帧速/尺寸%/帧透明优化；运行写缓存 preview.gif，「导出…」弹框保存（默认 output.gif） |
-| `dither` | `DitherNode` | 一般处理 | 序列→序列 | 仿色节点：阈值图下拉（官方全部 + data/thresholds.xml 自定义）、均匀色阶下拉 [2、6、8,8,4、13]、颜色数（共享调色板量化）、web安全颜色板；帧滑条预览 |
+| `dither` | `DitherNode` | 一般处理 | 序列→序列 | 颜色深度节点（PS「存储为 Web 所用格式」式，不实现「可选择」）：降低颜色深度算法（可感知(自适应)/随样性(感知)/受限(Web)/灰度/黑白/Windows/Mac OS）+ 仿色算法（扩散/无仿色/图案/杂色）+ 颜色数 + 图案阈值图/均匀色阶（仅图案时生效）；Windows/Mac OS 走 data/palettes/ 系统色板 PNG（可替换）；帧滑条预览 |
 | `sampling` | `SamplingNode` | 一般处理 | 序列→序列 | 抽帧：定义帧速/输出帧速（int，纯数值框，由用户输入）按比值抽帧（间隔=定义/输出，目标帧驱动，如 30→12 取源 0、2、5、8…）；输出 ≥ 定义时不抽帧；帧滑条预览 |
 | `png_export` | `PngExportNode` | 输出 | 序列→ | 运行写缓存 preview_frames/；「导出…」弹框保存（默认前缀 sequence_，命名 sequence_0001.png…） |
 | `palette_view` | `PaletteViewNode` | 分析 | 清单/序列→（无输出） | gif调色板查看：GIF 读颜色表条目（与元数据一致）、序列统计像素；>256 色报错不支持；禁视频 |

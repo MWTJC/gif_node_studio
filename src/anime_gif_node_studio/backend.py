@@ -22,14 +22,20 @@ ProgressReporter = Callable[[float | None, str], None]
 DEFAULT_SEQUENCE_FPS = 12.0
 
 
-def _wand_quantize_all(wand, number_colors: int, dither_index: int) -> None:
+def _wand_quantize_all(wand, number_colors: int, dither_index: int, colorspace: str = "srgb") -> None:
     """对整个图像序列做共享调色板量化（等价 CLI 的 `-colors`）。
 
     wand 高层 `Image.quantize` 只作用于当前帧；`MagickQuantizeImages` 才对
     列表内全部帧建立统一调色板，避免逐帧独立调色板导致的闪烁/偏色。
+
+    ``colorspace`` 是量化分桶的色彩空间（PS「降低颜色深度算法」的实现载体）：
+    ``srgb``（自适应，默认）/ ``lab``（感知）/ ``gray``（灰度）等，取值见
+    wand ``COLORSPACE_TYPES``。等价 CLI ``-quantize <space> -colors N``。
     """
     from wand.api import library
+    from wand.image import COLORSPACE_TYPES
 
+    colorspace_index = COLORSPACE_TYPES.index(colorspace)
     library.MagickQuantizeImages.argtypes = [
         ctypes.c_void_p,
         ctypes.c_size_t,
@@ -42,7 +48,7 @@ def _wand_quantize_all(wand, number_colors: int, dither_index: int) -> None:
     result = library.MagickQuantizeImages(
         ctypes.c_void_p(wand),
         number_colors,
-        23,  # ColorspaceType.sRGB（wand COLORSPACE_TYPES 索引）
+        colorspace_index,
         0,  # treedepth：由 ImageMagick 自行确定
         dither_index,
         0,  # measure_error
@@ -88,17 +94,115 @@ def ordered_dither_map_names() -> tuple[str, ...]:
     return ORDERED_DITHER_MAPS + custom_threshold_maps()
 
 
+def _palette_png_blob(colors: list[tuple[int, int, int]]) -> bytes:
+    """把色表写成一列像素的 PNG blob，作为 ``-remap`` 的 affinity 图像。"""
+    image = Image.new("RGB", (len(colors), 1))
+    image.putdata(colors)
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG")
+    return buffer.getvalue()
+
+
 def _websafe_map_blob() -> bytes:
     """生成 216 色 web-safe 调色板图像（PNG blob），作为 ``-remap netscape:`` 的等价物。
 
     颜色为 R/G/B ∈ {0, 51, 102, 153, 204, 255} 的全组合（6³ = 216 色）。
     """
     colors = [(r * 51, g * 51, b * 51) for r in range(6) for g in range(6) for b in range(6)]
-    image = Image.new("RGB", (len(colors), 1))
-    image.putdata(colors)
-    buffer = io.BytesIO()
-    image.save(buffer, "PNG")
-    return buffer.getvalue()
+    return _palette_png_blob(colors)
+
+
+# ---------------------------------------------------------------------------
+# 降低颜色深度算法 / 仿色算法（PS「存储为 Web 所用格式」同款选项）
+# ---------------------------------------------------------------------------
+# 下拉显示中文标签；execute 经 *_KEYS 映射为机器键传给后端
+# （与 map/levels 直接显示 IM 技术标识不同，这里是 PS 用户语义选项）。
+# 「可选择 Selective」为 Adobe 私有算法，ImageMagick 无等价物，不实现。
+COLOR_REDUCE_ALGORITHMS: tuple[str, ...] = (
+    "可感知(自适应)", "随样性(感知)", "受限(Web)", "灰度", "黑白", "Windows", "Mac OS",
+)
+ALGORITHM_KEYS: dict[str, str] = {
+    "可感知(自适应)": "adaptive",
+    "随样性(感知)": "perceptual",
+    "受限(Web)": "restrictive_web",
+    "灰度": "grayscale",
+    "黑白": "bw",
+    "Windows": "windows",
+    "Mac OS": "macos",
+}
+
+DITHER_KINDS: tuple[str, ...] = ("扩散", "无仿色", "图案", "杂色")
+DITHER_KEYS: dict[str, str] = {
+    "扩散": "diffusion",
+    "无仿色": "none",
+    "图案": "pattern",
+    "杂色": "noise",
+}
+
+
+def windows_palette_colors() -> tuple[tuple[int, int, int], ...]:
+    """Windows 3.1 256 色系统调色板（近似）。
+
+    结构 = 首 10 系统色 + 216 web-safe + 20 灰阶 + 末 10 系统色（10+216+20+10 = 256），
+    对应「Windows 保留首尾各 10 色给系统界面」的经典布局。灰阶为 0..255 均匀 20 级。
+    索引位置不保证与真实系统色板逐位一致；data/palettes/windows.png 可直接替换。
+    """
+    web = [(r * 51, g * 51, b * 51) for r in range(6) for g in range(6) for b in range(6)]
+    grays = [tuple(round(i * 255 / 19) for _ in range(3)) for i in range(20)]
+    head = [
+        (0, 0, 0), (128, 0, 0), (0, 128, 0), (128, 128, 0), (0, 0, 128),
+        (128, 0, 128), (0, 128, 128), (192, 192, 192), (192, 220, 192), (166, 202, 240),
+    ]
+    tail = [
+        (255, 251, 240), (160, 160, 164), (128, 128, 128), (255, 0, 0), (0, 255, 0),
+        (255, 255, 0), (0, 0, 255), (255, 0, 255), (0, 255, 255), (255, 255, 255),
+    ]
+    return tuple(head + web + grays + tail)
+
+
+def macos_palette_colors() -> tuple[tuple[int, int, int], ...]:
+    """Mac OS 经典 256 色系统调色板（近似）。
+
+    结构 = 216 web-safe + 灰/红/绿/蓝各 10 级渐变（40 色），共 256，
+    对应「Macintosh 默认调色板含四组十级渐变色」的记载。渐变由亮到暗步进 17。
+    索引位置不保证与真实系统色板逐位一致；data/palettes/macos.png 可直接替换。
+    """
+    web = [(r * 51, g * 51, b * 51) for r in range(6) for g in range(6) for b in range(6)]
+    shades = [238 - 17 * i for i in range(10)]  # 238..85
+    grads = (
+        [(v, v, v) for v in shades]
+        + [(v, 0, 0) for v in shades]
+        + [(0, v, 0) for v in shades]
+        + [(0, 0, v) for v in shades]
+    )
+    return tuple(web + grads)
+
+
+_SYSTEM_PALETTE_DIR = Path(__file__).resolve().parent / "data" / "palettes"
+_SYSTEM_PALETTE_TABLES: dict[str, Callable[[], tuple[tuple[int, int, int], ...]]] = {
+    "windows": windows_palette_colors,
+    "macos": macos_palette_colors,
+}
+
+
+def system_palette_blob(name: str) -> bytes:
+    """读取系统调色板 PNG blob。
+
+    优先读 ``data/palettes/<name>.png``（用户可直接替换/自定义色板文件）；
+    缺失时用内置色表生成并写盘（自愈，打包后写不进只读目录也不影响运行）。
+    """
+    if name not in _SYSTEM_PALETTE_TABLES:
+        raise ValueError(f"未知系统色板：{name}")
+    target = _SYSTEM_PALETTE_DIR / f"{name}.png"
+    if target.is_file():
+        return target.read_bytes()
+    blob = _palette_png_blob(list(_SYSTEM_PALETTE_TABLES[name]()))
+    try:
+        _SYSTEM_PALETTE_DIR.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(blob)
+    except OSError:
+        pass
+    return blob
 
 
 class MediaBackend:
@@ -571,53 +675,83 @@ class MediaBackend:
             optimize=optimize, loop=loop,
         )
 
-    def ordered_dither_sequence(
+    def color_reduce_sequence(
         self,
         artifact: SequenceArtifact,
-        map_name: str,
-        levels: str = "6",
+        *,
+        algorithm: str = "adaptive",
         colors: int = 256,
-        web_safe: bool = False,
+        dither: str = "diffusion",
+        map_name: str = "o8x8",
+        levels: str = "13",
     ) -> SequenceArtifact:
-        """对序列逐帧做有序仿色（MagickOrderedDitherImage），输出新的 RGBA PNG 序列。
+        """PS「存储为 Web 所用格式」式颜色深度控制（序列→序列），输出新的 RGBA PNG 序列。
 
-        - ``map_name``：阈值图名（官方 thresholds.xml 或 data/thresholds.xml 自定义）；
-        - ``levels``：posterization 级别（如 ``6`` 每通道 6 级，或 ``8,8,4`` 各通道分级），
-          与 ``map_name`` 组合为 ``map,levels`` 调用（等价 CLI ``-ordered-dither map,levels``）；
-        - ``colors``：调色板颜色数——仿色后对整条序列做**共享调色板**量化
-          （MagickQuantizeImages，不扩散仿色）；不超过该上限（如 6 级×6³=216 色 ≤ 256 时无操作）；
-        - ``web_safe``：仿色后再逐帧 remap 到 216 色 web-safe 调色板。
+        ``algorithm``（降低颜色深度算法，机器键；「可选择 Selective」不实现）：
+        - ``adaptive``（可感知）：ImageMagick 默认 octree 量化（sRGB 空间）；
+        - ``perceptual``（随样性）：Lab 感知色彩空间量化（等价 CLI ``-quantize lab``）；
+        - ``restrictive_web``（受限 Web）：逐帧 remap 到 216 色 web-safe 固定色板
+          （``colors`` 忽略，固定 216 色）；
+        - ``grayscale``（灰度）：先转灰度再量化（``colors`` 生效）；
+        - ``bw``（黑白）：转灰度后量化到 2 色（``colors`` 忽略）；
+        - ``windows`` / ``macos``：逐帧 remap 到系统色板 PNG
+          （``data/palettes/<name>.png``，固定 256 色，``colors`` 忽略）。
 
-        仿色只作用于 RGB 通道（channel="rgb"），Alpha 原样保留。
+        ``dither``（仿色算法）：``diffusion``（误差扩散）/ ``none``（无仿色）/
+        ``pattern``（逐帧有序仿色，配合 ``map_name``/``levels``）/ ``noise``
+        （逐帧均匀加噪后无仿色量化）。
+
+        逐帧预处理（灰度转换/有序仿色/加噪/固定色板 remap）在装帧前完成，
+        只作用于 RGB 通道，Alpha 原样保留；octree 量化在整条序列上执行
+        （共享调色板，避免逐帧独立调色板导致的闪烁/偏色）。
         """
-        require_wand(self.imagemagick, "有序仿色")
+        require_wand(self.imagemagick, "颜色深度")
         from wand.image import Image as WandImage
 
         map_spec = f"{map_name},{levels}" if levels else map_name
-        websafe_blob = _websafe_map_blob() if web_safe else None
+        gray = algorithm in ("grayscale", "bw")
+        fixed_palette: WandImage | None = None
+        if algorithm in ("restrictive_web", "windows", "macos"):
+            blob = _websafe_map_blob() if algorithm == "restrictive_web" else system_palette_blob(algorithm)
+            fixed_palette = WandImage(blob=blob)
         output = self._job_dir("dither")
         paths: list[str] = []
         total = len(artifact.frames)
-        with WandImage() as sequence:
-            # 1) 逐帧有序仿色（可选 web-safe remap），装入序列。
-            for index, source in enumerate(artifact.frames):
-                with WandImage(filename=source) as frame:
-                    frame.ordered_dither(map_spec, channel="rgb")
-                    if web_safe:
-                        with WandImage(blob=websafe_blob) as ws_map:
-                            frame.remap(ws_map, method="no")
-                    sequence.sequence.append(frame)
-                self._progress((index + 1) / total, "有序仿色")
-            # 2) 共享调色板量化到 colors（NoDither：有序仿色即仿色，不再误差扩散）。
-            _wand_quantize_all(sequence.wand, max(2, min(256, int(colors))), 1)
-            self._progress(1.0, "量化调色板")
-            # 3) 逐帧导出 PNG。
-            for index in range(len(sequence.sequence)):
-                with WandImage(image=sequence.sequence[index]) as single:
-                    target = output / f"frame_{index:06d}.png"
-                    single.save(filename=str(target))
-                paths.append(str(target))
-                self._progress((index + 1) / total, "导出序列")
+        try:
+            with WandImage() as sequence:
+                # 1) 逐帧预处理（可选灰度/有序仿色/加噪/固定色板 remap），装入序列。
+                for index, source in enumerate(artifact.frames):
+                    with WandImage(filename=source) as frame:
+                        if gray:
+                            frame.transform_colorspace("gray")
+                        if dither == "pattern":
+                            frame.ordered_dither(map_spec, channel="rgb")
+                        elif dither == "noise":
+                            frame.noise("uniform", channel="rgb")
+                        if fixed_palette is not None:
+                            frame.remap(
+                                fixed_palette,
+                                method="floyd_steinberg" if dither == "diffusion" else "no",
+                            )
+                        sequence.sequence.append(frame)
+                    self._progress((index + 1) / total, "颜色深度")
+                # 2) 调色板策略：固定色板路径 remap 已就位；octree 路径做共享量化。
+                if fixed_palette is None:
+                    number_colors = 2 if algorithm == "bw" else max(2, min(256, int(colors)))
+                    colorspace = "lab" if algorithm == "perceptual" else "srgb"
+                    dither_index = 3 if dither == "diffusion" else 1  # floyd_steinberg / no
+                    _wand_quantize_all(sequence.wand, number_colors, dither_index, colorspace=colorspace)
+                self._progress(1.0, "量化调色板")
+                # 3) 逐帧导出 PNG。
+                for index in range(len(sequence.sequence)):
+                    with WandImage(image=sequence.sequence[index]) as single:
+                        target = output / f"frame_{index:06d}.png"
+                        single.save(filename=str(target))
+                    paths.append(str(target))
+                    self._progress((index + 1) / total, "导出序列")
+        finally:
+            if fixed_palette is not None:
+                fixed_palette.close()
         return SequenceArtifact(
             tuple(paths), artifact.width, artifact.height,
             artifact.has_alpha, str(output),

@@ -6,7 +6,15 @@ from typing import Any
 
 from PIL import Image
 
-from .backend import POSTERIZE_LEVELS, MediaBackend, ordered_dither_map_names
+from .backend import (
+    ALGORITHM_KEYS,
+    COLOR_REDUCE_ALGORITHMS,
+    DITHER_KEYS,
+    DITHER_KINDS,
+    POSTERIZE_LEVELS,
+    MediaBackend,
+    ordered_dither_map_names,
+)
 from .domain import AnalysisResult, CropSpec, MediaKind, MediaManifest, SequenceArtifact, compose_trim
 from .media_info import source_frame_count, video_duration_seconds
 from .node_base import (
@@ -415,9 +423,9 @@ class GifExportNode(SequenceNode):
 
 
 class DitherNode(SequenceNode):
-    """有序仿色节点：独立处理节点，输入序列 → 输出序列（有序仿色）。"""
+    """颜色深度节点：序列→序列（PS「存储为 Web 所用格式」式降低颜色深度 + 仿色）。"""
 
-    NODE_NAME = "有序仿色"
+    NODE_NAME = "颜色深度"
 
     def __init__(self):
         super().__init__(
@@ -426,16 +434,25 @@ class DitherNode(SequenceNode):
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
-                    P("map", "仿色方式", "choice", "o8x8", choices=ordered_dither_map_names()),
-                    P("levels", "均匀色阶", "choice", "13", choices=POSTERIZE_LEVELS),
+                    P("algorithm", "降低颜色深度算法", "choice", "可感知(自适应)", choices=COLOR_REDUCE_ALGORITHMS),
                     P("colors", "颜色数", "int", 256, 2, 256),
-                    P("web_safe", "web安全颜色板", "bool", False),
+                    P("dither", "仿色算法", "choice", "扩散", choices=DITHER_KINDS),
+                    P("map", "图案阈值图", "choice", "o8x8", choices=ordered_dither_map_names()),
+                    P("levels", "均匀色阶", "choice", "13", choices=POSTERIZE_LEVELS),
                 ),
             ),
             help=(
-                "输入图片序列\n逐帧有序仿色(MagickOrderedDitherImage)"
-                "等价 CLI -ordered-dither [图],[级别]（如 o8x8,6）。\n"
-                "只作用于 RGB，不处理 Alpha。\n输出图片序列"
+                "输入图片序列\n降低颜色深度并仿色，输出图片序列。\n"
+                "对应 PS「存储为 Web 所用格式」的「减低颜色深度算法 + 仿色算法」"
+                "（「可选择 Selective」不实现）。\n"
+                "算法：可感知=octree 量化（sRGB）；随样性=Lab 感知空间量化；"
+                "受限(Web)=216 色 web-safe 固定色板；灰度/黑白=先转灰度再量化"
+                "（黑白固定 2 色）；Windows/Mac OS=映射系统色板 PNG"
+                "（data/palettes/，可替换）。\n"
+                "仿色：扩散=误差扩散；无仿色；图案=有序仿色（阈值图+均匀色阶）；"
+                "杂色=均匀加噪。\n"
+                "「图案阈值图/均匀色阶」仅在仿色算法=图案时生效；"
+                "颜色数仅对可感知/随样性/灰度生效。\n只作用于 RGB，保留 Alpha。"
             ),
         )
 
@@ -445,10 +462,13 @@ class DitherNode(SequenceNode):
 
     @classmethod
     def execute(cls, inputs, params, backend):
-        return backend.ordered_dither_sequence(
-            cls.sequence(inputs), params["map"],
-            levels=params["levels"], colors=int(params["colors"]),
-            web_safe=bool(params["web_safe"]),
+        return backend.color_reduce_sequence(
+            cls.sequence(inputs),
+            algorithm=ALGORITHM_KEYS[params["algorithm"]],
+            colors=int(params["colors"]),
+            dither=DITHER_KEYS[params["dither"]],
+            map_name=params["map"],
+            levels=params["levels"],
         )
 
 

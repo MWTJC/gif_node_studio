@@ -153,7 +153,7 @@ class StatusBar(QtWidgets.QStatusBar):
             super().clearMessage()                     # 灭
         if self._flash_ticks >= 2 * self.FLASH_COUNT:
             self._flash_timer.stop()
-            super().showMessage(self._flash_message, self.PROCESSING_MS)
+            super().showMessage(self.PROCESSING_TEXT, self.PROCESSING_MS)
 
 
 class MainWindow(QtWidgets.QMainWindow):
