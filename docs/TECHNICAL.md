@@ -1,7 +1,7 @@
 # Anime GIF Node Studio — 技术说明与复盘文档
 
 > 本文档面向后续开发/复盘：记录当前架构、设计决策、关键修正及其动机、已知限制与改进方向。
-> 最后更新：图片1:1分辨率查看预览框改为**完全按素材原始尺寸显示、不缩放**（移除 480px 上限）；顶栏新增「停止」按钮（协作式取消，工作线程在进度检查点中断）；右侧面板用 QGroupBox 分割节点说明/输出元数据；hotkeys 由 JSON 改为代码实现（仅保留 Graph/Nodes/Pipes 菜单）。
+> 最后更新：顶栏新增撤销/重做（NodeGraphQt QUndoStack，常规快捷键 Ctrl+Z/Ctrl+Y 与 Ctrl+Shift+Z），保存绑 Ctrl+S，自动模式绑空格键（全局事件过滤器，输入框获得焦点时放行）。
 
 ---
 
@@ -363,6 +363,61 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
     用 NodeGraphQt 菜单 API（`get_context_menu("graph")` → `add_menu`/
     `add_command`/`add_separator`）直接构建画布右键菜单，**仅保留 Graph/Nodes/Pipes**
     三个菜单（File/Edit 等不保留），快捷键与功能函数（`hotkey_functions.py`）不变。
+24. **顶栏视图/克隆操作**（用户需求）：顶栏新增「克隆」「全选」「适配选中」
+    「重置缩放」「连线样式」「背景网格」「下游布局」按钮，均复用
+    `hotkey_functions.py` 的 graph 级功能函数：
+    - 「连线样式」循环切换 angle → straight → curved（读取 `graph.pipe_style()`，
+      写入 `set_pipe_style`）；「背景网格」循环 none → dots → lines（读取
+      `graph.scene().grid_mode`）。
+    - 「克隆」= `copy_nodes` + `paste_nodes(adjust_graph_style=False)`。**关键修复**：
+      NodeGraphQt 的 `paste_nodes`/`duplicate_nodes` 内部走 `add_node` 创建节点，
+      **不触发 `node_created` 信号**（只有 `create_node` 触发），且序列化只写入
+      模型属性——粘贴节点的 `self.params` 与面板控件仍是**默认值**（与模型属性
+      不一致），这正是「paste 产生的节点不具有正常的功能」的根因（面板不进
+      `self.panels`、changed/run/export 回调未连接）。`clone_selection` 在粘贴后
+      手动执行与 `load_preset` 相同的同步：`node.params = {k: get_property(k) ...}`
+      → `panel.set_values` → `_bind_node`，克隆节点即功能完整（可运行/导出/联动
+      自动模式），参数与源节点一致、状态为脏、位置相对光标。
+25. **节点说明面板悬停预览**（用户需求）：节点库按钮改为 `LibraryButton`
+    （`QPushButton` 子类，`enterEvent`/`leaveEvent` 发 `hover_entered`/`hover_left`
+    信号）；右侧 `HelpWidget` 新增 `show_definition`（显示类型说明，无输出元数据）
+    与 `show_default`。说明面板刷新优先级：**悬停的节点库按钮 > 当前选中节点 >
+    默认文案**（`MainWindow._refresh_help`）；`node_selection_changed` 负责清空
+    选择（点击空白/删除）时归零选中跟踪。创建节点后 `create_node` 直接
+    `_refresh_help()`，无需点击节点即可看到说明。节点帮助文本经
+    `nodes.node_help_by_kind(kind)` 记忆化解析（与 `_definitions_by_class` 共用
+    同一份实例化，不重复建节点）。
+26. **自动模式：数值输入组件编辑期间不运行**（用户需求）：全部
+    spinbox/doublebox（`SliderSpinBox.spin`、`widget="spin"` 纯数值框、无范围
+    回退框）设置 `setKeyboardTracking(False)` —— 键盘逐键输入不再即时触发
+    `valueChanged`，只有**提交**（Enter/焦点离开）才发值 → `panel.changed` →
+    `_params_changed` → 自动运行。滑动条拖拽不受影响（QSlider 即时发值，拖拽
+    不是键盘输入）。路径输入框（QLineEdit）本就 `editingFinished` 提交，天然满足。
+    实测验证（离屏 QTest 键盘投递不可靠，改用组件级等价序列）：键入期间
+    `changed` 不发、焦点离开后恰好触发一次且值为提交值。
+27. **顶栏撤销/重做与常规快捷键**（用户需求）：顶栏新增「撤销」「重做」按钮，
+    直接操作 NodeGraphQt 内置 `graph.undo_stack()`（QUndoStack），可用状态随
+    `indexChanged` 更新（无可撤销/重做时禁用）；「保存」绑 `StandardKey.Save`
+    （Ctrl+S）、「撤销」绑 `StandardKey.Undo`（Ctrl+Z）、「重做」绑
+    `StandardKey.Redo`（Windows 上为 Ctrl+Y）并附 `Ctrl+Shift+Z`。
+    - **create_node 居中定位不入撤销栈**：原 `node.set_pos(...)` 会额外压入一条
+      pos 属性撤销记录（`set_property('pos', push_undo=True)`），导致第一次撤销
+      只把节点移回原位。改为 `set_property("pos", [...], push_undo=False)`
+      （`undo_cmd.redo()` 直接生效不入栈），单次撤销即删除刚创建的节点。
+    - **撤销/重做安全保护**：运行中（`worker.busy`）拒绝撤销/重做；执行前清空
+      自动模式挂起队列，避免引用已删除节点的视图。
+    - **选中跟踪清理**：`nodes_deleted` 信号触发时若 `_selected_node` 指向被移除
+      节点则归零并刷新说明面板（撤销创建后右侧面板不残留已删除节点）。
+    - **销毁保护**：`_update_undo_redo_actions` 捕获 RuntimeError（解释器退出 GC
+      期间撤销栈 C++ 对象先被删除时 `indexChanged` 仍会触发）；`closeEvent`
+      显式断开 `indexChanged`。
+    - **自动模式绑空格键**：用应用级事件过滤器（`MainWindow.eventFilter` 安装在
+      `QApplication` 上）拦截 `Key_Space` 切换 `auto_action`，而不是 QAction 快捷键
+      —— 后者会劫持输入框内的空格输入（QLineEdit 不会对空格做 ShortcutOverride）；
+      过滤器在焦点为 QAbstractSpinBox/QLineEdit/QTextEdit/QPlainTextEdit 时放行给
+      输入框，模态对话框（activeModalWidget）或弹出层（activePopupWidget，菜单/
+      下拉）打开时同样放行。注：离屏（offscreen）下 QTest 无法触发快捷键映射
+      （平台窗口无键盘焦点），快捷键绑定以 `shortcut()`/`trigger()` 断言验证。
 
 ---
 
@@ -398,7 +453,7 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 
 ```bash
 cd "<workspace>/anime-gif-node-studio"
-./.venv/Scripts/python.exe -m pytest -q        # 38 项：37 passed + 1 项既有失败（见下）
+./.venv/Scripts/python.exe -m pytest -q        # 47 项：46 passed + 1 项既有失败（见下）
 PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
 ```
 
@@ -407,6 +462,13 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
   （big.gif 956×488、toki-2.gif 194×194、静态 800×400 PNG 均不缩放）、释放后恢复
   200×200、`ExecutionWorker.cancel()` 中断运行、顶栏「停止」按钮与代码构建的
   Graph/Nodes/Pipes 菜单。
+- 新增 `tests/test_toolbar_clone_help_auto.py`：顶栏视图/克隆按钮存在且循环切换
+  不崩溃；克隆节点参数一致/面板已绑定/状态为脏；悬停节点库按钮显示说明、离开回退
+  到选中节点/默认文案、创建节点后无需点击即显示说明；spinbox 关闭键盘逐键跟踪、
+  键入期间不发 changed、提交（焦点离开）后恰好触发一次。
+- 新增 `tests/test_toolbar_undo_redo_shortcuts.py`：撤销/重做按钮与常规快捷键
+  （Ctrl+Z/Ctrl+Y/Ctrl+Shift+Z、保存 Ctrl+S）；单次撤销删除刚创建的节点、重做恢复、
+  撤销后选中跟踪清理、空栈禁用；空格键切换自动模式、数值输入框获得焦点时放行。
 - 手动冒烟：`uv run anime-gif-node-studio`（真实窗口）。
 - 临时验证脚本模式：写一次性脚本 → 运行 → 删除（不进入工作区）。
 

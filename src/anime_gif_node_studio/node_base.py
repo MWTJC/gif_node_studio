@@ -76,6 +76,10 @@ class SliderSpinBox(QtWidgets.QWidget):
             self.spin.setDecimals(1)
         self.spin.setRange(minimum, maximum)
         self.spin.setFixedWidth(72)
+        # 键盘输入期间不逐键发值：只有提交（Enter/焦点离开）才触发 valueChanged，
+        # 避免自动模式在用户键入一半时反复重算（自动模式只在该节点没有正在被
+        # 键盘编辑的数值输入组件时才运行）。
+        self.spin.setKeyboardTracking(False)
         layout.addWidget(self.slider, 1)
         layout.addWidget(self.spin)
         self.slider.valueChanged.connect(self._from_slider)
@@ -243,6 +247,7 @@ class ParameterPanel(QtWidgets.QWidget):
                 widget.setMinimum(parameter.minimum)
             if parameter.maximum is not None:
                 widget.setMaximum(parameter.maximum)
+            widget.setKeyboardTracking(False)  # 键盘编辑仅在提交时发值（见 SliderSpinBox 注释）
             widget.setValue(parameter.default)
             widget.valueChanged.connect(lambda _value: self.changed.emit(self.values()))
             return widget
@@ -253,6 +258,7 @@ class ParameterPanel(QtWidgets.QWidget):
             widget.valueChanged.connect(lambda _value: self.changed.emit(self.values()))
             return widget
         widget = QtWidgets.QSpinBox() if parameter.kind == "int" else QtWidgets.QDoubleSpinBox()
+        widget.setKeyboardTracking(False)  # 键盘编辑仅在提交时发值（见 SliderSpinBox 注释）
         widget.setValue(parameter.default)
         widget.valueChanged.connect(lambda _value: self.changed.emit(self.values()))
         return widget

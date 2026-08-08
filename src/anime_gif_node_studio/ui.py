@@ -12,7 +12,7 @@ from .backend import MediaBackend
 from .domain import AnalysisResult, MediaKind, MediaManifest, SequenceArtifact
 from .media_info import describe_output, display_metadata
 from .node_base import ParameterPanel, PortType, SliderSpinBox, StudioNode
-from .nodes import NODE_CLASSES, NodeCategory, node_class_by_kind, node_definitions
+from .nodes import NODE_CLASSES, NodeCategory, node_class_by_kind, node_definitions, node_help_by_kind
 from .worker import ExecutionWorker, TimedResult
 
 # 无输出端点的 GIF 终端节点：运行写入专用缓存 preview.gif，导出按钮才写用户文件。
@@ -54,6 +54,40 @@ class HelpWidget(QtWidgets.QWidget):
         self.text.setText(node.help)
         self.metadata.setText(display_metadata(node.output_metadata))
 
+    def show_definition(self, definition, help_text: str) -> None:
+        """显示节点库悬停按钮对应的节点类型说明（尚无输出元数据）。"""
+        self.title.setText(definition.title)
+        self.category.setText(f"类型：{definition.category.value}")
+        self.text.setText(help_text)
+        self.metadata.setText("")
+
+    def show_default(self) -> None:
+        """无悬停按钮、无选中节点时的默认占位文案。"""
+        self.title.setText("节点说明")
+        self.category.setText("")
+        self.text.setText("选择节点以查看用途与操作说明。")
+        self.metadata.setText("运行节点后将在此显示输出元数据。")
+
+
+class LibraryButton(QtWidgets.QPushButton):
+    """节点库按钮：鼠标滑过时通知主窗口显示对应节点类型说明。"""
+
+    hover_entered = QtCore.Signal(object)
+    hover_left = QtCore.Signal()
+
+    def __init__(self, definition, help_text: str, parent=None):
+        super().__init__(definition.title, parent)
+        self.definition = definition
+        self.help_text = help_text
+
+    def enterEvent(self, event):
+        self.hover_entered.emit(self)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.hover_left.emit()
+        super().leaveEvent(event)
+
 
 class MainWindow(QtWidgets.QMainWindow):
     # 自动模式全局执行限频：每秒最多 3 次（防止拖动参数时频繁重算）。
@@ -86,11 +120,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, help_dock)
         self.panels = {}
         self.node_category_groups = {}
+        self._hovered_button: LibraryButton | None = None
+        self._selected_node: StudioNode | None = None
         self._build_node_library()
         self._build_toolbar()
         self._build_context_menus()
         self.graph.node_created.connect(self._on_node_created)
         self.graph.node_selected.connect(self._on_selected)
+        self.graph.node_selection_changed.connect(self._on_selection_changed)
+        self.graph.nodes_deleted.connect(self._on_nodes_deleted)
         self.graph.port_connected.connect(self._on_port_connected)
         self.graph.port_disconnected.connect(self._on_connection_changed)
         self.worker.succeeded.connect(self._run_succeeded)
@@ -103,6 +141,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.worker.operation_timing.connect(lambda request_id, elapsed: self.operation_elapsed.__setitem__(request_id, elapsed))
         self.worker.progress.connect(self._on_progress)
         self.statusBar().showMessage(f"临时工作区：{self.backend.workspace}")
+        # 空格键 = 切换自动模式（全局事件过滤器；焦点在数值/文本输入框或弹窗打开时放行）。
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
 
     def _build_node_library(self):
         self.node_library_dock = QtWidgets.QDockWidget("节点库", self)
@@ -115,7 +157,9 @@ class MainWindow(QtWidgets.QMainWindow):
             group = QtWidgets.QVBoxLayout(box)
             self.node_category_groups[category] = box
             for definition in (d for d in node_definitions() if d.category is category):
-                button = QtWidgets.QPushButton(definition.title)
+                button = LibraryButton(definition, node_help_by_kind(definition.kind))
+                button.hover_entered.connect(self._on_library_hover)
+                button.hover_left.connect(self._on_library_leave)
                 button.clicked.connect(lambda _checked=False, kind=definition.kind: self.create_node(kind))
                 group.addWidget(button)
             layout.addWidget(box)
@@ -176,12 +220,46 @@ class MainWindow(QtWidgets.QMainWindow):
         self.stop_action.triggered.connect(self._on_stop_clicked)
         self.save_json_action = toolbar.addAction("保存", self.save_preset)
         self.save_json_action.setIcon(qta.icon('msc.save-as'))
+        self.save_json_action.setShortcut(QtGui.QKeySequence.StandardKey.Save)  # Ctrl+S
         self.read_json_action = toolbar.addAction("读取", self.load_preset)
         self.read_json_action.setIcon(qta.icon('msc.folder-opened'))
+        # 撤销/重做（NodeGraphQt 内置 QUndoStack）：常规快捷键 Ctrl+Z / Ctrl+Shift+Z，
+        # 可用状态随撤销栈 index 变化更新。
+        self.undo_action = toolbar.addAction("撤销", self.undo)
+        self.undo_action.setIcon(qta.icon('mdi.undo'))
+        self.undo_action.setShortcut(QtGui.QKeySequence.StandardKey.Undo)
+        self.redo_action = toolbar.addAction("重做", self.redo)
+        self.redo_action.setIcon(qta.icon('mdi.redo'))
+        # Windows 常规重做快捷键为 Ctrl+Y（StandardKey.Redo），另附 Ctrl+Shift+Z。
+        self.redo_action.setShortcuts([
+            QtGui.QKeySequence.StandardKey.Redo,
+            QtGui.QKeySequence("Ctrl+Shift+Z"),
+        ])
+        undo_stack = self.graph.undo_stack()
+        undo_stack.indexChanged.connect(self._update_undo_redo_actions)
+        self._update_undo_redo_actions()
         self.del_node_action = toolbar.addAction("删除", self.delete_selection)
         self.del_node_action.setIcon(qta.icon('ri.chat-delete-fill'))
         self.clc_cache_action = toolbar.addAction("清缓存", self.clear_cache)
         self.clc_cache_action.setIcon(qta.icon('mdi.delete-empty-outline'))
+        toolbar.addSeparator()
+        # 克隆当前选中节点（copy+paste 并重新绑定，见 clone_selection）。
+        self.clone_action = toolbar.addAction("克隆", self.clone_selection)
+        self.clone_action.setIcon(qta.icon('mdi.content-copy'))
+        toolbar.addSeparator()
+        # 视图操作：全选 / 适配选中 / 重置缩放 / 连线样式循环 / 背景网格循环 / 下游布局。
+        self.select_all_action = toolbar.addAction("全选", self.select_all_nodes)
+        self.select_all_action.setIcon(qta.icon('mdi.select-all'))
+        self.fit_to_selection_action = toolbar.addAction("适配选中", self.fit_to_selection)
+        self.fit_to_selection_action.setIcon(qta.icon('mdi.arrow-expand-all'))
+        self.reset_zoom_action = toolbar.addAction("重置缩放", self.reset_zoom)
+        self.reset_zoom_action.setIcon(qta.icon('mdi.magnify'))
+        self.pipe_toggle_action = toolbar.addAction("连线样式", self.toggle_pipe_style)
+        self.pipe_toggle_action.setIcon(qta.icon('mdi.vector-polyline'))
+        self.bg_toggle_action = toolbar.addAction("背景网格", self.toggle_grid_mode)
+        self.bg_toggle_action.setIcon(qta.icon('mdi.grid'))
+        self.layout_down_action = toolbar.addAction("下游布局", self.layout_graph_down)
+        self.layout_down_action.setIcon(qta.icon('mdi.arrow-down-bold'))
         delete_node_action = QtGui.QAction("删除所选节点/连接", self)
         delete_node_action.setShortcut(QtGui.QKeySequence.StandardKey.Delete)
         delete_node_action.triggered.connect(self.delete_selection)
@@ -244,7 +322,16 @@ class MainWindow(QtWidgets.QMainWindow):
             # color='#1e1e1e'  # fution暗黑色
         )
         bounds = node.view.boundingRect()
-        node.set_pos(center.x() - bounds.width() / 2, center.y() - bounds.height() / 2)
+        # push_undo=False：创建后居中定位不应产生撤销记录，否则第一次撤销只会
+        # 把节点移回原位而不是删除刚创建的节点。
+        node.set_property(
+            "pos",
+            [center.x() - bounds.width() / 2, center.y() - bounds.height() / 2],
+            push_undo=False,
+        )
+        # 创建节点后无需点击节点即可在右侧面板查看其说明。
+        self._selected_node = node
+        self._refresh_help()
         return node
 
     def _on_node_created(self, node):
@@ -260,14 +347,170 @@ class MainWindow(QtWidgets.QMainWindow):
         node.panel.export_requested.connect(lambda n=node: self.export_gif(n))
 
     def _on_selected(self, node):
-        if node: self.help.show_node(node)
+        self._selected_node = node if isinstance(node, StudioNode) else None
+        self._refresh_help()
         # node.panel.show_preview(self.preview_path_for_node(node))  # 拟废弃，点击节点时，无需刷新prev
+
+    # --- 节点说明面板：悬停节点库按钮 > 当前选中节点 > 默认文案 ---
+
+    def _on_library_hover(self, button):
+        self._hovered_button = button
+        self.help.show_definition(button.definition, button.help_text)
+
+    def _on_library_leave(self):
+        self._hovered_button = None
+        self._refresh_help()
+
+    def _refresh_help(self):
+        """刷新右侧说明面板：优先显示鼠标滑过的节点库按钮说明；
+        没有滑过按钮时显示当前选中节点的说明；两者皆无则显示默认文案。"""
+        if self._hovered_button is not None:
+            self.help.show_definition(self._hovered_button.definition, self._hovered_button.help_text)
+        elif self._selected_node is not None:
+            self.help.show_node(self._selected_node)
+        else:
+            self.help.show_default()
+
+    def _on_selection_changed(self, _sel_nodes, _unsel_nodes):
+        # node_selected 只在单击节点时触发；清空选择（点击空白画布/删除节点）时
+        # 靠 selection_changed 把选中跟踪归零，说明面板回退到默认文案。
+        selected = [node for node in self.graph.selected_nodes() if isinstance(node, StudioNode)]
+        self._selected_node = selected[-1] if selected else None
+        self._refresh_help()
+
+    def _on_nodes_deleted(self, node_ids):
+        """节点被移除（删除/撤销创建）后清理选中跟踪，避免说明面板引用已移除的节点。"""
+        if self._selected_node is not None and self._selected_node.id in node_ids:
+            self._selected_node = None
+            self._refresh_help()
 
     def _params_changed(self, node, values):
         node.params = values
         for name, value in values.items(): node.set_property(name, value)
         self._mark_dirty(node)
         if self.auto_mode: self._request_auto_run(node)
+
+    # --- 顶栏视图/编辑操作（复用 hotkey_functions 的 graph 级功能函数） ---
+
+    def select_all_nodes(self):
+        from .hotkeys.hotkey_functions import select_all_nodes as _fn
+        _fn(self.graph)
+
+    def fit_to_selection(self):
+        from .hotkeys.hotkey_functions import fit_to_selection as _fn
+        _fn(self.graph)
+
+    def reset_zoom(self):
+        from .hotkeys.hotkey_functions import reset_zoom as _fn
+        _fn(self.graph)
+
+    def layout_graph_down(self):
+        from .hotkeys.hotkey_functions import layout_graph_down as _fn
+        _fn(self.graph)
+
+    def toggle_pipe_style(self):
+        """循环切换连线样式：折线(angle) → 直线(straight) → 曲线(curved)。"""
+        from NodeGraphQt.constants import PipeLayoutEnum
+        from .hotkeys.hotkey_functions import angle_pipe, curved_pipe, straight_pipe
+
+        values = [PipeLayoutEnum.ANGLE.value, PipeLayoutEnum.STRAIGHT.value, PipeLayoutEnum.CURVED.value]
+        labels = {values[0]: "折线", values[1]: "直线", values[2]: "曲线"}
+        funcs = [angle_pipe, straight_pipe, curved_pipe]
+        current = self.graph.pipe_style()
+        index = values.index(current) if current in values else -1
+        next_index = (index + 1) % len(values)
+        funcs[next_index](self.graph)
+        self.statusBar().showMessage(f"连线样式：{labels[values[next_index]]}")
+
+    def toggle_grid_mode(self):
+        """循环切换背景网格：无 → 圆点 → 网格线。"""
+        from NodeGraphQt.constants import ViewerEnum
+        from .hotkeys.hotkey_functions import bg_grid_dots, bg_grid_lines, bg_grid_none
+
+        values = [
+            ViewerEnum.GRID_DISPLAY_NONE.value,
+            ViewerEnum.GRID_DISPLAY_DOTS.value,
+            ViewerEnum.GRID_DISPLAY_LINES.value,
+        ]
+        labels = {values[0]: "无", values[1]: "圆点", values[2]: "网格线"}
+        funcs = [bg_grid_none, bg_grid_dots, bg_grid_lines]
+        current = self.graph.scene().grid_mode
+        index = values.index(current) if current in values else -1
+        next_index = (index + 1) % len(values)
+        funcs[next_index](self.graph)
+        self.statusBar().showMessage(f"背景网格：{labels[values[next_index]]}")
+
+    def clone_selection(self):
+        """克隆当前选中的节点（copy+paste）：NodeGraphQt 的 paste 走 add_node 创建，
+        不触发 node_created，且序列化只写入模型属性（面板/self.params 仍是默认值），
+        因此这里手动同步参数并重新绑定面板回调，使克隆节点功能完整。"""
+        if self.worker.busy:
+            self.statusBar().showMessage("节点运行中，暂不能克隆")
+            return
+        selected = [node for node in self.graph.selected_nodes() if isinstance(node, StudioNode)]
+        if not selected:
+            self.statusBar().showMessage("请先选择要克隆的节点")
+            return
+        self.graph.copy_nodes(selected)
+        pasted = list(self.graph.paste_nodes(adjust_graph_style=False) or ())
+        clones = [node for node in pasted if isinstance(node, StudioNode)]
+        for node in clones:
+            # 与 load_preset 相同的参数同步：模型属性 → self.params → 面板。
+            node.params = {name: node.get_property(name) for name in node.params}
+            node.panel.set_values(node.params)
+            self._bind_node(node)
+            node.set_status("dirty")
+        if clones:
+            self._selected_node = clones[-1]
+            self._refresh_help()
+        self.statusBar().showMessage(f"已克隆 {len(clones)} 个节点")
+
+    # --- 撤销/重做（NodeGraphQt QUndoStack） ---
+
+    def undo(self):
+        if self.worker.busy:
+            self.statusBar().showMessage("节点运行中，暂不能撤销")
+            return
+        # 撤销会移除/恢复节点：清空自动运行挂起队列，避免引用已删除的节点。
+        self._auto_pending.clear()
+        self._auto_timer.stop()
+        self.graph.undo_stack().undo()
+
+    def redo(self):
+        if self.worker.busy:
+            self.statusBar().showMessage("节点运行中，暂不能重做")
+            return
+        self._auto_pending.clear()
+        self._auto_timer.stop()
+        self.graph.undo_stack().redo()
+
+    def _update_undo_redo_actions(self, *_args):
+        try:
+            stack = self.graph.undo_stack()
+            self.undo_action.setEnabled(stack.canUndo())
+            self.redo_action.setEnabled(stack.canRedo())
+        except RuntimeError:
+            # 窗口/撤销栈销毁过程中（C++ 侧对象已删除）忽略，避免退出时异常。
+            pass
+
+    # --- 空格键 = 切换自动模式 ---
+
+    def eventFilter(self, obj, event):
+        """全局空格键绑定：切换「自动」开关。焦点在数值/文本输入组件时放行给输入框
+        （避免打断键入）；菜单/下拉等弹出层或模态对话框打开时同样放行。"""
+        if event.type() == QtCore.QEvent.Type.KeyPress and event.key() == QtCore.Qt.Key.Key_Space:
+            if QtWidgets.QApplication.activeModalWidget() is not None:
+                return super().eventFilter(obj, event)
+            if QtWidgets.QApplication.activePopupWidget() is not None:
+                return super().eventFilter(obj, event)
+            focus = QtWidgets.QApplication.focusWidget()
+            if not isinstance(
+                focus,
+                (QtWidgets.QAbstractSpinBox, QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit),
+            ):
+                self.auto_action.toggle()
+                return True
+        return super().eventFilter(obj, event)
 
     def _downstream(self, node):
         result, queue = [], [node]
@@ -493,7 +736,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if isinstance(result, SequenceArtifact):
             current.panel.set_sequence_frames(result.frames)
         current.panel.show_runtime_info(current.last_elapsed_seconds, self.backend.for_node(current.id).cache_size())
-        if current in self.graph.selected_nodes(): self.help.show_node(current)
+        if current in self.graph.selected_nodes(): self._refresh_help()
 
     def _run_succeeded(self, request_id, result):
         if not self.active_request or request_id != self.active_request[0]: return
@@ -519,7 +762,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if isinstance(result, SequenceArtifact):
                 order[0].panel.set_sequence_frames(result.frames)
             order[0].panel.show_runtime_info(order[0].last_elapsed_seconds, self.backend.for_node(order[0].id).cache_size())
-            if order[0] in self.graph.selected_nodes(): self.help.show_node(order[0])
+            if order[0] in self.graph.selected_nodes(): self._refresh_help()
         self.active_request = None; self.active_revisions = {}; self.statusBar().showMessage("节点运行完成")
         self.stop_action.setEnabled(False)
         self._hide_progress()
@@ -673,6 +916,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.worker.shutdown()
         self._release_previews(self.graph.all_nodes())
         self.backend.clear_workspace()
+        # 断开撤销栈的 indexChanged，避免销毁顺序不定时槽访问已删除的 QAction。
+        try:
+            self.graph.undo_stack().indexChanged.disconnect(self._update_undo_redo_actions)
+        except (RuntimeError, TypeError):
+            pass
         super().closeEvent(event)
 
 

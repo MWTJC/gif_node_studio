@@ -563,15 +563,30 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
 # 因此目录函数按 TestModuleLib.get_all_test() 的方式实例化每个具体类一次来读取声明。
 # 这是由 NODE_CLASSES 派生的缓存，不是平行维护的注册表。
 _definitions_by_class_cache: dict[type[StudioNode], NodeDefinition] | None = None
+# 节点帮助文本（实例上的 help）缓存：与定义缓存共用同一份实例化，不重复建节点。
+_help_by_kind_cache: dict[str, str] | None = None
 
 
 def _definitions_by_class() -> dict[type[StudioNode], NodeDefinition]:
-    global _definitions_by_class_cache
+    global _definitions_by_class_cache, _help_by_kind_cache
     if _definitions_by_class_cache is None:
+        instances = {node_class: node_class() for node_class in NODE_CLASSES}
         _definitions_by_class_cache = {
-            node_class: node_class().definition for node_class in NODE_CLASSES
+            node_class: instance.definition for node_class, instance in instances.items()
         }
+        _help_by_kind_cache = {instance.KIND: instance.help for instance in instances.values()}
     return _definitions_by_class_cache
+
+
+def node_help_by_kind(kind: str) -> str:
+    """按稳定 kind 解析节点帮助文本（实例上的 help，记忆化缓存）。
+
+    与 ``_definitions_by_class`` 共用同一份实例化，不额外创建节点。
+    """
+    global _help_by_kind_cache
+    if _help_by_kind_cache is None:
+        _definitions_by_class()
+    return _help_by_kind_cache[kind]
 
 
 def node_class_by_kind(kind: str) -> type[StudioNode]:
