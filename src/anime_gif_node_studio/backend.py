@@ -13,9 +13,13 @@ from PIL import Image, ImageEnhance
 
 from .domain import CropSpec, MediaKind, MediaManifest, SequenceArtifact
 from .imagemagick import ImageMagickRuntime, configure_imagemagick, require_wand
-from .media_info import gif_palette_entries, source_frame_count, video_duration_seconds
+from .media_info import gif_native_fps, gif_palette_entries, source_frame_count, video_duration_seconds
 
 ProgressReporter = Callable[[float | None, str], None]
+
+# 静态图片序列没有原生帧率：格式化输出默认按此帧率标注（抽帧节点的「定义帧速」
+# 由用户输入，可据此调整）。
+DEFAULT_SEQUENCE_FPS = 12.0
 
 
 def _wand_quantize_all(wand, number_colors: int, dither_index: int) -> None:
@@ -239,17 +243,21 @@ class MediaBackend:
     # ------------------------------------------------------------------
 
     def format_manifest(self, manifest: MediaManifest) -> SequenceArtifact:
+        """物化源窗口内全部帧，输出帧率 = **源原生帧率**（静态序列无原生率 → 默认 12）。
+
+        帧率转换（抽帧/改帧速）不再由格式化承担，由「抽帧」节点按
+        定义帧速/输出帧速的比值完成。
+        """
         output = self._job_dir("format")
-        sample_fps = manifest.sample_fps if manifest.sample_fps else 12.0
         if manifest.kind is MediaKind.STATIC_SEQUENCE:
-            return self._format_static_sequence(manifest, output, sample_fps)
+            return self._format_static_sequence(manifest, output)
         if manifest.kind is MediaKind.ANIMATED_IMAGE:
-            return self._format_animated_image(manifest, output, sample_fps)
-        return self._format_video(manifest, output, sample_fps)
+            return self._format_animated_image(manifest, output)
+        return self._format_video(manifest, output)
 
     @staticmethod
     def _in_range(manifest: MediaManifest, index: int, seconds: float) -> bool:
-        """范围过滤：time 模式按秒、frame 模式按帧号（与旧 format 循环一致）。"""
+        """范围过滤：清单携带的合成窗口（time 按秒、frame 按帧号）单份生效。"""
         if manifest.range_mode == "time":
             if manifest.start is not None and seconds + 1e-9 < float(manifest.start):
                 return False
@@ -262,14 +270,12 @@ class MediaBackend:
                 return False
         return True
 
-    def _format_static_sequence(
-        self, manifest: MediaManifest, output: Path, sample_fps: float
-    ) -> SequenceArtifact:
+    def _format_static_sequence(self, manifest: MediaManifest, output: Path) -> SequenceArtifact:
         written: list[str] = []
         width = height = 0
         total = len(manifest.sources)
         for index, path in enumerate(manifest.sources):
-            seconds = index / sample_fps
+            seconds = index / DEFAULT_SEQUENCE_FPS
             if not self._in_range(manifest, index, seconds):
                 continue
             with Image.open(path) as image:
@@ -281,28 +287,29 @@ class MediaBackend:
             self._progress((index + 1) / total, "处理静态序列")
         if not written:
             raise ValueError("selected range produced no frames")
-        return SequenceArtifact(tuple(written), sample_fps, width, height, True, str(output))
+        return SequenceArtifact(tuple(written), DEFAULT_SEQUENCE_FPS, width, height, True, str(output))
 
-    def _format_animated_image(
-        self, manifest: MediaManifest, output: Path, sample_fps: float
-    ) -> SequenceArtifact:
+    def _format_animated_image(self, manifest: MediaManifest, output: Path) -> SequenceArtifact:
         """GIF 输入：Wand 合并部分帧（coalesce）后逐帧导出，再走裁剪/缩放。
 
         注意：这里不再安装 MagickSetImageProgressMonitor 进度监视器——实测该
         监视器与 wand/ImageMagick 组合会产生随机性原生内存崩溃（access
         violation / illegal instruction，进程内偶发），导致解包失败；进度改为
         逐帧显式上报（``self._progress``），coalesce 阶段显示不确定进度。
+
+        输出帧率 = GIF 源原生帧率（帧时间换算，见 ``gif_native_fps``）。
         """
         require_wand(self.imagemagick, "GIF 解码")
         from wand.image import Image as WandImage
 
+        fps = gif_native_fps(manifest.sources[0])
         written: list[str] = []
         width = height = 0
         with WandImage(filename=manifest.sources[0]) as gif:
             gif.coalesce()
             total = len(gif.sequence)
             for index in range(total):
-                seconds = index / sample_fps
+                seconds = index / fps
                 if not self._in_range(manifest, index, seconds):
                     continue
                 frame = gif.sequence[index]
@@ -322,20 +329,24 @@ class MediaBackend:
                 self._progress((index + 1) / total, "解包 GIF")
         if not written:
             raise ValueError("selected range produced no frames")
-        return SequenceArtifact(tuple(written), sample_fps, width, height, True, str(output))
+        return SequenceArtifact(tuple(written), fps, width, height, True, str(output))
 
-    def _format_video(self, manifest: MediaManifest, output: Path, sample_fps: float) -> SequenceArtifact:
+    def _format_video(self, manifest: MediaManifest, output: Path) -> SequenceArtifact:
         """视频流式解码：seek 到窗口起点、解码到窗口终点即停、逐帧写盘即弃。
 
         对比旧实现（整段视频全部解码并常驻内存后过滤），本方法把内存峰值
         从“全部帧 × RGBA”降到“单帧”；同时只解码 [start, end) 窗口内的帧。
+
+        清单携带的截取窗口已是**逐级合成**后的单份绝对窗口（时间截取 + 帧位
+        截取等任意链式组合在节点处折算为源坐标系，见 compose_trim）。窗口内
+        的帧全部保留，输出帧率 = 视频原生帧率（改帧速请接「抽帧」节点）。
         """
         written: list[str] = []
         width = height = 0
         time_mode = manifest.range_mode == "time"
         with av.open(manifest.sources[0]) as container:
             stream = container.streams.video[0]
-            fps = float(stream.average_rate or stream.base_rate or sample_fps)
+            fps = float(stream.average_rate or stream.base_rate or DEFAULT_SEQUENCE_FPS)
             duration_s = (
                 container.duration / 1_000_000 if getattr(container, "duration", None) else None
             )
@@ -360,7 +371,6 @@ class MediaBackend:
                 offset = int(window_start * stream.time_base.denominator / stream.time_base.numerator)
                 container.seek(offset, stream=stream, backward=True)
 
-            next_sample = window_start
             decoded = 0
             for frame in container.decode(stream):
                 seconds = float(frame.time) if frame.time is not None else decoded / fps
@@ -371,9 +381,7 @@ class MediaBackend:
                 decoded += 1
                 take = False
                 if time_mode:
-                    if seconds + 1e-9 >= next_sample:
-                        take = True
-                        next_sample += 1 / sample_fps
+                    take = True  # 时间窗内全部帧保留（不再按采样帧率抽样）
                 else:
                     index = self._frame_index(frame, stream, fps)
                     if index is None:
@@ -391,7 +399,7 @@ class MediaBackend:
                     self._progress(fraction, f"解码视频 {decoded} 帧")
         if not written:
             raise ValueError("selected range produced no frames")
-        return SequenceArtifact(tuple(written), sample_fps, width, height, True, str(output))
+        return SequenceArtifact(tuple(written), fps, width, height, True, str(output))
 
     @staticmethod
     def _frame_index(frame: av.VideoFrame, stream: av.VideoStream, fps: float) -> int | None:
@@ -469,6 +477,40 @@ class MediaBackend:
             paths.append(str(target))
             self._progress((index + 1) / total, "序列往复")
         return SequenceArtifact(tuple(paths), artifact.fps, artifact.width, artifact.height, artifact.has_alpha, str(output))
+
+    def sample_frames(
+        self, artifact: SequenceArtifact, in_fps: int, out_fps: int
+    ) -> SequenceArtifact:
+        """按「定义帧速/输出帧速」的比值对序列抽帧（帧率转换，序列 → 序列）。
+
+        - 间隔 ``interval = in_fps / out_fps``（源帧数 / 输出帧），按**目标帧驱动**
+          选取源帧：输出第 k 帧取源 ``round(k * in_fps / out_fps)``，整数/小数比值
+          都精确（如 30→12 间隔 2.5：源 0,2,5,8,…）；
+        - ``out_fps >= in_fps`` 时不抽帧（不插值放大），保留全部帧、仅重标帧率；
+        - 输出产物帧率 = ``out_fps``，尺寸/透明通道沿用输入。
+        """
+        if in_fps <= 0 or out_fps <= 0:
+            raise ValueError("定义帧速与输出帧速必须为正整数")
+        total = len(artifact.frames)
+        if out_fps >= in_fps:
+            selected = list(artifact.frames)
+        else:
+            count = max(1, round(total * out_fps / in_fps))
+            selected = [
+                artifact.frames[min(round(index * in_fps / out_fps), total - 1)]
+                for index in range(count)
+            ]
+        output = self._job_dir("sampling")
+        paths: list[str] = []
+        for index, source in enumerate(selected):
+            target = output / f"frame_{index:06d}.png"
+            shutil.copy2(source, target)
+            paths.append(str(target))
+            self._progress((index + 1) / len(selected), "抽帧")
+        return SequenceArtifact(
+            tuple(paths), float(out_fps),
+            artifact.width, artifact.height, artifact.has_alpha, str(output),
+        )
 
     def export_pngs(self, artifact: SequenceArtifact, directory: str | Path) -> tuple[Path, ...]:
         directory = Path(directory)

@@ -7,7 +7,7 @@ from typing import Any
 from PIL import Image
 
 from .backend import POSTERIZE_LEVELS, MediaBackend, ordered_dither_map_names
-from .domain import AnalysisResult, CropSpec, MediaKind, MediaManifest, SequenceArtifact
+from .domain import AnalysisResult, CropSpec, MediaKind, MediaManifest, SequenceArtifact, compose_trim
 from .media_info import source_frame_count, video_duration_seconds
 from .node_base import (
     NodeCategory,
@@ -123,17 +123,22 @@ class TimeTrimNode(ManifestNode):
         duration = video_duration_seconds(manifest.sources[0])
         if not duration:
             raise ValueError("无法获取视频总时长，无法按百分比截取")
-        start = float(params["start"]) / 100.0 * duration
-        end = start + float(params["duration"])
-        if manifest.range_mode == "time":
-            # 与前级时间截取合成（取交集），避免后级覆盖前级边界；
-            # 若区间无交集，MediaManifest 校验会抛出清晰的错误。
-            start = max(float(manifest.start) if manifest.start is not None else 0.0, start)
-            upstream_end = float(manifest.end) if manifest.end is not None else float("inf")
-            end = min(upstream_end, end)
-            if end == float("inf"):
-                end = None
-        trimmed = replace(manifest, range_mode="time", start=start, end=end)
+        total_frames = source_frame_count(manifest)
+        fps = (total_frames / duration) if total_frames else None
+        # 串行合成：start% 相对上游窗口（未截取时相对源全长），duration 为持续秒数；
+        # 与 CropSpec.compose 同语义——后者基于前者的结果进一步截取，而非取交集。
+        mode, start, end = compose_trim(
+            upstream_mode=manifest.range_mode,
+            upstream_start=manifest.start,
+            upstream_end=manifest.end,
+            own_mode="time",
+            own_start_pct=float(params["start"]),
+            own_duration=float(params["duration"]),
+            total_seconds=duration,
+            total_frames=total_frames,
+            fps=fps,
+        )
+        trimmed = replace(manifest, range_mode=mode, start=start, end=end)
         # 运行后（未接格式化时）在预览框显示截取起点帧。
         preview = backend.extract_start_frame(trimmed) if backend is not None else None
         if preview is not None:
@@ -164,15 +169,25 @@ class FrameTrimNode(ManifestNode):
         total = source_frame_count(manifest)
         if not total:
             raise ValueError("无法确定源总帧数，无法按百分比截取")
-        start = round(float(params["start"]) / 100.0 * total)
-        end = start + int(params["duration"])
-        if manifest.range_mode == "frame":
-            # 与前级帧位截取合成（取交集），避免后级覆盖前级边界。
-            start = max(int(manifest.start) if manifest.start is not None else 0, start)
-            upstream_end = int(manifest.end) if manifest.end is not None else None
-            if upstream_end is not None:
-                end = min(end, upstream_end)
-        trimmed = replace(manifest, range_mode="frame", start=start, end=end)
+        fps = None
+        duration = None
+        if manifest.kind is MediaKind.VIDEO:
+            duration = video_duration_seconds(manifest.sources[0])
+            fps = (total / duration) if duration else None
+        # 串行合成：start% 相对上游窗口（未截取时相对源全长），duration 为持续帧数；
+        # 上游为时间窗口（视频）时按 fps 换算为帧窗口，进一步截取。
+        mode, start, end = compose_trim(
+            upstream_mode=manifest.range_mode,
+            upstream_start=manifest.start,
+            upstream_end=manifest.end,
+            own_mode="frame",
+            own_start_pct=float(params["start"]),
+            own_duration=int(params["duration"]),
+            total_seconds=duration,
+            total_frames=total,
+            fps=fps,
+        )
+        trimmed = replace(manifest, range_mode=mode, start=start, end=end)
         # 运行后（未接格式化时）在预览框显示截取起点帧。
         preview = backend.extract_start_frame(trimmed) if backend is not None else None
         if preview is not None:
@@ -223,12 +238,13 @@ class FormatNode(ManifestNode):
                 "format", self.NODE_NAME, NodeCategory.FORMAT,
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
-                params=(
-                    P("scale_percent", "解码分辨率 %", "int", 100, 1, 100),
-                    P("sample_fps", "采样帧率", "float", 12.0, 0.1, 120),
-                ),
+                params=(P("scale_percent", "解码分辨率 %", "int", 100, 1, 100),),
             ),
-            help="真正解码并物化为磁盘 RGBA PNG 序列；分辨率百分比与采样帧率跟随此节点。",
+            help=(
+                "真正解码并物化为磁盘 RGBA PNG 序列；分辨率百分比跟随此节点。"
+                "输出帧率 = 源原生帧率（视频=源帧率，GIF=帧时间换算，静态序列=12）。"
+                "如需改帧速/抽帧请在其后接「抽帧」节点。"
+            ),
         )
 
     def create_panel(self):
@@ -239,7 +255,6 @@ class FormatNode(ManifestNode):
         manifest = replace(
             cls.manifest(inputs),
             scale_percent=int(params["scale_percent"]),
-            sample_fps=float(params["sample_fps"]),
         )
         return backend.format_manifest(manifest)
 
@@ -446,6 +461,40 @@ class DitherNode(SequenceNode):
         )
 
 
+class SamplingNode(SequenceNode):
+    """抽帧：按「定义帧速/输出帧速」的比值对序列抽帧（帧率转换）。"""
+
+    NODE_NAME = "抽帧"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "sampling", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    P("input_fps", "定义帧速", "int", 30, 1, 100000, widget="spin"),
+                    P("output_fps", "输出帧速", "int", 12, 1, 100000, widget="spin"),
+                ),
+            ),
+            help=(
+                "按定义帧速与输出帧速的**比值**抽帧（序列 → 序列）："
+                "抽帧间隔 = 定义帧速 / 输出帧速（源帧数 / 输出帧），"
+                "按目标帧驱动精确取帧（如 30→12 间隔 2.5：取源 0、2、5、8…帧）。"
+                "输出帧速 ≥ 定义帧速时不抽帧（不插值放大），保留全部帧并重标帧率；"
+                "输出产物帧率 = 输出帧速。"
+            ),
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.sample_frames(
+            cls.sequence(inputs),
+            in_fps=int(params["input_fps"]),
+            out_fps=int(params["output_fps"]),
+        )
+
+
 class PaletteViewNode(StudioNode):
     """gif调色板查看：分析类节点，可接清单或序列，无输出。"""
 
@@ -554,6 +603,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     PingPongNode,
     GifExportNode,
     DitherNode,
+    SamplingNode,
     PngExportNode,
     PaletteViewNode,
     ResolutionViewNode,

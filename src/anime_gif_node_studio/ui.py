@@ -10,9 +10,11 @@ from PySide6.QtWidgets import QMenuBar, QSpacerItem
 import qtawesome as qta
 from .backend import MediaBackend
 from .domain import AnalysisResult, MediaKind, MediaManifest, SequenceArtifact
+from .logging_setup import setup_logging
 from .media_info import describe_output, display_metadata
 from .node_base import ParameterPanel, PortType, SliderSpinBox, StudioNode
 from .nodes import NODE_CLASSES, NodeCategory, node_class_by_kind, node_definitions, node_help_by_kind
+from .paths import app_root_dir
 from .worker import ExecutionWorker, TimedResult
 
 # 无输出端点的 GIF 终端节点：运行写入专用缓存 preview.gif，导出按钮才写用户文件。
@@ -95,9 +97,12 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def __init__(self, workspace=None):
         super().__init__()
+        # 日志初始化（进程内幂等）：节点执行日志写入软件根目录 logs/app.log。
+        setup_logging()
         self.setWindowTitle("GIF Node Studio")
         self.setWindowIcon(qta.icon('mdi.animation', color='grey'))
-        self.backend = MediaBackend(workspace or Path.home() / ".anime-gif-node-studio" / "cache")
+        # 临时缓存目录：软件根目录下 cache/（打包后为 exe 目录下 cache/）。
+        self.backend = MediaBackend(workspace or app_root_dir() / "cache")
         self.backend.clear_workspace()
         self.worker = ExecutionWorker(self); self.active_request = None; self.active_revisions = {}; self.operation_elapsed = {}; self.auto_mode = False
         self._auto_pending: list[StudioNode] = []

@@ -8,6 +8,7 @@ from typing import Any
 
 from PySide6 import QtCore
 
+from .logging_setup import logger
 from .media_info import describe_output
 
 
@@ -44,11 +45,19 @@ class _Runner(QtCore.QObject):
         if self._cancel_event.is_set():
             raise ExecutionCancelled()
 
+    @staticmethod
+    def _step_label(step) -> str:
+        """步骤的日志标签：节点标题（如 时间截取）+ 具体类名。"""
+        node_class = step[1]
+        name = getattr(node_class, "NODE_NAME", None) or getattr(node_class, "__name__", str(node_class))
+        return f"[{step[0]}] {name}({getattr(node_class, '__name__', type(node_class).__name__)})"
+
     @QtCore.Slot(str, object)
     def _run(self, request_id: str, operation: Callable[[], Any]) -> None:
         try:
             self._check_cancelled()
             started_at = time.perf_counter()
+            logger.info("开始执行（request={}）", request_id)
 
             def report(fraction: float | None, label: str) -> None:
                 self._check_cancelled()
@@ -60,11 +69,14 @@ class _Runner(QtCore.QObject):
             # 避免阻塞 UI；并计入本次运行耗时，使“上次运行耗时”反映真实总时长。
             metadata = describe_output(result)
             elapsed = time.perf_counter() - started_at
+            logger.info("执行完成（request={}）耗时={:.3f}s", request_id, elapsed)
             self.operation_timing.emit(request_id, elapsed)
             self.succeeded.emit(request_id, TimedResult(result, elapsed, metadata))
         except ExecutionCancelled:
+            logger.warning("执行被取消（request={}）", request_id)
             self.cancelled.emit(request_id)
         except Exception as exc:
+            logger.exception("执行失败（request={}）：{}", request_id, exc)
             self.failed.emit(request_id, str(exc))
 
     @QtCore.Slot(str, object, object)
@@ -77,11 +89,15 @@ class _Runner(QtCore.QObject):
         """Execute a plan sequentially and publish each materialized result."""
         produced: dict[str, Any] = {}
         try:
+            logger.info("开始执行计划（request={}）：共 {} 个节点", request_id, len(steps))
             for step in steps:
                 self._check_cancelled()
                 node_id = step[0]
+                label = self._step_label(step)
+                params = step[2]
                 self.step_started.emit(request_id, node_id)
                 started_at = time.perf_counter()
+                logger.info("节点开始执行 {} params={}", label, params)
 
                 def report(fraction: float | None, label: str) -> None:
                     self._check_cancelled()
@@ -93,11 +109,15 @@ class _Runner(QtCore.QObject):
                 # 元数据在工作线程计算并计入耗时（见 _run 注释）。
                 metadata = describe_output(result)
                 elapsed = time.perf_counter() - started_at
+                logger.info("节点执行完成 {} 耗时={:.3f}s", label, elapsed)
                 self.step_succeeded.emit(request_id, node_id, TimedResult(result, elapsed, metadata))
+            logger.info("执行计划完成（request={}）：{} 个节点全部成功", request_id, len(steps))
             self.succeeded.emit(request_id, produced)
         except ExecutionCancelled:
+            logger.warning("执行计划被取消（request={}）", request_id)
             self.cancelled.emit(request_id)
         except Exception as exc:
+            logger.exception("执行计划失败（request={}）：{}", request_id, exc)
             self.failed.emit(request_id, str(exc))
 
 

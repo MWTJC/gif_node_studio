@@ -40,13 +40,99 @@ class CropSpec:
         )
 
 
+def compose_trim(
+    *,
+    upstream_mode: str,
+    upstream_start: float | int | None,
+    upstream_end: float | int | None,
+    own_mode: str,
+    own_start_pct: float,
+    own_duration: float | int,
+    total_seconds: float | None = None,
+    total_frames: int | None = None,
+    fps: float | None = None,
+) -> tuple[str, float | int | None, float | int | None]:
+    """把「当前节点」的截取参数叠加上游已截取窗口，合成新的**源坐标系**绝对窗口。
+
+    与 ``CropSpec.compose`` 同一语义：**后者基于前者的结果进一步截取**——
+    当前节点的 ``start%`` 是相对上游窗口长度的百分比，``duration`` 是相对
+    该窗口的持续长度（秒 / 帧数），不是取交集、也不是相对整段源。
+
+    - 上游未截取（``start`` 与 ``end`` 均为 ``None``）：以源全长为窗口；
+    - 上游 time 窗口：长度 = end - start（开放终点用 ``total_seconds`` 补全）；
+    - 上游 frame 窗口：长度 = end - start（开放终点用 ``total_frames`` 补全）；
+    - 跨模式（time↔frame）换算需要 ``fps``；
+    - 输出 mode 与当前节点一致（``own_mode``），边界已折算到源坐标系。
+
+    返回 ``(mode, start, end)``；窗口为空或缺少探测数据时抛出清晰中文错误。
+    """
+    untrimmed = upstream_start is None and upstream_end is None
+    if untrimmed:
+        if own_mode == "time":
+            if total_seconds is None:
+                raise ValueError("无法确定源总时长，无法按百分比截取")
+            start = own_start_pct / 100.0 * total_seconds
+            end = start + float(own_duration)
+            return "time", start, end
+        if total_frames is None:
+            raise ValueError("无法确定源总帧数，无法按百分比截取")
+        start = round(own_start_pct / 100.0 * total_frames)
+        end = start + int(own_duration)
+        return "frame", start, end
+
+    if upstream_mode == "time":
+        base = float(upstream_start) if upstream_start is not None else 0.0
+        length = (
+            float(upstream_end) - base
+            if upstream_end is not None
+            else ((total_seconds - base) if total_seconds is not None else None)
+        )
+        if length is None:
+            raise ValueError("无法确定上游时间窗口长度")
+        if length <= 0:
+            raise ValueError("上游截取窗口为空，无法继续截取")
+        if own_mode == "time":
+            start = base + own_start_pct / 100.0 * length
+            end = start + float(own_duration)
+            return "time", start, end
+        if fps is None:
+            raise ValueError("无法合成跨模式截取：缺少视频帧率")
+        window_first = round(base * fps)
+        window_len = round(length * fps)
+        start = window_first + round(own_start_pct / 100.0 * window_len)
+        end = start + int(own_duration)
+        return "frame", start, end
+
+    # upstream_mode == "frame"
+    base = int(upstream_start) if upstream_start is not None else 0
+    length = (
+        int(upstream_end) - base
+        if upstream_end is not None
+        else ((total_frames - base) if total_frames is not None else None)
+    )
+    if length is None:
+        raise ValueError("无法确定上游帧窗口长度")
+    if length <= 0:
+        raise ValueError("上游截取窗口为空，无法继续截取")
+    if own_mode == "frame":
+        start = base + round(own_start_pct / 100.0 * length)
+        end = start + int(own_duration)
+        return "frame", start, end
+    if fps is None:
+        raise ValueError("无法合成跨模式截取：缺少视频帧率")
+    window_start_s = base / fps
+    window_len_s = length / fps
+    start = window_start_s + own_start_pct / 100.0 * window_len_s
+    end = start + float(own_duration)
+    return "time", start, end
+
+
 @dataclass(frozen=True)
 class MediaManifest:
     kind: MediaKind
     sources: tuple[str, ...]
     start: float | int | None = None
     end: float | int | None = None
-    sample_fps: float | None = None
     crop: CropSpec = CropSpec()
     scale_percent: int = 100
     range_mode: str = "time"
@@ -55,8 +141,6 @@ class MediaManifest:
     def __post_init__(self) -> None:
         if not self.sources:
             raise ValueError("at least one source is required")
-        if self.sample_fps is not None and self.sample_fps <= 0:
-            raise ValueError("sample_fps must be positive")
         if not 1 <= self.scale_percent <= 100:
             raise ValueError("scale_percent must be between 1 and 100")
         if self.start is not None and self.end is not None and self.end <= self.start:

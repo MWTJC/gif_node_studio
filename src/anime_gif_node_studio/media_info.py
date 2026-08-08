@@ -320,6 +320,32 @@ def video_duration_seconds(path: str | Path) -> float | None:
     return None
 
 
+def gif_native_fps(path: str | Path) -> float:
+    """GIF 源原生帧率：帧时间（毫秒）中位数换算为 fps（1000 / 中位数 ms）。
+
+    优先走 ``_gif_parse`` 结构解析（不解码像素）；失败回退 PIL 逐帧迭代；
+    均不可得时返回 12.0（与静态序列默认一致）。
+    """
+    durations: list[int] = []
+    parsed = _gif_parse(path)
+    if parsed is not None:
+        durations = [value for value in parsed["durations_ms"] if value > 0]
+    if not durations:
+        try:
+            with Image.open(Path(path)) as image:
+                durations = [
+                    int(frame.info.get("duration", 0) or 0)
+                    for frame in ImageSequence.Iterator(image)
+                ]
+            durations = [value for value in durations if value > 0]
+        except Exception:
+            durations = []
+    if not durations:
+        return 12.0  # 与静态序列默认帧率一致（backend.DEFAULT_SEQUENCE_FPS）
+    median = sorted(durations)[len(durations) // 2]
+    return 1000.0 / median
+
+
 def source_frame_count(manifest: MediaManifest) -> int | None:
     """返回源媒体的总帧数：序列=帧文件数，GIF=帧数，视频=流帧数或 时长×帧率；未知返回 None。"""
     if manifest.kind is MediaKind.STATIC_SEQUENCE:
@@ -359,9 +385,6 @@ def describe_output(output: Any) -> dict[str, Any]:
             "媒体类型": output.kind.value,
             "源文件数": len(output.sources),
         }
-        # 采样帧率只在清单中明确携带时才显示（默认不再必填）。
-        if output.sample_fps is not None:
-            info["采样帧率"] = f"{output.sample_fps:g} fps"
         first = Path(output.sources[0])
         if first.suffix.lower() == ".gif" and first.is_file():
             info.update(probe_gif(first))

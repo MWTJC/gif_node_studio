@@ -1,7 +1,7 @@
 # Anime GIF Node Studio — 技术说明与复盘文档
 
 > 本文档面向后续开发/复盘：记录当前架构、设计决策、关键修正及其动机、已知限制与改进方向。
-> 最后更新：顶栏新增撤销/重做（NodeGraphQt QUndoStack，常规快捷键 Ctrl+Z/Ctrl+Y 与 Ctrl+Shift+Z），保存绑 Ctrl+S，自动模式绑空格键（全局事件过滤器，输入框获得焦点时放行）。
+> 最后更新：格式化节点移除「采样帧率」参数（输出帧率 = 源原生帧率），新增「抽帧」节点（序列→序列，按 定义帧速/输出帧速 比值抽帧）；截取节点为串行合成（与 CropSpec.compose 同语义）；节点执行日志接入 loguru（软件根目录 `logs/app.log`，1 MB 覆盖）；临时缓存目录迁至软件根目录 `cache/`。
 
 ---
 
@@ -19,7 +19,8 @@
   - `nodes.py` — 全部具体节点类 + 唯一注册表 `NODE_CLASSES` + 派生目录函数。
   - `node_base.py` — 领域无关 UI 基座：`StudioNode`、`StudioNodeItem`、`ParameterPanel`、`EmbeddedPanelWidget` 等。
   - `ui.py` — 主窗口、节点库、执行计划、预览/元数据绑定、预设存取。
-  - `worker.py` — 工作线程执行器（`ExecutionWorker` / `_Runner`）。
+  - `worker.py` — 工作线程执行器（`ExecutionWorker` / `_Runner`），并在每个节点执行处写 loguru 日志（开始/完成/失败，含 kind 与参数）。
+  - `paths.py` / `logging_setup.py` — 软件根目录解析（开发=项目根，打包=exe 目录）与 loguru 文件日志初始化（`logs/app.log`，1 MB 覆盖、只保留最新一份）。
   - `executors.py` — `execute_node(kind, ...)` 兼容边界（当前无调用方，保留给持久化 kind 场景）。
   - `engine.py` — 框架无关的 `ExecutionGraph`/`RuntimeNode`，**当前无任何模块引用**（历史遗留，见 §11）。
   - `sequence.py` — 文件名连续数字序列发现。
@@ -58,13 +59,13 @@
 
 ### 3.3 注册表与目录派生
 
-- 唯一有序注册表：`NODE_CLASSES`（当前 14 个具体类）。
+- 唯一有序注册表：`NODE_CLASSES`（当前 15 个具体类）。
 - 由于声明只在实例上，目录按 `TestModuleLib.get_all_test()` 的方式**实例化每个类一次**并记忆化
   （`_definitions_by_class()`），再派生：
   - `node_definitions()` — 目录（类别分组、按钮标题）；
   - `node_class_by_kind(kind)` — kind → 类（`create_node` 用）；
   - `definition_by_kind(kind)` — kind → 定义。
-- 实测：目录构建（实例化 14 个节点）约 **57 ms**，缓存后 kind 查找约 **4 µs**；
+- 实测：目录构建（实例化 15 个节点）约 **57 ms**，缓存后 kind 查找约 **4 µs**；
   目录只在 QApplication 存在时调用（运行时安全）。
 - 禁止平行注册表（`NODE_DEFINITIONS` / `NODE_TYPES_BY_KIND` / `NODE_HELP` 等历史形态已移除）。
 
@@ -85,7 +86,6 @@ MediaManifest(
     sources: tuple[str, ...],   # 源路径（序列为有序帧路径）
     start: float|int|None,      # 截取起点（time: 秒；frame: 帧号）
     end: float|int|None,        # 截取终点（0/None 表示开放）
-    sample_fps: float|None,     # 采样帧率 —— 默认 None，仅由格式化节点设置（见 §6）
     crop: CropSpec,             # 归一化裁剪（默认恒等 (0,0,1,1)）
     scale_percent: int,         # 解码分辨率百分比（仅格式化节点设置）
     range_mode: str,            # "time" / "frame"
@@ -93,7 +93,7 @@ MediaManifest(
 )
 ```
 
-校验：`end <= start` 抛错（同模式截取合成后若无交集，会在 `replace` 时得到清晰报错）。
+校验：`end <= start` 抛错（截取串行合成后若窗口异常，会在 `replace` 时得到清晰报错）。
 
 ### 4.2 `SequenceArtifact`（格式化解码产物）
 
@@ -178,16 +178,28 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 - `CropNode`：`effective = manifest.crop.compose(own)`，写入 `manifest.crop`；预览应用 `own`（叠加在已裁剪的预览图上），两者结果一致。
 - `TimeTrimNode` / `FrameTrimNode`：参数为「**slider 起点百分比** + **数值持续时长**」
   （时间截取=持续秒数 float，帧位截取=持续帧数 int，`ParamDefinition.widget="spin"` 生成纯数值框）；
-  执行时 `start = 起点% × 源总时长/总帧数`、`end = start + 持续`；**同模式**链式合成取交集
-  （`start = max(上游, 自身)`；`end = min(上游, 自身)`）；
-  交集为空时由 `MediaManifest` 校验抛出清晰错误。
-- **跨模式**（时间截取 + 帧位截取混链）：当前模型只存一份 `(range_mode, start, end)`，
-  语义上无法表达「时间窗内的帧号」，故**后者生效、边界被替换**（见 §11 已知限制）。
+  执行时 `start = 起点% × 源总时长/总帧数`、`end = start + 持续`；**全部规格叠加生效**。
+- **截取串行合成（`compose_trim`，与 `CropSpec.compose` 同语义）**：每个截取节点的
+  「开始 %」是**相对前级截取窗口**的长度百分比，`duration` 是相对该窗口的持续长度
+  （秒 / 帧数）——后级基于前级的结果进一步截取（如多个画面裁剪节点叠加实现更精细的
+  裁剪），**不是取交集**。合成结果为**源坐标系**的单份绝对窗口，覆写
+  `(range_mode, start, end)`：
+  - 上游未截取（`start`/`end` 均为 `None`）：以源全长为窗口（首个截取节点行为不变）；
+  - 同模式：`start = 上游起点 + 百分比 × 上游长度`，`end = start + duration`；
+  - 跨模式（time↔frame，仅视频）：按 `fps ≈ 总帧数/总时长` 换算窗口边界后同样串行合成，
+    帧窗口取「上游窗口内首帧 + 百分比 × 窗口帧数」，时间窗口取「上游窗口起始秒 + 百分比 × 窗口秒数」；
+  - 窗口为空（长度 ≤ 0）或缺少探测数据时抛出清晰中文错误；
+  - 后级结果可能超出源末尾，解码时以源末尾为界自然截断。
+  同一节点重复运行只会用当前参数重新合成（其输入是上游清单的合成窗口，不含自身旧结果）。
 
 ### 6.3 验证
 
 - 两次右半裁剪（40×20 源）：预览 10×20、`manifest.crop.right == 0.25`、格式化产物 10×20 —— 三者一致。
-- 回归测试：`test_chained_crops_compose_in_manifest`、`test_same_mode_trims_compose`。
+- 跨模式截取（2s@10fps 视频）：时间截取 [0.5s, 2.0s] → 帧位截取 40%+2 帧 → 帧窗口
+  [11, 13)（相对时间窗帧 5..19 取 40% 起点 = 帧 11）、格式化产物恰 2 帧（后级基于前级结果进一步截取）。
+- 回归测试：`test_chained_crops_compose_in_manifest`、`test_same_mode_trims_compose`、
+  `test_cross_mode_trims_compose_on_video`、`test_cross_mode_trims_reverse_order_composes`、
+  `test_trim_chain_uses_relative_percent`。
 
 ---
 
@@ -220,8 +232,7 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 
 ## 8. 元数据展示规则（`media_info.describe_output`）
 
-- `MediaManifest`：`媒体类型`、`源文件数`；**仅当 `sample_fps is not None` 时显示 `采样帧率`**
-  （默认清单不再携带采样帧率，见 §6/§11）；
+- `MediaManifest`：`媒体类型`、`源文件数`；
   源探测按后缀分派：
   - `.gif` → `probe_gif`（帧数、总时长、帧时间、循环、**颜色板颜色数**等）：优先走 `_gif_parse` 轻量解析器
     （直接扫描 GIF 块结构：GCE 延迟、图像描述符计数、NETSCAPE 循环、全局/局部颜色表大小，**不解码像素**，
@@ -261,8 +272,13 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 1. **节点声明改为 TestModule 式构造注入**：从模块级共享端口常量 `M`/`S` 与平行注册表
    （`NODE_DEFINITIONS`、`NODE_CLASSES_BY_KIND`、`CATEGORY_COLORS`、`PORT_NAMES` 等）
    收敛为「每类自持声明 + 单一 `NODE_CLASSES` + 记忆化实例化派生目录」。
-2. **采样帧率去默认化**：不再是所有清单的必有字段；由格式化节点独占（默认 12 fps），
-   元数据按是否存在条件显示。截取节点不再携带采样帧率。
+2. **采样帧率独立为「抽帧」节点（2026-08 调整）**：`MediaManifest` 不再携带
+   `sample_fps` 字段；格式化节点只负责解码物化，**输出帧率 = 源原生帧率**
+   （视频=流帧率、GIF=帧时间中位数换算、静态序列=默认 12），不再抽样；
+   帧率转换由新增的「抽帧」节点（`sampling`，序列→序列）承担：用户输入
+   「定义帧速」与「输出帧速」（int），按比值（间隔 = 定义/输出）目标帧驱动
+   取帧（如 30→12 间隔 2.5：源 0、2、5、8…），输出产物帧率 = 输出帧速；
+   输出帧速 ≥ 定义帧速时不抽帧（不插值放大）。
 3. **截取节点拆分**：`TrimNode(kind="trim")` → `TimeTrimNode(kind="time_trim")` +
    `FrameTrimNode(kind="frame_trim")`；时间截取仅接受视频，否则抛错。
 4. **清单携带预览图**：输入节点默认物化首帧 → `manifest.preview`，供下游裁剪示意与 UI 预览使用。
@@ -418,13 +434,32 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
       输入框，模态对话框（activeModalWidget）或弹出层（activePopupWidget，菜单/
       下拉）打开时同样放行。注：离屏（offscreen）下 QTest 无法触发快捷键映射
       （平台窗口无键盘焦点），快捷键绑定以 `shortcut()`/`trigger()` 断言验证。
+28. **截取串行合成（compose_trim）**（用户需求，§6.2）：修复「视频输入 →
+    时间截取 → 帧位截取 → 格式化」时只有后级截取生效的问题。语义为**后级基于
+    前级截取结果进一步截取**（与 `CropSpec.compose` 一致）：每个截取节点的
+    「开始 %」相对前级窗口长度、`duration` 相对该窗口持续长度，合成结果为
+    源坐标系的单份绝对窗口并覆写 `(range_mode, start, end)`；跨模式（time↔frame）
+    按 `fps ≈ 总帧数/总时长` 换算窗口边界。首个截取节点（上游未截取）行为不变。
+29. **loguru 软件日志**（用户需求）：新增 `paths.py`（软件根目录：开发=项目根、
+    打包=exe 目录）与 `logging_setup.py`（`setup_logging()` 进程内幂等，文件 sink
+    绑定到软件根目录 `logs/app.log`，`rotation="1 MB"` + `retention=1` 实现
+    「1 MB 覆盖」、只保留最新一份，`enqueue=True` 保证工作线程日志线程安全）；
+    `worker._Runner` 在每个节点执行处写 loguru 日志（节点开始/完成含 kind 与参数、
+    耗时；失败走 `logger.exception` 带堆栈；取消为 warning），执行计划开始/完成各一条。
+    `app.main()` 与 `MainWindow.__init__` 均调用 `setup_logging()`。
+30. **临时缓存目录迁移**（用户需求）：`MainWindow` 默认工作区由
+    `~/anime-gif-node-studio/cache` 改为**软件根目录 `cache/`**
+    （`app_root_dir() / "cache"`，打包后为 exe 目录下 `cache/`）；状态栏照常显示
+    当前临时工作区路径。`logs/`、`cache/` 已加入 `.gitignore`。
 
 ---
 
 ## 11. 已知限制与改进方向
 
-1. **跨模式截取混链不可合成**：时间截取 + 帧位截取时后者生效、前边界丢失。
-   需要更丰富的范围模型（如截取操作链）才能表达「时间窗内的帧号」。当前语义：后者替换。
+1. **~~跨模式截取混链不可合成~~（已修复，见 §6.2/§10 第 28 条）**：截取节点改为
+   串行合成（`compose_trim`），后级基于前级窗口进一步截取，跨模式（time↔frame）
+   同样叠加。跨模式合成所需的帧率用「总帧数 / 总时长」估算，对 VFR（可变帧率）
+   视频为近似值；帧窗口换算的边界取整亦为近似（精确到帧号取整）。
 2. **重命名不重排布局**：NodeGraphQt 对 `name` 属性不触发 `draw_node`，节点尺寸创建时定型。
    如需即时适配，可在重命名路径主动调用 `node.view.draw_node()`（未实现）。
 3. **目录构建需 QApplication**：`_definitions_by_class()` 实例化全部节点类（约 57 ms），
@@ -439,10 +474,11 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 7. **GIF 后端**：仅使用 Wand（不再需要 `magick.exe` CLI）。若部署环境连 ImageMagick 动态库都没有，GIF 解包/导出会报错（视频链路不受影响）；发行时需随程序携带 ImageMagick 运行时（§13）。
 8. **进度粒度**：移除 `MagickSetImageProgressMonitor` 后（§10 第 12 条），GIF 的
    coalesce/量化/优化等长操作期间进度条为不确定态（逐帧/逐阶段仍有显式进度）。
-9. **测试现状**：`tests/test_nodes_refactor.py` 30+ 项 + `tests/test_stop_and_preview.py` 5 项
+9. **测试现状**：`tests/test_nodes_refactor.py` 40+ 项 + `tests/test_stop_and_preview.py` 5 项
+   + `tests/test_logging_and_cache.py` 3 项
    （offscreen，`QT_QPA_PLATFORM=offscreen`），
-   覆盖目录/构造/预设往返/标题宽度/widget 居中/首帧预览/裁剪合成/截取合成（起点%+持续）/元数据条件显示/
-   GIF 解包 alpha/GIF 快速探测/截取起始帧预览/重跑清缓存/GIF 合成导出全链路；
+   覆盖目录/构造/预设往返/标题宽度/widget 居中/首帧预览/裁剪合成/截取合成（同模式与**跨模式串行叠加**）/格式化原生帧率/抽帧（整数与小数比值）/
+   GIF 解包 alpha/GIF 快速探测/截取起始帧预览/重跑清缓存/GIF 合成导出全链路/日志与缓存目录；
    视频链路在开发期用 PyAV 现场生成 mp4 验证过（未固化为测试文件）；GIF 链路依赖本机 ImageMagick。
    注意：Hermes 环境的 `PYTHONPATH` 会把 hermes-agent venv 注入 sys.path（PIL 等被遮蔽），
    测试若出现 wand 原生崩溃/异常，先确认 `sys.path` 中无 `hermes-agent` 条目。
@@ -453,11 +489,29 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 
 ```bash
 cd "<workspace>/anime-gif-node-studio"
-./.venv/Scripts/python.exe -m pytest -q        # 47 项：46 passed + 1 项既有失败（见下）
+./.venv/Scripts/python.exe -m pytest -q        # 57 项：全部通过
 PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
 ```
 
 - pyproject 已配置 `pythonpath=["src"]`、`testpaths=["tests"]`。
+- `test_title_does_not_inflate_node_width` 曾因环境问题在全量套件内失败（已修复）：
+  offscreen 字体库**无中文字体**，qtawesome 首次 `icon()` 注册应用字体后中文度量
+  坍缩为 0（`QFontMetrics.horizontalAdvance('视频输入')` 48 → 0），「重命名后标题
+  撑大节点宽度」断言随之失效；该现象只存在于 offscreen（真实 Windows 有中文字体，
+  不受影响）。修复：长标题改用 ASCII（`"V"*40`），宽度公式本身与字形无关。
+- 新增 `tests/test_logging_and_cache.py`：loguru 日志写入软件根目录 `logs/app.log`
+  且内容可见；开发模式 `app_root_dir()` = 项目根；`MainWindow` 默认工作区 =
+  `app_root_dir()/cache`（monkeypatch 临时目录，不污染项目根）。该文件按文件名
+  排序先于其它 MainWindow 测试运行，先把日志 sink 绑到临时目录。
+- 跨模式截取回归：`test_cross_mode_trims_compose_on_video`（时间截取 → 帧位截取，
+  帧窗 [11,13)、格式化产物恰 2 帧）、`test_cross_mode_trims_reverse_order_composes`
+  （反向顺序同样串行合成）、`test_trim_chain_uses_relative_percent`（百分比相对
+  前级窗口而非整段源）。
+- 「抽帧」节点回归：`test_sampling_node_decimates_exact_ratio`（30→10 间隔 3 恰取
+  每 3 帧）、`test_sampling_node_fractional_ratio`（30→12 间隔 2.5 目标帧驱动取
+  源 0,2,5,8,…）、`test_sampling_node_keeps_all_when_output_ge_input`（输出 ≥ 定义
+  不抽帧仅重标帧率）、`test_sampling_node_rejects_nonpositive_fps`；格式化原生帧率：
+  `test_format_outputs_native_fps`（视频=源帧率/GIF=帧时间换算/静态=12）。
 - 新增 `tests/test_stop_and_preview.py`：1:1 预览框完全按素材原始尺寸显示
   （big.gif 956×488、toki-2.gif 194×194、静态 800×400 PNG 均不缩放）、释放后恢复
   200×200、`ExecutionWorker.cancel()` 中断运行、顶栏「停止」按钮与代码构建的
@@ -524,7 +578,7 @@ uv run nuitka .\src\anime_gif_node_studio
 
 ---
 
-## 附录：节点清单（17 个，`NODE_CLASSES` 顺序）
+## 附录：节点清单（18 个，`NODE_CLASSES` 顺序）
 
 | kind | 类 | 类别 | 输入→输出 | 说明 |
 |---|---|---|---|---|
@@ -534,7 +588,7 @@ uv run nuitka .\src\anime_gif_node_studio
 | `time_trim` | `TimeTrimNode` | 预格式化 | 清单→清单 | 仅视频；起点 % slider + 持续秒数；起点帧预览；同模式合成 |
 | `frame_trim` | `FrameTrimNode` | 预格式化 | 清单→清单 | 起点 % slider + 持续帧数（int）；起点帧预览；同模式合成 |
 | `crop` | `CropNode` | 预格式化 | 清单→清单 | 规格合成 + 预览链式处理 |
-| `format` | `FormatNode` | 格式化 | 清单→序列 | 分辨率% + 采样帧率；帧滑动预览 |
+| `format` | `FormatNode` | 格式化 | 清单→序列 | 分辨率%；输出帧率 = 源原生帧率（视频=源帧率/GIF=帧时间换算/静态=12）；帧滑动预览 |
 | `brightness` | `BrightnessNode` | 一般处理 | 序列→序列 | 亮度 |
 | `saturation` | `SaturationNode` | 一般处理 | 序列→序列 | 饱和度 |
 | `hue` | `HueNode` | 一般处理 | 序列→序列 | 色相 |
@@ -542,6 +596,7 @@ uv run nuitka .\src\anime_gif_node_studio
 | `ping_pong` | `PingPongNode` | 一般处理 | 序列→序列 | 序列往复；帧滑条预览 |
 | `gif_export` | `GifExportNode` | 输出 | 序列→ | 帧速/尺寸%/帧透明优化；运行写缓存 preview.gif，「导出…」弹框保存（默认 output.gif） |
 | `dither` | `DitherNode` | 一般处理 | 序列→序列 | 仿色节点：阈值图下拉（官方全部 + data/thresholds.xml 自定义）、均匀色阶下拉 [2、6、8,8,4、13]、颜色数（共享调色板量化）、web安全颜色板；帧滑条预览 |
+| `sampling` | `SamplingNode` | 一般处理 | 序列→序列 | 抽帧：定义帧速/输出帧速（int，纯数值框）按比值抽帧（间隔=定义/输出，目标帧驱动，如 30→12 取源 0、2、5、8…）；输出 ≥ 定义时不抽帧；产物帧率=输出帧速 |
 | `png_export` | `PngExportNode` | 输出 | 序列→ | PNG 序列复制导出 |
 | `palette_view` | `PaletteViewNode` | 分析 | 清单/序列→（无输出） | gif调色板查看：GIF 读颜色表条目（与元数据一致）、序列统计像素；>256 色报错不支持；禁视频 |
 | `res1to1_view` | `ResolutionViewNode` | 分析 | 清单/序列→（无输出） | 图片1:1分辨率查看：完全按素材原始尺寸显示（不缩放不裁剪），GIF 直接播放动画，框 = 素材像素尺寸 |
