@@ -114,7 +114,7 @@ class StatusBar(QtWidgets.QStatusBar):
     """底部状态栏（继承重写）。
 
     调用方未指定持续时间（``timeout=0``）时，统一按 3Hz 闪烁 3 下（约 1 秒），
-    随后持续显示「持续处理」5 秒后自动恢复（清除）；调用方指定了持续时间则
+    随后持续显示 5 秒后自动恢复（清除）；调用方指定了持续时间则
     直接按原语义显示。所有未指定持续时间的调用行为一致（统一）。
     """
 
@@ -153,7 +153,7 @@ class StatusBar(QtWidgets.QStatusBar):
             super().clearMessage()                     # 灭
         if self._flash_ticks >= 2 * self.FLASH_COUNT:
             self._flash_timer.stop()
-            super().showMessage(self.PROCESSING_TEXT, self.PROCESSING_MS)
+            super().showMessage(self._flash_message, self.PROCESSING_MS)
 
 
 class MainWindow(QtWidgets.QMainWindow):

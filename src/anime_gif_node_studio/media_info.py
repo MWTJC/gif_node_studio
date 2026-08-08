@@ -394,9 +394,10 @@ def describe_output(output: Any) -> dict[str, Any]:
             info.update({"文件名": first.name, "文件大小": first.stat().st_size})
         return info
     if isinstance(output, SequenceArtifact):
+        # 序列图片元数据不携带帧率/帧速信息（用户需求）：
+        # 需要帧率工作的节点（GIF 合成、抽帧）由用户把帧速作为参数输入。
         return {
             "帧数": len(output.frames),
-            "帧率": f"{output.fps:g} fps",
             "尺寸": f"{output.width} × {output.height}",
             "包含透明通道": "是" if output.has_alpha else "否",
         }

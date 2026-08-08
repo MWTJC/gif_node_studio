@@ -243,10 +243,11 @@ class MediaBackend:
     # ------------------------------------------------------------------
 
     def format_manifest(self, manifest: MediaManifest) -> SequenceArtifact:
-        """物化源窗口内全部帧，输出帧率 = **源原生帧率**（静态序列无原生率 → 默认 12）。
+        """物化源窗口内全部帧为图片序列。
 
-        帧率转换（抽帧/改帧速）不再由格式化承担，由「抽帧」节点按
-        定义帧速/输出帧速的比值完成。
+        序列产物**不携带帧率/帧速信息**（用户需求）：帧率只作为格式化解码
+        内部的窗口换算依据（视频流帧率 / GIF 帧时间换算 / 静态序列默认 12），
+        不写入产物；需要帧率的节点（GIF 合成、抽帧）由用户把帧速作为参数输入。
         """
         output = self._job_dir("format")
         if manifest.kind is MediaKind.STATIC_SEQUENCE:
@@ -287,7 +288,7 @@ class MediaBackend:
             self._progress((index + 1) / total, "处理静态序列")
         if not written:
             raise ValueError("selected range produced no frames")
-        return SequenceArtifact(tuple(written), DEFAULT_SEQUENCE_FPS, width, height, True, str(output))
+        return SequenceArtifact(tuple(written), width, height, True, str(output))
 
     def _format_animated_image(self, manifest: MediaManifest, output: Path) -> SequenceArtifact:
         """GIF 输入：Wand 合并部分帧（coalesce）后逐帧导出，再走裁剪/缩放。
@@ -297,7 +298,7 @@ class MediaBackend:
         violation / illegal instruction，进程内偶发），导致解包失败；进度改为
         逐帧显式上报（``self._progress``），coalesce 阶段显示不确定进度。
 
-        输出帧率 = GIF 源原生帧率（帧时间换算，见 ``gif_native_fps``）。
+        帧率仅用于窗口换算（帧号 → 秒，见 ``gif_native_fps``），不写入产物。
         """
         require_wand(self.imagemagick, "GIF 解码")
         from wand.image import Image as WandImage
@@ -329,7 +330,7 @@ class MediaBackend:
                 self._progress((index + 1) / total, "解包 GIF")
         if not written:
             raise ValueError("selected range produced no frames")
-        return SequenceArtifact(tuple(written), fps, width, height, True, str(output))
+        return SequenceArtifact(tuple(written), width, height, True, str(output))
 
     def _format_video(self, manifest: MediaManifest, output: Path) -> SequenceArtifact:
         """视频流式解码：seek 到窗口起点、解码到窗口终点即停、逐帧写盘即弃。
@@ -339,7 +340,8 @@ class MediaBackend:
 
         清单携带的截取窗口已是**逐级合成**后的单份绝对窗口（时间截取 + 帧位
         截取等任意链式组合在节点处折算为源坐标系，见 compose_trim）。窗口内
-        的帧全部保留，输出帧率 = 视频原生帧率（改帧速请接「抽帧」节点）。
+        的帧全部保留（改帧速请接「抽帧」节点，帧速由用户参数输入）。
+        帧率仅用于窗口换算（秒↔帧号、进度预估），不写入产物。
         """
         written: list[str] = []
         width = height = 0
@@ -399,7 +401,7 @@ class MediaBackend:
                     self._progress(fraction, f"解码视频 {decoded} 帧")
         if not written:
             raise ValueError("selected range produced no frames")
-        return SequenceArtifact(tuple(written), fps, width, height, True, str(output))
+        return SequenceArtifact(tuple(written), width, height, True, str(output))
 
     @staticmethod
     def _frame_index(frame: av.VideoFrame, stream: av.VideoStream, fps: float) -> int | None:
@@ -464,7 +466,7 @@ class MediaBackend:
             rgba.save(target)
             paths.append(str(target))
             self._progress((index + 1) / total, "色彩调整")
-        return SequenceArtifact(tuple(paths), artifact.fps, artifact.width, artifact.height, True, str(output))
+        return SequenceArtifact(tuple(paths), artifact.width, artifact.height, True, str(output))
 
     def ping_pong(self, artifact: SequenceArtifact) -> SequenceArtifact:
         output = self._job_dir("pingpong")
@@ -476,7 +478,7 @@ class MediaBackend:
             shutil.copy2(source, target)
             paths.append(str(target))
             self._progress((index + 1) / total, "序列往复")
-        return SequenceArtifact(tuple(paths), artifact.fps, artifact.width, artifact.height, artifact.has_alpha, str(output))
+        return SequenceArtifact(tuple(paths), artifact.width, artifact.height, artifact.has_alpha, str(output))
 
     def sample_frames(
         self, artifact: SequenceArtifact, in_fps: int, out_fps: int
@@ -486,8 +488,8 @@ class MediaBackend:
         - 间隔 ``interval = in_fps / out_fps``（源帧数 / 输出帧），按**目标帧驱动**
           选取源帧：输出第 k 帧取源 ``round(k * in_fps / out_fps)``，整数/小数比值
           都精确（如 30→12 间隔 2.5：源 0,2,5,8,…）；
-        - ``out_fps >= in_fps`` 时不抽帧（不插值放大），保留全部帧、仅重标帧率；
-        - 输出产物帧率 = ``out_fps``，尺寸/透明通道沿用输入。
+        - ``out_fps >= in_fps`` 时不抽帧（不插值放大），保留全部帧；
+        - 定义帧速/输出帧速均由用户参数输入（序列产物不携带帧率信息）。
         """
         if in_fps <= 0 or out_fps <= 0:
             raise ValueError("定义帧速与输出帧速必须为正整数")
@@ -508,7 +510,7 @@ class MediaBackend:
             paths.append(str(target))
             self._progress((index + 1) / len(selected), "抽帧")
         return SequenceArtifact(
-            tuple(paths), float(out_fps),
+            tuple(paths),
             artifact.width, artifact.height, artifact.has_alpha, str(output),
         )
 
@@ -545,7 +547,11 @@ class MediaBackend:
         require_wand(self.imagemagick, "GIF 导出")
         import wand.image as wand_image
 
-        delay = max(1, round(100 / (fps or artifact.fps)))
+        # 帧速由调用方（GIF 合成节点的「帧速」参数）输入，序列产物不携带帧率
+        # 信息，不再有产物帧率回退。
+        if not fps or fps <= 0:
+            raise ValueError("导出 GIF 需要帧速参数（请设置 GIF 合成节点的「帧速」）")
+        delay = max(1, round(100 / fps))
         target_width = artifact.width
         target_height = artifact.height
         if width_percent != 100:
@@ -613,7 +619,7 @@ class MediaBackend:
                 paths.append(str(target))
                 self._progress((index + 1) / total, "导出序列")
         return SequenceArtifact(
-            tuple(paths), artifact.fps, artifact.width, artifact.height,
+            tuple(paths), artifact.width, artifact.height,
             artifact.has_alpha, str(output),
         )
 

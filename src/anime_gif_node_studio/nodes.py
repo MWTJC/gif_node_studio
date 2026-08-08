@@ -355,7 +355,7 @@ class ColorBalanceNode(SequenceNode):
             target = output / f"frame_{index:06d}.png"
             Image.merge("RGBA", (*channels, alpha)).save(target)
             paths.append(str(target))
-        return SequenceArtifact(tuple(paths), artifact.fps, artifact.width, artifact.height, True, str(output))
+        return SequenceArtifact(tuple(paths), artifact.width, artifact.height, True, str(output))
 
 
 class PingPongNode(SequenceNode):
@@ -415,9 +415,9 @@ class GifExportNode(SequenceNode):
 
 
 class DitherNode(SequenceNode):
-    """仿色节点：独立处理节点，输入序列 → 输出序列（有序仿色）。"""
+    """有序仿色节点：独立处理节点，输入序列 → 输出序列（有序仿色）。"""
 
-    NODE_NAME = "仿色"
+    NODE_NAME = "有序仿色"
 
     def __init__(self):
         super().__init__(
@@ -427,7 +427,7 @@ class DitherNode(SequenceNode):
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
                     P("map", "仿色方式", "choice", "o8x8", choices=ordered_dither_map_names()),
-                    P("levels", "均匀色阶", "choice", "6", choices=POSTERIZE_LEVELS),
+                    P("levels", "均匀色阶", "choice", "13", choices=POSTERIZE_LEVELS),
                     P("colors", "颜色数", "int", 256, 2, 256),
                     P("web_safe", "web安全颜色板", "bool", False),
                 ),

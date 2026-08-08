@@ -1,7 +1,7 @@
 # Anime GIF Node Studio — 技术说明与复盘文档
 
 > 本文档面向后续开发/复盘：记录当前架构、设计决策、关键修正及其动机、已知限制与改进方向。
-> 最后更新：抽帧节点帧滑条预览；截取串行合成窗口钳制（后级最多只能处理前级交给它的窗口）；底部状态栏继承重写（未指定持续时间时 3Hz 闪烁 3 下 → 「持续处理」5 秒）；格式化 PNG 输出改为点击导出弹窗（默认前缀 sequence_）。
+> 最后更新：抽帧节点帧滑条预览；截取串行合成窗口钳制（后级最多只能处理前级交给它的窗口）；底部状态栏继承重写（未指定持续时间时 3Hz 闪烁 3 下 → 「持续处理」5 秒）；格式化 PNG 输出改为点击导出弹窗（默认前缀 sequence_）；序列图片产物不再携带帧率/帧速信息（需要帧率的节点由用户输入帧速参数）。
 
 ---
 
@@ -97,7 +97,9 @@ MediaManifest(
 
 ### 4.2 `SequenceArtifact`（格式化解码产物）
 
-`frames: tuple[str,...]`、`fps`、`width`、`height`、`has_alpha`、`cache_dir`。
+`frames: tuple[str,...]`、`width`、`height`、`has_alpha`、`cache_dir`。
+**不携带帧率/帧速信息**（用户需求，见 §10 第 36 条）：需要帧率工作的节点
+（GIF 合成、抽帧）均由用户把帧速作为参数输入。
 
 ### 4.3 `CropSpec.compose(inner)`
 
@@ -250,7 +252,7 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
   - 其它 → 文件名 + 文件大小。
 - 元数据探测（含大 GIF 的 `probe_gif`）在**工作线程**内完成（`worker._run`/`_run_steps`），
   不阻塞 UI，且计入该步骤「上次运行耗时」。
-- `SequenceArtifact`：帧数、帧率、尺寸、是否含透明通道。
+- `SequenceArtifact`：帧数、尺寸、是否含透明通道（**不含帧率**，见 §10 第 36 条）。
 
 ---
 
@@ -286,6 +288,7 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
    「定义帧速」与「输出帧速」（int），按比值（间隔 = 定义/输出）目标帧驱动
    取帧（如 30→12 间隔 2.5：源 0、2、5、8…），输出产物帧率 = 输出帧速；
    输出帧速 ≥ 定义帧速时不抽帧（不插值放大）。
+   （注：本条的「产物携带帧率」部分已由 §10 第 36 条废止——序列产物不再携带帧率。）
 3. **截取节点拆分**：`TrimNode(kind="trim")` → `TimeTrimNode(kind="time_trim")` +
    `FrameTrimNode(kind="frame_trim")`；时间截取仅接受视频，否则抛错。
 4. **清单携带预览图**：输入节点默认物化首帧 → `manifest.preview`，供下游裁剪示意与 UI 预览使用。
@@ -510,6 +513,18 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
     提示先运行。导出按钮信号改为 `export_node` 统一出口按 kind 分发
     （`gif_export` → `export_gif`，`png_export` → `export_png`）。
     `backend.export_pngs` 增加 `prefix="frame_"` 参数（默认命名不变）。
+36. **序列图片产物不再携带帧率/帧速信息**（用户需求）：`SequenceArtifact`
+    移除 `fps` 字段，`describe_output` 的序列元数据不再显示「帧率」。
+    帧率只保留在格式化解码内部作窗口换算（视频流帧率 / GIF 帧时间换算 /
+    静态序列默认 12），不写入产物；**需要帧率工作的节点均由用户把帧速作为
+    参数输入**：
+    - gif 合成节点（`gif_export`）：本来就有「帧速」参数；`export_gif` 删除
+      `fps or artifact.fps` 产物回退，缺失/非正帧速直接抛错提示设置参数；
+    - 抽帧节点（`sampling`）：「定义帧速/输出帧速」参数不变，产物不再重标
+      `out_fps`；
+    - 其余序列节点（色彩/往复/仿色/PNG 输出）不再透传帧率。
+    `test_format_outputs_native_fps` 随需求删除，新增
+    `test_sequence_artifact_has_no_fps_field`（字段不存在 + 元数据无「帧率」）。
 
 ---
 
@@ -537,7 +552,7 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
    + `tests/test_logging_and_cache.py` 3 项 + `tests/test_backdrop.py` 8 项
    + `tests/test_status_bar.py` 4 项 + `tests/test_png_export.py` 5 项
    （offscreen，`QT_QPA_PLATFORM=offscreen`），
-   覆盖目录/构造/预设往返/标题宽度/widget 居中/首帧预览/裁剪合成/截取合成（同模式与**跨模式串行叠加**）/格式化原生帧率/抽帧（整数与小数比值）/
+   覆盖目录/构造/预设往返/标题宽度/widget 居中/首帧预览/裁剪合成/截取合成（同模式与**跨模式串行叠加**）/抽帧（整数与小数比值）/序列产物无帧率字段/
    GIF 解包 alpha/GIF 快速探测/截取起始帧预览/重跑清缓存/GIF 合成导出全链路/日志与缓存目录/背景框（节点库按钮、覆盖选中节点、无选中居中、双击改名、撤销删除、删除不影响框内节点、预设往返）；
    视频链路在开发期用 PyAV 现场生成 mp4 验证过（未固化为测试文件）；GIF 链路依赖本机 ImageMagick。
    注意：Hermes 环境的 `PYTHONPATH` 会把 hermes-agent venv 注入 sys.path（PIL 等被遮蔽），
@@ -570,8 +585,9 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
 - 「抽帧」节点回归：`test_sampling_node_decimates_exact_ratio`（30→10 间隔 3 恰取
   每 3 帧）、`test_sampling_node_fractional_ratio`（30→12 间隔 2.5 目标帧驱动取
   源 0,2,5,8,…）、`test_sampling_node_keeps_all_when_output_ge_input`（输出 ≥ 定义
-  不抽帧仅重标帧率）、`test_sampling_node_rejects_nonpositive_fps`；格式化原生帧率：
-  `test_format_outputs_native_fps`（视频=源帧率/GIF=帧时间换算/静态=12）。
+  不抽帧）、`test_sampling_node_rejects_nonpositive_fps`；序列产物无帧率字段：
+  `test_sequence_artifact_has_no_fps_field`（`SequenceArtifact` 无 `fps` 字段 +
+  元数据不含「帧率」）。
 - 新增 `tests/test_stop_and_preview.py`：1:1 预览框完全按素材原始尺寸显示
   （big.gif 956×488、toki-2.gif 194×194、静态 800×400 PNG 均不缩放）、释放后恢复
   200×200、`ExecutionWorker.cancel()` 中断运行、顶栏「停止」按钮与代码构建的
@@ -661,7 +677,7 @@ uv run nuitka .\src\anime_gif_node_studio
 | `time_trim` | `TimeTrimNode` | 预格式化 | 清单→清单 | 仅视频；起点 % slider + 持续秒数；起点帧预览；同模式合成 |
 | `frame_trim` | `FrameTrimNode` | 预格式化 | 清单→清单 | 起点 % slider + 持续帧数（int）；起点帧预览；同模式合成 |
 | `crop` | `CropNode` | 预格式化 | 清单→清单 | 规格合成 + 预览链式处理 |
-| `format` | `FormatNode` | 格式化 | 清单→序列 | 分辨率%；输出帧率 = 源原生帧率（视频=源帧率/GIF=帧时间换算/静态=12）；帧滑动预览 |
+| `format` | `FormatNode` | 格式化 | 清单→序列 | 分辨率%；产物为图片序列（不含帧率信息）；帧滑动预览 |
 | `brightness` | `BrightnessNode` | 一般处理 | 序列→序列 | 亮度 |
 | `saturation` | `SaturationNode` | 一般处理 | 序列→序列 | 饱和度 |
 | `hue` | `HueNode` | 一般处理 | 序列→序列 | 色相 |
@@ -669,7 +685,7 @@ uv run nuitka .\src\anime_gif_node_studio
 | `ping_pong` | `PingPongNode` | 一般处理 | 序列→序列 | 序列往复；帧滑条预览 |
 | `gif_export` | `GifExportNode` | 输出 | 序列→ | 帧速/尺寸%/帧透明优化；运行写缓存 preview.gif，「导出…」弹框保存（默认 output.gif） |
 | `dither` | `DitherNode` | 一般处理 | 序列→序列 | 仿色节点：阈值图下拉（官方全部 + data/thresholds.xml 自定义）、均匀色阶下拉 [2、6、8,8,4、13]、颜色数（共享调色板量化）、web安全颜色板；帧滑条预览 |
-| `sampling` | `SamplingNode` | 一般处理 | 序列→序列 | 抽帧：定义帧速/输出帧速（int，纯数值框）按比值抽帧（间隔=定义/输出，目标帧驱动，如 30→12 取源 0、2、5、8…）；输出 ≥ 定义时不抽帧；产物帧率=输出帧速；帧滑条预览 |
+| `sampling` | `SamplingNode` | 一般处理 | 序列→序列 | 抽帧：定义帧速/输出帧速（int，纯数值框，由用户输入）按比值抽帧（间隔=定义/输出，目标帧驱动，如 30→12 取源 0、2、5、8…）；输出 ≥ 定义时不抽帧；帧滑条预览 |
 | `png_export` | `PngExportNode` | 输出 | 序列→ | 运行写缓存 preview_frames/；「导出…」弹框保存（默认前缀 sequence_，命名 sequence_0001.png…） |
 | `palette_view` | `PaletteViewNode` | 分析 | 清单/序列→（无输出） | gif调色板查看：GIF 读颜色表条目（与元数据一致）、序列统计像素；>256 色报错不支持；禁视频 |
 | `res1to1_view` | `ResolutionViewNode` | 分析 | 清单/序列→（无输出） | 图片1:1分辨率查看：完全按素材原始尺寸显示（不缩放不裁剪），GIF 直接播放动画，框 = 素材像素尺寸 |

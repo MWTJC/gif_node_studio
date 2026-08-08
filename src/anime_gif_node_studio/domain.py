@@ -173,8 +173,13 @@ class MediaManifest:
 
 @dataclass(frozen=True)
 class SequenceArtifact:
+    """格式化解码产物（图片序列）。
+
+    不再携带帧率/帧速信息（用户需求）：需要帧率工作的节点（GIF 合成、抽帧）
+    均由用户把帧速作为参数输入。
+    """
+
     frames: tuple[str, ...]
-    fps: float
     width: int
     height: int
     has_alpha: bool
