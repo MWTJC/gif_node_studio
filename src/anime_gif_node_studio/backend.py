@@ -761,8 +761,9 @@ class MediaBackend:
             self._progress(1.0, "量化调色板")
 
             if optimize:
-                gif.coalesce()
+                # gif.coalesce()
                 gif.optimize_layers()
+                gif.optimize_transparency()
                 self._progress(1.0, "优化帧")
 
             # 优化会重建帧，延迟需在 optimize 之后重设（wand 文档说明）。
