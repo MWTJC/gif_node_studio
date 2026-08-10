@@ -75,12 +75,17 @@ class ImageSequenceInputNode(InputNode):
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(P("path", "序列首图", "image", ""),),
             ),
-            help="选择诸如“abc_0001.png”图片序列的首张并自动识别，\n输出格式化清单。",
+            help="选择诸如“abc_0001.png”图片序列的首张并自动识别，\n也可选择单张图片作为单帧序列输入；\n输出格式化清单。",
         )
 
     @classmethod
     def resolve_sources(cls, path: str) -> tuple[str, ...]:
-        return tuple(str(item) for item in discover_numbered_sequence(path))
+        try:
+            return tuple(str(item) for item in discover_numbered_sequence(path))
+        except ValueError:
+            # 允许单张非序列图片输入：文件名不以数字序号结尾时，
+            # 把所选图片本身作为单帧序列（单帧同样走格式化/下游节点）。
+            return (str(Path(path)),)
 
 
 class GifInputNode(InputNode):
@@ -366,6 +371,75 @@ class ColorBalanceNode(SequenceNode):
         return SequenceArtifact(tuple(paths), artifact.width, artifact.height, True, str(output))
 
 
+class BinarizeNode(SequenceNode):
+    NODE_NAME = "二值化"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "binarize", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(P("threshold", "阈值", "int", 128, 0, 255),),
+            ),
+            help=(
+                "输入图片序列\n"
+                "转灰度后按阈值二值化：像素值 < 阈值 → 纯黑，≥ 阈值 → 纯白。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.binarize_sequence(cls.sequence(inputs), threshold=int(params["threshold"]))
+
+
+class GrayscaleNode(SequenceNode):
+    NODE_NAME = "灰度化"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "grayscale", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+            ),
+            help="输入图片序列\n转灰度（R==G==B），Alpha 保留。\n输出图片序列",
+        )
+
+    def create_panel(self):
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.grayscale_sequence(cls.sequence(inputs))
+
+
+class ContrastNode(SequenceNode):
+    NODE_NAME = "对比度调整"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "contrast", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(P("amount", "对比度", "float", 0.0, -100, 100),),
+            ),
+            help="输入图片序列\n调整对比度（正值增强、负值减弱），Alpha 保留。\n输出图片序列",
+        )
+
+    def create_panel(self):
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.contrast_sequence(cls.sequence(inputs), amount=float(params["amount"]))
+
+
 class PingPongNode(SequenceNode):
     NODE_NAME = "序列往复"
 
@@ -388,6 +462,44 @@ class PingPongNode(SequenceNode):
         return backend.ping_pong(cls.sequence(inputs))
 
 
+class SequenceTrimNode(SequenceNode):
+    """序列截取：输入序列 → 输出序列，按用户输入的 int 起始帧/结束帧截取 [start, end)。"""
+
+    NODE_NAME = "序列截取"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "sequence_trim", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    P("start", "起始帧", "int", 0, 0, 1000000, widget="spin"),
+                    P("end", "结束帧", "int", 0, 0, 1000000, widget="spin"),
+                ),
+            ),
+            help=(
+                "输入图片序列\n"
+                "截取 [起始帧, 结束帧) 区间（结束帧不包含）；\n"
+                "起始帧/结束帧为整数，超出序列长度或区间非法时运行报错（数值防呆）。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与格式化/抽帧节点一致：可拖动滑条逐帧预览截取结果。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        artifact = cls.sequence(inputs)
+        return backend.trim_sequence(
+            artifact,
+            start=int(params["start"]),
+            end=int(params["end"]),
+        )
+
+
 class GifExportNode(SequenceNode):
     NODE_NAME = "GIF 合成"
 
@@ -408,7 +520,9 @@ class GifExportNode(SequenceNode):
         )
 
     def create_panel(self):
-        return ParameterPanel(self.definition, export_enabled=True)
+        # preview_1to1：预览框与「图片1:1分辨率查看」节点一致——按 GIF 原始
+        # 像素尺寸显示，不缩放、不裁剪（gif 合成产物 preview.gif 为最终画布尺寸）。
+        return ParameterPanel(self.definition, export_enabled=True, preview_1to1=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -435,10 +549,13 @@ class DitherNode(SequenceNode):
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
                     P("algorithm", "降低颜色深度算法", "choice", "可感知(自适应)", choices=COLOR_REDUCE_ALGORITHMS),
-                    P("colors", "颜色数", "int", 256, 2, 256),
+                    P("colors", "颜色数", "int", 256, 2, 256,
+                      enabled_when=("algorithm", ("可感知(自适应)", "随样性(感知)", "灰度"))),
                     P("dither", "仿色算法", "choice", "扩散", choices=DITHER_KINDS),
-                    P("map", "图案阈值图", "choice", "o8x8", choices=ordered_dither_map_names()),
-                    P("levels", "均匀色阶", "choice", "13", choices=POSTERIZE_LEVELS),
+                    P("map", "图案阈值图", "choice", "o8x8", choices=ordered_dither_map_names(),
+                      enabled_when=("dither", ("图案",))),
+                    P("levels", "均匀色阶", "choice", "13", choices=POSTERIZE_LEVELS,
+                      enabled_when=("dither", ("图案",))),
                 ),
             ),
             help=(
@@ -452,7 +569,8 @@ class DitherNode(SequenceNode):
                 "仿色：扩散=误差扩散；无仿色；图案=有序仿色（阈值图+均匀色阶）；"
                 "杂色=均匀加噪。\n"
                 "「图案阈值图/均匀色阶」仅在仿色算法=图案时生效；"
-                "颜色数仅对可感知/随样性/灰度生效。\n只作用于 RGB，保留 Alpha。"
+                "颜色数仅对可感知/随样性/灰度生效（其余情况控件置灰，不可调整）。\n"
+                "只作用于 RGB，保留 Alpha。"
             ),
         )
 
@@ -614,7 +732,11 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     SaturationNode,
     HueNode,
     ColorBalanceNode,
+    BinarizeNode,
+    GrayscaleNode,
+    ContrastNode,
     PingPongNode,
+    SequenceTrimNode,
     GifExportNode,
     DitherNode,
     SamplingNode,

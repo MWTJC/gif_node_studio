@@ -618,6 +618,106 @@ class MediaBackend:
             artifact.width, artifact.height, artifact.has_alpha, str(output),
         )
 
+    def trim_sequence(
+        self, artifact: SequenceArtifact, start: int, end: int
+    ) -> SequenceArtifact:
+        """序列截取（序列 → 序列）：保留 [start, end) 区间内的帧（半开区间）。
+
+        数值防呆：起始帧/结束帧必须为合法区间，且不得超出序列长度，
+        否则抛出清晰中文错误（不在执行时静默钳制，避免用户误以为截取生效）。
+        """
+        total = len(artifact.frames)
+        if start < 0:
+            raise ValueError(f"起始帧不能为负数（当前 {start}）")
+        if end <= start:
+            raise ValueError(
+                f"结束帧必须大于起始帧（当前 起始帧={start}，结束帧={end}），请先设置截取范围"
+            )
+        if start >= total:
+            raise ValueError(f"起始帧超出序列长度（共 {total} 帧）")
+        if end > total:
+            raise ValueError(f"结束帧超出序列长度（共 {total} 帧，最大可填 {total}）")
+        output = self._job_dir("trim")
+        paths: list[str] = []
+        selected = artifact.frames[start:end]
+        for index, source in enumerate(selected):
+            target = output / f"frame_{index:06d}.png"
+            shutil.copy2(source, target)
+            paths.append(str(target))
+            self._progress((index + 1) / len(selected), "序列截取")
+        return SequenceArtifact(
+            tuple(paths),
+            artifact.width, artifact.height, artifact.has_alpha, str(output),
+        )
+
+    def binarize_sequence(self, artifact: SequenceArtifact, threshold: int) -> SequenceArtifact:
+        """二值化（序列 → 序列）：转灰度后按阈值二值化，输出只有黑/白两色。
+
+        ``threshold`` 0–255：像素值 < 阈值 → 黑 (0,0,0)，≥ 阈值 → 白 (255,255,255)。
+        只作用于 RGB，Alpha 原样保留。
+        """
+        threshold = int(threshold)
+        if not 0 <= threshold <= 255:
+            raise ValueError(f"二值化阈值必须在 0–255 之间（当前 {threshold}）")
+        output = self._job_dir("binarize")
+        paths: list[str] = []
+        total = len(artifact.frames)
+        for index, source in enumerate(artifact.frames):
+            with Image.open(source) as image:
+                rgba = image.convert("RGBA")
+                alpha = rgba.getchannel("A")
+                gray = rgba.convert("L")
+                binary = gray.point(lambda value: 255 if value >= threshold else 0)
+                Image.merge("RGBA", (binary, binary, binary, alpha)).save(output / f"frame_{index:06d}.png")
+            paths.append(str(output / f"frame_{index:06d}.png"))
+            self._progress((index + 1) / total, "二值化")
+        return SequenceArtifact(
+            tuple(paths),
+            artifact.width, artifact.height, artifact.has_alpha, str(output),
+        )
+
+    def grayscale_sequence(self, artifact: SequenceArtifact) -> SequenceArtifact:
+        """灰度化（序列 → 序列）：RGB 转灰度（R==G==B），Alpha 原样保留。"""
+        output = self._job_dir("gray")
+        paths: list[str] = []
+        total = len(artifact.frames)
+        for index, source in enumerate(artifact.frames):
+            with Image.open(source) as image:
+                rgba = image.convert("RGBA")
+                alpha = rgba.getchannel("A")
+                gray = rgba.convert("L")
+                Image.merge("RGBA", (gray, gray, gray, alpha)).save(output / f"frame_{index:06d}.png")
+            paths.append(str(output / f"frame_{index:06d}.png"))
+            self._progress((index + 1) / total, "灰度化")
+        return SequenceArtifact(
+            tuple(paths),
+            artifact.width, artifact.height, artifact.has_alpha, str(output),
+        )
+
+    def contrast_sequence(self, artifact: SequenceArtifact, amount: float) -> SequenceArtifact:
+        """对比度调整（序列 → 序列）：PIL ImageEnhance.Contrast。
+
+        ``amount`` 为百分比增量（-100..100）：0 = 不变，正值增强、负值减弱。
+        只作用于 RGB，Alpha 原样保留。
+        """
+        output = self._job_dir("contrast")
+        paths: list[str] = []
+        total = len(artifact.frames)
+        factor = max(0, 1 + float(amount) / 100)
+        for index, source in enumerate(artifact.frames):
+            with Image.open(source) as image:
+                rgba = image.convert("RGBA")
+                alpha = rgba.getchannel("A")
+                rgb = rgba.convert("RGB")
+                rgb = ImageEnhance.Contrast(rgb).enhance(factor)
+                Image.merge("RGBA", (*rgb.split(), alpha)).save(output / f"frame_{index:06d}.png")
+            paths.append(str(output / f"frame_{index:06d}.png"))
+            self._progress((index + 1) / total, "对比度调整")
+        return SequenceArtifact(
+            tuple(paths),
+            artifact.width, artifact.height, artifact.has_alpha, str(output),
+        )
+
     def export_pngs(self, artifact: SequenceArtifact, directory: str | Path, prefix: str = "frame_") -> tuple[Path, ...]:
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
@@ -693,7 +793,8 @@ class MediaBackend:
         - ``restrictive_web``（受限 Web）：逐帧 remap 到 216 色 web-safe 固定色板
           （``colors`` 忽略，固定 216 色）；
         - ``grayscale``（灰度）：先转灰度再量化（``colors`` 生效）；
-        - ``bw``（黑白）：转灰度后量化到 2 色（``colors`` 忽略）；
+        - ``bw``（黑白）：转灰度后 remap 到**固定纯黑/纯白色板**（``colors`` 忽略，
+          输出只有 (0,0,0) 与 (255,255,255)）；
         - ``windows`` / ``macos``：逐帧 remap 到系统色板 PNG
           （``data/palettes/<name>.png``，固定 256 色，``colors`` 忽略）。
 
@@ -711,8 +812,16 @@ class MediaBackend:
         map_spec = f"{map_name},{levels}" if levels else map_name
         gray = algorithm in ("grayscale", "bw")
         fixed_palette: WandImage | None = None
-        if algorithm in ("restrictive_web", "windows", "macos"):
-            blob = _websafe_map_blob() if algorithm == "restrictive_web" else system_palette_blob(algorithm)
+        if algorithm in ("restrictive_web", "windows", "macos", "bw"):
+            if algorithm == "bw":
+                # 黑白：固定纯黑/纯白色板。remap 分配保证输出**只有**
+                # (0,0,0) 与 (255,255,255) 两色（octree 量化 2 色会取灰度均值，
+                # 输出并非纯黑白）。仿色=扩散时仍做误差扩散分配（PS 1-bit 语义）。
+                blob = _palette_png_blob([(0, 0, 0), (255, 255, 255)])
+            elif algorithm == "restrictive_web":
+                blob = _websafe_map_blob()
+            else:
+                blob = system_palette_blob(algorithm)
             fixed_palette = WandImage(blob=blob)
         output = self._job_dir("dither")
         paths: list[str] = []
@@ -724,20 +833,31 @@ class MediaBackend:
                     with WandImage(filename=source) as frame:
                         if gray:
                             frame.transform_colorspace("gray")
+                        # 灰度帧只有单一通道：仿色/加噪作用于 gray 通道，
+                        # 避免对不存在 RGB 通道的操作报错或误处理。
+                        channel = "gray" if gray else "rgb"
                         if dither == "pattern":
-                            frame.ordered_dither(map_spec, channel="rgb")
+                            frame.ordered_dither(map_spec, channel=channel)
                         elif dither == "noise":
-                            frame.noise("uniform", channel="rgb")
+                            frame.noise("uniform", channel=channel)
                         if fixed_palette is not None:
+                            # remap 按 RGBA 全通道做最近色匹配，会把半透明/全透明
+                            # 像素吸附为**不透明**的色板色（实测 alpha 被清零为 255）。
+                            # 先提取 alpha 掩码、remap 后再回填，保证只作用于 RGB。
+                            alpha_mask = frame.clone()
+                            alpha_mask.alpha_channel = "extract"
                             frame.remap(
                                 fixed_palette,
                                 method="floyd_steinberg" if dither == "diffusion" else "no",
                             )
+                            frame.composite(alpha_mask, operator="copy_alpha")
+                            alpha_mask.close()
                         sequence.sequence.append(frame)
                     self._progress((index + 1) / total, "颜色深度")
-                # 2) 调色板策略：固定色板路径 remap 已就位；octree 路径做共享量化。
+                # 2) 调色板策略：固定色板路径（含黑白）remap 已就位；
+                #    octree 路径做共享量化。
                 if fixed_palette is None:
-                    number_colors = 2 if algorithm == "bw" else max(2, min(256, int(colors)))
+                    number_colors = max(2, min(256, int(colors)))
                     colorspace = "lab" if algorithm == "perceptual" else "srgb"
                     dither_index = 3 if dither == "diffusion" else 1  # floyd_steinberg / no
                     _wand_quantize_all(sequence.wand, number_colors, dither_index, colorspace=colorspace)

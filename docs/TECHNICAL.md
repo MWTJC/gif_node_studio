@@ -59,13 +59,13 @@
 
 ### 3.3 注册表与目录派生
 
-- 唯一有序注册表：`NODE_CLASSES`（当前 15 个具体类）。
+- 唯一有序注册表：`NODE_CLASSES`（当前 22 个具体类）。
 - 由于声明只在实例上，目录按 `TestModuleLib.get_all_test()` 的方式**实例化每个类一次**并记忆化
   （`_definitions_by_class()`），再派生：
   - `node_definitions()` — 目录（类别分组、按钮标题）；
   - `node_class_by_kind(kind)` — kind → 类（`create_node` 用）；
   - `definition_by_kind(kind)` — kind → 定义。
-- 实测：目录构建（实例化 15 个节点）约 **57 ms**，缓存后 kind 查找约 **4 µs**；
+- 实测：目录构建（实例化 22 个节点）约 **57 ms**，缓存后 kind 查找约 **4 µs**；
   目录只在 QApplication 存在时调用（运行时安全）。
 - 禁止平行注册表（`NODE_DEFINITIONS` / `NODE_TYPES_BY_KIND` / `NODE_HELP` 等历史形态已移除）。
 
@@ -145,6 +145,9 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 ```
 
 - 预览框固定为 **200×200（1:1）**，不随预览内容变化；显示内容大于预览框时保持纵横比缩小显示，小于等于预览框时原尺寸显示（`ParameterPanel._fit_preview_size`）。
+  两个例外：**图片1:1分辨率查看**（`res1to1_view`）与 **GIF 合成节点**（`gif_export`）通过
+  `ParameterPanel(..., preview_1to1=True)` 按素材原始像素尺寸显示（GIF 合成产物
+  `preview.gif` 的预览框 = 动画画布尺寸，不缩放；见 §10 第 40 条）。
 
 ### 5.5 截取节点：起始帧预览
 
@@ -559,7 +562,8 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
       灰/红/绿/蓝各 10 级渐变。均为标准结构的近似，索引位置不保证逐位一致。
     - **范围说明**：`colors` 仅对可感知/随样性/灰度生效；受限(Web) 固定 216 色、
       黑白固定 2 色、Windows/Mac OS 固定 256 色（PS 同类选项同样禁用颜色数）。
-      map/levels 仅在仿色算法=图案时生效（面板无条件显隐，帮助文本说明）。
+      map/levels 仅在仿色算法=图案时生效（2026-08 起对应控件**置灰 disabled**，
+      见 §10 第 40 条；此前为面板无条件显隐 + 帮助文本说明）。
     - 测试：`test_dither_node_registered_and_panel`（新参数结构）、
       `test_dither_sequence_reduces_colors`（可感知+图案）、
       `test_dither_sequence_restrictive_web`（受限(Web) → 216 web-safe）、
@@ -581,6 +585,44 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
     2/4）；Lab 空间频次中位切割可恢复到 3/4 但**大颜色数下劣化**（16 级桶
     粒度限制多样性），且「可选择 Selective」本就无法复刻，已整体回退。
     详见 docs/RESEARCH_PS_COLOR_REDUCTION.md §3。
+40. **序列截取节点 + 三个一般处理节点 + 单图输入 + GIF 合成 1:1 预览 + 颜色深度互斥置灰**（用户需求，2026-08）：
+    - **序列截取节点**（`sequence_trim`，序列→序列，一般处理）：用户输入 int 起始帧/结束帧
+      （纯数值框 `widget="spin"`，默认 0/0），截取 **[起始帧, 结束帧) 半开区间**；帧滑条预览
+      （`scrub_frames=True`，与格式化/抽帧一致）；**数值防呆**在 `backend.trim_sequence` 执行时校验：
+      结束帧 ≤ 起始帧、起始帧 ≥ 序列长度、结束帧 > 序列长度均抛清晰中文错误
+      （不静默钳制，避免用户误以为截取生效）。
+    - **三个一般处理节点**（均序列→序列 + 帧滑条预览）：
+      * 二值化（`binarize`）：阈值滑条 0–255（`threshold` int），转灰度后 `< 阈值 → 纯黑、
+        `≥ 阈值 → 纯白`（`backend.binarize_sequence`，Alpha 保留）；
+      * 灰度化（`grayscale`）：转灰度 R==G==B（`backend.grayscale_sequence`，Alpha 保留）；
+      * 对比度调整（`contrast`）：-100..100 百分比（`amount` float，`ImageEnhance.Contrast`，
+        `backend.contrast_sequence`，Alpha 保留）。
+    - **静态图片序列输入允许单张图片**（用户需求）：`ImageSequenceInputNode.resolve_sources`
+      捕获 `discover_numbered_sequence` 的 `ValueError`（文件名不以数字序号结尾）时，
+      把所选图片本身作为单帧序列返回——单张非序列图片可正常走格式化/下游节点。
+    - **GIF 合成节点预览框 1:1**（用户需求）：`GifExportNode.create_panel()` 改为
+      `ParameterPanel(..., export_enabled=True, preview_1to1=True)`，预览框与
+      「图片1:1分辨率查看」节点一致——按产物 GIF 原始像素尺寸显示、不缩放
+      （`release_preview` 恢复默认 200×200）。
+    - **颜色深度节点互斥控件置灰**（用户需求）：`ParamDefinition` 新增
+      `enabled_when=(依赖参数名, 允许取值集合)` 声明式互斥规则；`ParameterPanel._wire_enablement`
+      监听依赖参数变更并刷新 `setEnabled`（不触发 `changed`/运行）。颜色深度节点：
+      `colors` 仅在 可感知(自适应)/随样性(感知)/灰度 时可用；`map`/`levels` 仅在
+      仿色算法=图案 时可用，其余情况控件置灰不可调整（PS 同类语义）。
+    - **黑白模式输出纯黑白修复**（用户需求）：黑白算法从「灰度后 octree 量化 2 色」
+      （叶均值产生非纯黑白灰阶）改为**固定纯黑/纯白色板 remap**
+      （`_palette_png_blob([(0,0,0),(255,255,255)])`，仿色=扩散时仍走误差扩散分配），
+      输出 RGB ⊆ {(0,0,0),(255,255,255)}。**连带修复固定色板 remap 的 alpha 破坏**
+      （`MagickRemapImage` 按 RGBA 全通道最近色匹配，会把半透明/全透明像素吸附为
+      **不透明**色板色）：remap 前 `alpha_channel="extract"` 提取掩码、remap 后
+      `composite(copy_alpha)` 回填，仅作用于 RGB——受限(Web)/Windows/Mac OS/黑白
+      全部受益；灰度帧的 图案/杂色 仿色通道由 `"rgb"` 改为 `"gray"`（灰度帧只有单通道）。
+    - 测试：`test_sequence_trim_node_registered_and_panel`、
+      `test_sequence_trim_slices_and_validates`、`test_binarize_grayscale_contrast_nodes`、
+      `test_image_sequence_input_allows_single_image`、`test_gif_export_preview_1to1`、
+      `test_color_depth_enablement_disabled`、`test_color_depth_bw_keeps_alpha_and_all_dithers`
+      （黑白 × 四种仿色：RGB ⊆ 纯黑白 + 半透明/全透明 alpha 保留）、
+      `test_color_depth_grayscale_and_bw` 断言升级（黑白输出 RGB ⊆ 纯黑白）。
 
 ---
 
@@ -604,13 +646,17 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 7. **GIF 后端**：仅使用 Wand（不再需要 `magick.exe` CLI）。若部署环境连 ImageMagick 动态库都没有，GIF 解包/导出会报错（视频链路不受影响）；发行时需随程序携带 ImageMagick 运行时（§13）。
 8. **进度粒度**：移除 `MagickSetImageProgressMonitor` 后（§10 第 12 条），GIF 的
    coalesce/量化/优化等长操作期间进度条为不确定态（逐帧/逐阶段仍有显式进度）。
-9. **测试现状**：`tests/test_nodes_refactor.py` 47+ 项 + `tests/test_stop_and_preview.py` 5 项
+9. **测试现状**：`tests/test_nodes_refactor.py` 54 项 + `tests/test_stop_and_preview.py` 5 项
    + `tests/test_logging_and_cache.py` 3 项 + `tests/test_backdrop.py` 8 项
    + `tests/test_status_bar.py` 4 项 + `tests/test_png_export.py` 5 项
    （offscreen，`QT_QPA_PLATFORM=offscreen`），
    覆盖目录/构造/预设往返/标题宽度/widget 居中/首帧预览/裁剪合成/截取合成（同模式与**跨模式串行叠加**）/抽帧（整数与小数比值）/序列产物无帧率字段/
    GIF 解包 alpha/GIF 快速探测/截取起始帧预览/重跑清缓存/GIF 合成导出全链路/日志与缓存目录/背景框（节点库按钮、覆盖选中节点、无选中居中、双击改名、撤销删除、删除不影响框内节点、预设往返）/
-   颜色深度节点（PS 式参数结构、可感知+图案、受限(Web)→216 web-safe、阈值图×级别、Lab 随样性、灰度与黑白、杂色仿色、Windows/Mac OS 系统色板、色板 PNG 自愈与可替换）；
+   颜色深度节点（PS 式参数结构、可感知+图案、受限(Web)→216 web-safe、阈值图×级别、Lab 随样性、
+   灰度与黑白（黑白=纯黑白 + alpha 保留 + 四种仿色）、互斥控件置灰、杂色仿色、
+   Windows/Mac OS 系统色板、色板 PNG 自愈与可替换）/
+   序列截取（int 起止帧、[start, end) 半开区间、四类防呆报错）/二值化/灰度化/对比度/单张非序列图片输入/
+   GIF 合成预览框 1:1；
    视频链路在开发期用 PyAV 现场生成 mp4 验证过（未固化为测试文件）；GIF 链路依赖本机 ImageMagick。
    注意：Hermes 环境的 `PYTHONPATH` 会把 hermes-agent venv 注入 sys.path（PIL 等被遮蔽），
    测试若出现 wand 原生崩溃/异常，先确认 `sys.path` 中无 `hermes-agent` 条目。
@@ -621,7 +667,7 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 
 ```bash
 cd "<workspace>/anime-gif-node-studio"
-./.venv/Scripts/python.exe -m pytest -q        # 81 项：全部通过
+./.venv/Scripts/python.exe -m pytest -q        # 88 项：全部通过
 PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
 ```
 
@@ -675,7 +721,16 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
   复制为 `sequence_0001.png`…；未运行/有未运行修改时提示先运行；`export_node` 按
   kind 分发到 `export_gif`/`export_png`。
 - 新增 `tests/test_nodes_refactor.py`：`test_sampling_node_has_scrubber`（抽帧滑条预览）、
-  `test_frame_trim_chain_clamped_to_upstream_window`（截取串行合成窗口钳制 → 30 帧）。
+  `test_frame_trim_chain_clamped_to_upstream_window`（截取串行合成窗口钳制 → 30 帧）、
+  `test_sequence_trim_node_registered_and_panel` + `test_sequence_trim_slices_and_validates`
+  （序列截取：int 起始/结束帧、[start, end) 半开区间、数值防呆四类报错）、
+  `test_binarize_grayscale_contrast_nodes`（二值化阈值滑条/灰度化/对比度调整）、
+  `test_image_sequence_input_allows_single_image`（单张非序列图片 → 单帧序列）、
+  `test_gif_export_preview_1to1`（GIF 合成预览框与 1:1 查看节点一致）、
+  `test_color_depth_enablement_disabled`（黑白/固定色板时颜色数置灰、非图案时阈值图/均匀色阶置灰）、
+  `test_color_depth_bw_keeps_alpha_and_all_dithers`（黑白 × 四种仿色：RGB ⊆ 纯黑白 +
+  半透明/全透明 alpha 保留）；`test_color_depth_grayscale_and_bw` 的黑白断言升级为
+  「输出 RGB ⊆ {(0,0,0),(255,255,255)}」。
 - 手动冒烟：`uv run anime-gif-node-studio`（真实窗口）。
 - 临时验证脚本模式：写一次性脚本 → 运行 → 删除（不进入工作区）。
 
@@ -731,16 +786,16 @@ uv run nuitka .\src\anime_gif_node_studio
 
 ---
 
-## 附录：节点清单（18 个，`NODE_CLASSES` 顺序）
+## 附录：节点清单（22 个，`NODE_CLASSES` 顺序）
 
-> 节点库除下列 18 个节点外，另有「背景」分组的**背景框**按钮（NodeGraphQt
+> 节点库除下列 22 个节点外，另有「背景」分组的**背景框**按钮（NodeGraphQt
 > `BackdropNode`，`kind="backdrop"`）——它不是 StudioNode，不进 `NODE_CLASSES`，
 > 无端口/参数/执行，仅作画布分组框；详见 §10 第 31 条。
 
 | kind | 类 | 类别 | 输入→输出 | 说明 |
 |---|---|---|---|---|
 | `video_input` | `VideoInputNode` | 输入 | → 格式化清单 | 首帧预览；元数据含总时长/帧率 |
-| `image_sequence_input` | `ImageSequenceInputNode` | 输入 | → 格式化清单 | 连续编号序列发现 |
+| `image_sequence_input` | `ImageSequenceInputNode` | 输入 | → 格式化清单 | 连续编号序列发现；也允许单张非序列图片（作为单帧序列） |
 | `gif_input` | `GifInputNode` | 输入 | → 格式化清单 | 首帧预览；自身预览框直接播放 gif |
 | `time_trim` | `TimeTrimNode` | 预格式化 | 清单→清单 | 仅视频；起点 % slider + 持续秒数；起点帧预览；同模式合成 |
 | `frame_trim` | `FrameTrimNode` | 预格式化 | 清单→清单 | 起点 % slider + 持续帧数（int）；起点帧预览；同模式合成 |
@@ -750,9 +805,13 @@ uv run nuitka .\src\anime_gif_node_studio
 | `saturation` | `SaturationNode` | 一般处理 | 序列→序列 | 饱和度 |
 | `hue` | `HueNode` | 一般处理 | 序列→序列 | 色相 |
 | `color_balance` | `ColorBalanceNode` | 一般处理 | 序列→序列 | RGB 通道缩放 |
+| `binarize` | `BinarizeNode` | 一般处理 | 序列→序列 | 二值化：阈值滑条 0–255，转灰度后按阈值输出纯黑/纯白（Alpha 保留）；帧滑条预览 |
+| `grayscale` | `GrayscaleNode` | 一般处理 | 序列→序列 | 灰度化（R==G==B，Alpha 保留）；帧滑条预览 |
+| `contrast` | `ContrastNode` | 一般处理 | 序列→序列 | 对比度调整（-100..100，Alpha 保留）；帧滑条预览 |
 | `ping_pong` | `PingPongNode` | 一般处理 | 序列→序列 | 序列往复；帧滑条预览 |
-| `gif_export` | `GifExportNode` | 输出 | 序列→ | 帧速/尺寸%/帧透明优化；运行写缓存 preview.gif，「导出…」弹框保存（默认 output.gif） |
-| `dither` | `DitherNode` | 一般处理 | 序列→序列 | 颜色深度节点（PS「存储为 Web 所用格式」式，不实现「可选择」）：降低颜色深度算法（可感知(自适应)/随样性(感知)/受限(Web)/灰度/黑白/Windows/Mac OS）+ 仿色算法（扩散/无仿色/图案/杂色）+ 颜色数 + 图案阈值图/均匀色阶（仅图案时生效）；Windows/Mac OS 走 data/palettes/ 系统色板 PNG（可替换）；帧滑条预览 |
+| `sequence_trim` | `SequenceTrimNode` | 一般处理 | 序列→序列 | 序列截取：起始帧/结束帧（int 纯数值框）截取 [起始帧, 结束帧)；数值防呆（区间非法/越界报错）；帧滑条预览 |
+| `gif_export` | `GifExportNode` | 输出 | 序列→ | 帧速/尺寸%/帧透明优化；运行写缓存 preview.gif，「导出…」弹框保存（默认 output.gif）；预览框 1:1（与图片1:1分辨率查看一致，按 GIF 原始尺寸显示） |
+| `dither` | `DitherNode` | 一般处理 | 序列→序列 | 颜色深度节点（PS「存储为 Web 所用格式」式，不实现「可选择」）：降低颜色深度算法（可感知(自适应)/随样性(感知)/受限(Web)/灰度/黑白/Windows/Mac OS）+ 仿色算法（扩散/无仿色/图案/杂色）+ 颜色数 + 图案阈值图/均匀色阶；互斥控件置灰（颜色数仅可感知/随样性/灰度可用，阈值图/均匀色阶仅图案时可用）；黑白输出只有纯黑/纯白；Windows/Mac OS 走 data/palettes/ 系统色板 PNG（可替换）；帧滑条预览 |
 | `sampling` | `SamplingNode` | 一般处理 | 序列→序列 | 抽帧：定义帧速/输出帧速（int，纯数值框，由用户输入）按比值抽帧（间隔=定义/输出，目标帧驱动，如 30→12 取源 0、2、5、8…）；输出 ≥ 定义时不抽帧；帧滑条预览 |
 | `png_export` | `PngExportNode` | 输出 | 序列→ | 运行写缓存 preview_frames/；「导出…」弹框保存（默认前缀 sequence_，命名 sequence_0001.png…） |
 | `palette_view` | `PaletteViewNode` | 分析 | 清单/序列→（无输出） | gif调色板查看：GIF 读颜色表条目（与元数据一致）、序列统计像素；>256 色报错不支持；禁视频 |

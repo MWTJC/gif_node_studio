@@ -46,6 +46,10 @@ class ParamDefinition:
     maximum: float | None = None
     choices: tuple[str, ...] = ()
     widget: str = ""  # "" = 默认（有范围时 slider+数值框）；"spin" = 仅数值框（如截取持续时长/帧数）
+    enabled_when: tuple[str, tuple[str, ...]] | None = None
+    # 互斥启用规则 (依赖参数名, 允许取值集合)：当依赖参数的值不在集合内时，
+    # 该参数对应的控件在面板中置灰（disabled），避免用户调整无效参数
+    # （如黑白模式下颜色数、仿色算法非「图案」时的阈值图/均匀色阶）。
 
 
 @dataclass(frozen=True)
@@ -209,7 +213,48 @@ class ParameterPanel(QtWidgets.QWidget):
         form.addRow(self.node_info)
         self.run_button.clicked.connect(self.run_requested)
         self.export_button.clicked.connect(self.export_requested)
+        self._wire_enablement()
         self.set_status("dirty")
+
+    # --- 互斥启用规则：依赖参数取值不满足时，对应控件置灰（disabled）---
+
+    def _wire_enablement(self) -> None:
+        """按 ParamDefinition.enabled_when 建立依赖并刷新启用状态。
+
+        只在依赖参数变化时刷新，不触发 changed（置灰/恢复不会引发运行）。
+        """
+        self._enable_rules: dict[str, tuple[str, tuple[str, ...]]] = {}
+        for parameter in self.definition.params:
+            if parameter.enabled_when is not None:
+                self._enable_rules[parameter.name] = parameter.enabled_when
+        if not self._enable_rules:
+            return
+        watched = {rule[0] for rule in self._enable_rules.values()}
+        for name in watched:
+            widget = self.widgets.get(name)
+            signal = self._widget_change_signal(widget)
+            if signal is not None:
+                signal.connect(lambda _value: self._refresh_enablement())
+        self._refresh_enablement()
+
+    @staticmethod
+    def _widget_change_signal(widget):
+        """返回控件的主变更信号（用于互斥规则监听依赖参数）。"""
+        if isinstance(widget, QtWidgets.QComboBox):
+            return widget.currentTextChanged
+        if isinstance(widget, QtWidgets.QCheckBox):
+            return widget.toggled
+        if isinstance(widget, (QtWidgets.QSpinBox, QtWidgets.QDoubleSpinBox, SliderSpinBox)):
+            return widget.valueChanged
+        return None
+
+    def _refresh_enablement(self) -> None:
+        """按当前参数值刷新各控件的启用状态（互斥时不可调整）。"""
+        values = self.values()
+        for name, (watch, allowed) in self._enable_rules.items():
+            widget = self.widgets.get(name)
+            if widget is not None:
+                widget.setEnabled(values.get(watch) in allowed)
 
     def show_runtime_info(self, elapsed_seconds: float | None, cache_bytes: int) -> None:
         if elapsed_seconds is None:
