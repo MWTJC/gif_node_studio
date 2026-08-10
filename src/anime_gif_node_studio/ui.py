@@ -114,14 +114,13 @@ class StatusBar(QtWidgets.QStatusBar):
     """底部状态栏（继承重写）。
 
     调用方未指定持续时间（``timeout=0``）时，统一按 3Hz 闪烁 3 下（约 1 秒），
-    随后持续显示 5 秒后自动恢复（清除）；调用方指定了持续时间则
+    随后把**原消息**持续显示 5 秒后自动恢复（清除）；调用方指定了持续时间则
     直接按原语义显示。所有未指定持续时间的调用行为一致（统一）。
     """
 
     FLASH_HZ = 3            # 闪烁频率（Hz）：3Hz = 每周期约 333ms
     FLASH_COUNT = 3         # 闪烁次数
-    PROCESSING_TEXT = "持续处理"
-    PROCESSING_MS = 5000    # 「持续处理」持续显示时长
+    HOLD_MS = 5000          # 闪烁结束后原消息持续显示时长
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -153,7 +152,8 @@ class StatusBar(QtWidgets.QStatusBar):
             super().clearMessage()                     # 灭
         if self._flash_ticks >= 2 * self.FLASH_COUNT:
             self._flash_timer.stop()
-            super().showMessage(self.PROCESSING_TEXT, self.PROCESSING_MS)
+            # 闪烁结束后保持显示原消息（用户需求：不再显示「持续处理」）。
+            super().showMessage(self._flash_message, self.HOLD_MS)
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -163,7 +163,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def __init__(self, workspace=None):
         super().__init__()
         # 底部状态栏使用继承重写的 StatusBar：未指定持续时间时统一
-        # 3Hz 闪烁 3 下 → 「持续处理」5 秒（见 StatusBar 类说明）。
+        # 3Hz 闪烁 3 下 → 原消息持续 5 秒（见 StatusBar 类说明）。
         self.setStatusBar(StatusBar(self))
         # 日志初始化（进程内幂等）：节点执行日志写入软件根目录 logs/app.log。
         setup_logging()
@@ -482,7 +482,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self.panels[node.id] = node.panel
         node.panel.changed.connect(lambda values, n=node: self._params_changed(n, values))
-        node.panel.run_requested.connect(lambda n=node: self.run_to(n, clear_preview=True))
+        node.panel.run_requested.connect(lambda n=node: self._on_node_run_clicked(n))
         node.panel.export_requested.connect(lambda n=node: self.export_node(n))
 
     def _on_selected(self, node):
@@ -924,14 +924,27 @@ class MainWindow(QtWidgets.QMainWindow):
         self._hide_progress()
         self.statusBar().showMessage("已停止运行")
 
-    def _on_stop_clicked(self):
-        """顶栏「停止」：请求工作线程在下一个进度检查点立即中断当前节点运行。"""
+    def _on_node_run_clicked(self, node):
+        """节点「运行」键：空闲时运行该节点；有任务运行中时该键承担「停止」职责，
+        立即中断当前节点运行（与顶栏「停止」等价）。"""
+        if self.worker.busy:
+            self._stop_running()
+            return
+        self.run_to(node, clear_preview=True)
+
+    def _stop_running(self):
+        """请求工作线程在下一个进度检查点中断当前节点运行
+        （顶栏「停止」与节点内「运行」键共用）。"""
         self.stop_action.setEnabled(False)
         self.statusBar().showMessage("正在停止当前节点运行…")
         if self.auto_mode:
             # 自动模式下停止也要关闭自动模式，避免取消后立刻重算。
             self.auto_action.setChecked(False)
         self.worker.cancel()
+
+    def _on_stop_clicked(self):
+        """顶栏「停止」：请求工作线程在下一个进度检查点立即中断当前节点运行。"""
+        self._stop_running()
 
     def _run_failed(self, request_id, message):
         if self.active_request and request_id == self.active_request[0]:

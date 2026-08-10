@@ -373,7 +373,7 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
     移除 480px 上限与 `_fit_1to1_box`，静态图与 GIF 的 1:1 预览框都直接取素材
     原始像素尺寸（GIF 不调 `setScaledSize`，QMovie 按画布原始尺寸播放）。
     超大素材会把节点预览框撑大——这是 1:1 查看的语义，画布本身可平移缩放。
-21. **顶栏「停止」按钮（立即终止运行节点）**：`ExecutionWorker` 增加
+21. **「停止」按钮（立即终止运行节点）**：`ExecutionWorker` 增加
     `threading.Event` 协作式取消——`cancel()` 置位后，工作线程在**下一个进度检查点**
     （`_Runner.report` 闭包，即后端每次 `self._progress` 上报处）抛出
     `ExecutionCancelled`，`_Runner` 单独捕获并发出 `cancelled` 信号（不进入
@@ -382,6 +382,10 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
     点击后：置取消标志、关闭自动模式（避免取消后立刻重算）、`_run_cancelled`
     把未完成节点重置回「待运行」（保留上次成功产物，不标错误）；
     `shutdown()` 在忙时先置取消再等待线程退出，避免关闭窗口卡死。
+    节点内的「运行」键（`ParameterPanel.run_button`）同样承担停止职责：运行中
+    该键显示红色停止图标（`set_run_button_state`，tooltip 变为「停止运行」），
+    点击任意节点的运行键即中断当前运行——`_on_node_run_clicked` 在
+    `worker.busy` 时调用与顶栏共用的 `_stop_running()`，空闲时走 `run_to`。
     注意：取消是**协作式**的，单次长 C 调用（wand coalesce/量化/优化/保存）内
     无法中断，会在其返回后的下一个检查点生效。
 22. **右侧面板 QGroupBox 分割**：`HelpWidget` 的说明文本与输出元数据分别包进
@@ -502,10 +506,11 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
     `MainWindow.setStatusBar(StatusBar(self))`（`statusBar()` 返回子类实例）。
     重写 `showMessage`：调用方指定持续时间（`timeout>0`）→ 按原语义显示；
     **未指定持续时间（timeout=0）→ 统一**先亮起消息，再按 3Hz 闪烁 3 下
-    （每拍约 167ms，共约 1 秒），随后持续显示「持续处理」5 秒后自动清除。
+    （每拍约 167ms，共约 1 秒），随后把**原消息**持续显示 5 秒
+    （2026-08 用户需求：不再显示「持续处理」，`HOLD_MS`）后自动清除。
     闪烁用 `QTimer`（interval = 1000/(2×Hz)）逐拍亮/灭实现，新消息到来时
-    重置闪烁计数。常量（`FLASH_HZ`/`FLASH_COUNT`/`PROCESSING_TEXT`/
-    `PROCESSING_MS`）为类属性，便于测试压缩时长。
+    重置闪烁计数。常量（`FLASH_HZ`/`FLASH_COUNT`/`HOLD_MS`）为类属性，
+    便于测试压缩时长。
 35. **格式化 PNG 输出改为点击导出弹窗**（用户需求）：`PngExportNode` 移除
     「输出文件夹」路径参数，改为与 gif 合成节点同款交互——运行把帧写入
     本节点工作区固定缓存 `preview_frames/`（重新运行先清空该目录，避免残留
@@ -623,6 +628,23 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
       `test_color_depth_enablement_disabled`、`test_color_depth_bw_keeps_alpha_and_all_dithers`
       （黑白 × 四种仿色：RGB ⊆ 纯黑白 + 半透明/全透明 alpha 保留）、
       `test_color_depth_grayscale_and_bw` 断言升级（黑白输出 RGB ⊆ 纯黑白）。
+41. **运行键 qtawesome 化 + 运行键可中断 + 状态栏保持原消息**（用户需求，2026-08）：
+    - **运行键图标改为 qtawesome**：`ParameterPanel.run_button` 不再用
+      `QToolButton(arrowType=RightArrow)`（Qt 内置箭头近似），改为 `qta.icon`——
+      空闲 `msc.run`（播放，`#62b4ff`）、运行中 `msc.stop-circle`（红色停止）。
+      图标随节点状态切换：`set_status(\"running\")` 时变为停止图标（tooltip
+      「停止运行」），其余状态恢复播放图标（tooltip「运行节点」）；`setIconSize(16,16)`
+      保持节点紧凑。
+    - **节点「运行」键兼作「停止」**（原仅顶栏工具栏有中断功能）：`run_requested`
+      改连 `_on_node_run_clicked`——`worker.busy` 时调用与顶栏共用的
+      `_stop_running()`（置取消标志、关自动模式、状态栏提示），空闲时走
+      `run_to(node, clear_preview=True)`；`_on_stop_clicked` 收敛为 `_stop_running()`
+      的薄封装。运行中点击任意节点运行键即中断当前运行（协作式取消语义不变）。
+    - **状态栏闪烁后保持原消息**（原行为：闪烁 3 次后显示「持续处理」5 秒）：
+      `StatusBar._on_flash_tick` 闪烁结束改为 `showMessage(self._flash_message,
+      self.HOLD_MS)`——原消息持续 5 秒后自动清除，不再显示「持续处理」；
+      `PROCESSING_TEXT`/`PROCESSING_MS` 常量删除，`HOLD_MS` 取代 `PROCESSING_MS`。
+      注意：这是对 §10 第 34 条「持续处理」语义的**用户主动反转**（§34 条目同步更新）。
 
 ---
 
@@ -714,8 +736,9 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
   （Ctrl+Z/Ctrl+Y/Ctrl+Shift+Z、保存 Ctrl+S）；单次撤销删除刚创建的节点、重做恢复、
   撤销后选中跟踪清理、空栈禁用；空格键切换自动模式、数值输入框获得焦点时放行。
 - 新增 `tests/test_status_bar.py`：`MainWindow` 使用 `StatusBar` 子类；指定持续时间
-  时按原语义显示并自动清除；未指定持续时间时先亮起 → 3Hz 闪烁 3 下 → 「持续处理」
-  （测试把 `FLASH_HZ`/`PROCESSING_MS` 压缩到几十毫秒）→ 自动清除；新消息重置闪烁。
+  时按原语义显示并自动清除；未指定持续时间时先亮起 → 3Hz 闪烁 3 下 → 原消息持续
+  显示（测试把 `FLASH_HZ`/`HOLD_MS` 压缩到几十毫秒；2026-08 起不再显示
+  「持续处理」）→ 自动清除；新消息重置闪烁。
 - 新增 `tests/test_png_export.py`：PNG 输出节点无路径参数、面板带「导出…」按钮；
   运行写固定缓存 `preview_frames/` 且重新运行清空旧帧；导出按钮弹保存框并把缓存帧
   复制为 `sequence_0001.png`…；未运行/有未运行修改时提示先运行；`export_node` 按

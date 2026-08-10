@@ -10,6 +10,7 @@ from typing import Any, ClassVar
 from NodeGraphQt import BaseNode, NodeBaseWidget
 from NodeGraphQt.qgraphics.node_base import NodeItem
 from PySide6 import QtCore, QtGui, QtWidgets
+import qtawesome as qta
 
 from .backend import MediaBackend
 from .media_info import format_bytes
@@ -156,6 +157,8 @@ class ParameterPanel(QtWidgets.QWidget):
     geometry_changed = QtCore.Signal()
 
     PREVIEW_SIZE = 200  # 固定预览框边长（1:1），不随预览内容变化
+    RUN_BUTTON_ICON = "fa6s.play"          # 节点「运行」键图标（空闲：播放）
+    STOP_BUTTON_ICON = "fa6s.stop" # 节点「运行」键图标（运行中：可中断）
     STATUS_STYLE = {
         "dirty": ("待运行", "#ffbd59", (125, 82, 24)),
         "running": ("运行", "#62b4ff", (38, 88, 133)),
@@ -195,7 +198,9 @@ class ParameterPanel(QtWidgets.QWidget):
         self.node_info = QtWidgets.QLabel("上次运行耗时：—\n缓存大小：0 B")
         self.node_info.setWordWrap(True)
         self.node_info.setStyleSheet("color:#b8bdc7;background:#202329;padding:5px;border-radius:3px")
-        self.run_button = QtWidgets.QToolButton(arrowType=QtCore.Qt.ArrowType.RightArrow)
+        self.run_button = QtWidgets.QToolButton()
+        # self.run_button.setIconSize(QtCore.QSize(16, 16))
+        self.set_run_button_state(False)
         self.export_button = QtWidgets.QPushButton("导出…", self)
         self.export_button.setVisible(export_enabled)
         self.status = QtWidgets.QToolButton()
@@ -339,6 +344,18 @@ class ParameterPanel(QtWidgets.QWidget):
         text, color, _ = self.STATUS_STYLE[state]
         self.status.setText(text + (f" {detail}" if detail else ""))
         self.status.setStyleSheet(f"background:{color};color:ADR-0111;font-weight:bold")
+        # 运行键外观跟随节点状态：运行中变为红色停止图标（可中断），
+        # 空闲恢复播放图标。图标本身由 qtawesome 提供，不再使用 Qt 内置箭头。
+        self.set_run_button_state(state == "running")
+
+    def set_run_button_state(self, running: bool) -> None:
+        """节点「运行」键外观：空闲=播放图标（点击运行）；运行中=停止图标（点击中断）。"""
+        if running:
+            self.run_button.setIcon(qta.icon(self.STOP_BUTTON_ICON, color="red"))
+            self.run_button.setToolTip("停止运行")
+        else:
+            self.run_button.setIcon(qta.icon(self.RUN_BUTTON_ICON, ))
+            self.run_button.setToolTip("运行节点")
 
     def set_sequence_frames(self, frames: list[str]) -> None:
         """Feed decoded sequence frames to the preview scrubber (if enabled)."""
