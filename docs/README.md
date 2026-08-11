@@ -63,7 +63,7 @@
 | 页面 | 内容 | 原文档 |
 |---|---|---|
 | [节点清单](node-list.md) | 25 个节点（`NODE_CLASSES` 顺序） | 附录 |
-| [PS 颜色深度对齐研究存档](research/ps-color-reduction.md) | 已回退实验（调色板先行 / 取色方式） | `RESEARCH_PS_COLOR_REDUCTION.md` |
+| [PS 颜色深度对齐研究存档](research/ps-color-reduction.md) | 已回退实验（调色板先行 / 取色方式）；含 2026-08 黑盒差分结论（libimagequant 已排除、kmeans 家族为对齐最优） | `RESEARCH_PS_COLOR_REDUCTION.md` |
 
 ---
 

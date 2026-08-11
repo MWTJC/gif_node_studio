@@ -6,6 +6,8 @@
 > 最后更新：2026-08-09。
 > 相关决策：关键 ADR-0038 /
 > 关键 ADR-0039。
+> 另见独立黑盒差分研究：`<workspace>\ps-color-reduction-research\REPORT.md`
+> （三轮实验，含 libimagequant/kmeans 结论，见文末 §4 第 7–8 条）。
 
 ---
 
@@ -158,6 +160,21 @@ PS 中「减低颜色深度算法 + 颜色数」决定**调色板内容**，仿�
 5. **调色板先行 / 中位切割均只在小颜色数（≤16 左右）有收益，大颜色数劣化**；
 6. 精确复刻 PS 需要 Adobe 私有算法逆向（黑盒差分 + 大量样本拟合），超出
    当前产品范围。
+7. **libimagequant/pngquant 已黑盒排除（2026-08 独立研究，非本文档实验）**：
+   三轮黑盒差分（脚本+报告在 `<workspace>\ps-color-reduction-research\`，
+   不在仓库）实测 libimagequant（`pip install imagequant`，cffi 绑定）：
+   4 色家族命中 0–2/4、64 色 10–12/64（中位 ΔE 39–51）——它优化的是感知质量
+   （方差选盒 / 噪声区降权 / Voronoi 精化），选色逻辑与 PS 的频次语义系统性
+   偏离，**不可作为 PS Adaptive/Perceptual 的替代**。Pillow 官方 wheel 的
+   `Quantize.LIBIMAGEQUANT` 常量存在但编译时未启用（`check_feature('libimagequant')`
+   为 False），需自编译或走发行版包，叠加 GPLv3+ 许可，不推荐引入。
+8. **kmeans 家族是家族级对齐的理论最优（2026-08 黑盒结论）**：证据链 =
+   Adobe 量化专利（直方图+分裂/聚类）＋ ImageReady/Dynamic Media/Substance 三处
+   Adobe 产品实现 ＋ IM 官方维护者推荐（discussion #2365）＋ pngquant/ffmpeg/
+   RgbQuant 三方「直方图/分裂初始化 + KMeans 精化」共识。落地候选：adaptive→
+   IM `-kmeans`（内建、零新依赖；4K·256 色 >120s，需降采样）、perceptual→
+   Lab 空间 kmeans（自实现或 sklearn）。这是「换算法」而非「换库」，详见
+   REPORT.md §5.2 的五条落地建议。
 
 ## 5. 后续研究方向（候选）
 
@@ -169,6 +186,10 @@ PS 中「减低颜色深度算法 + 颜色数」决定**调色板内容**，仿�
 - **黑盒逆向 PS**：固定输入样本集（渐变/照片/插画 × 2..256 色 × 四算法 ×
   四仿色），解析 PS 输出的 GIF 颜色表，差分拟合选色权重（需人工采集大量
   PS 输出）。
+- **黑盒差分扩展（已推进，2026-08）**：`<workspace>\ps-color-reduction-research\`
+  的三轮实验已给出家族级对齐结论（§4 第 7–8 条）：排除 libimagequant，锁定
+  kmeans 家族；下一步可按 REPORT.md §5.2 落地「adaptive→IM `-kmeans` /
+  perceptual→Lab kmeans」并复测 PS 家族命中率。
 
 ## 6. 回退后的代码状态
 

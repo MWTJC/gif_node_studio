@@ -28,3 +28,15 @@
     `GifPreviewPlayer` 播放（未实现）。overlay 交互区固定 200×200，图像等比适配
     （可放大也可缩小，与其它预览「只缩小」约定不同，属裁剪交互的有意取舍，见
     `CropOverlayWidget` 类注释）。
+11. **GIF 预览解码后端固定为 Wand（P2，2026-08 生态调查建议）**：`GifPreviewPlayer`
+    解码与格式化解包同源（Wand coalesce + `_wand_rgba_bytes`）；若未来想减少对
+    ImageMagick 的依赖，可做**解码后端可插拔**（Wand/Pillow 二选一）。Pillow 逐帧
+    `seek` + `convert("RGBA")` 也能正确处理透明索引，但有已知坑（Pillow #4644 丢
+    透明索引 / #4650 alpha_composite 丢透明），且照样要自写播放器框架——属可选
+    优化，非缺陷。
+12. **颜色深度算法升级候选（P3，2026-08 黑盒结论）**：项目黑盒差分
+    （`<workspace>\ps-color-reduction-research\REPORT.md`）结论：与 PS 的家族级
+    对齐最优路径是 **kmeans 家族**——adaptive→IM `-kmeans`（内建、零新依赖；
+    4K·256 色 >120s 需降采样）、perceptual→Lab 空间 kmeans（自实现或 sklearn）；
+    libimagequant 已实测排除（语义系统性偏离）。详见
+    [PS 颜色深度对齐研究存档](research/ps-color-reduction.md#4-关键结论可复用)。

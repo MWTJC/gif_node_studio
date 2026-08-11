@@ -221,6 +221,11 @@ def _wand_rgba_bytes(image) -> tuple[bytes, int, int]:
     往返完全一致（PNG 无损，两者读到的都是 coalesce 帧的真实 RGBA 值）。
     只读像素、不触碰 alpha 通道（GIF 解包的 alpha 处理见 _format_animated_image
     的注释：coalesce 后的帧已自带正确掩码，不得强制 alpha_channel）。
+
+    2026-08 生态核对：wand 自带 Image.export_pixels(channel_map="RGBA", storage="char")
+    内部同样调用 MagickExportImagePixels + ctypes c_ubyte buffer，但其返回
+    c_buffer[:size] 切片构造 Python list——大帧（如 956×488）每帧约 186 万元素，
+    list 构造开销显著；此处直接 bytes(buffer) 一次 memcpy，故保留手写版。
     """
     from wand.api import library as wlib
 
