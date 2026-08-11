@@ -18,7 +18,7 @@
   - `nodes.py` — 全部具体节点类 + 唯一注册表 `NODE_CLASSES` + 派生目录函数。
   - `node_base.py` — 领域无关 UI 基座：`StudioNode`、`StudioNodeItem`、`ParameterPanel`、`EmbeddedPanelWidget` 等。
   - `ui.py` — 主窗口、节点库、执行计划、预览/元数据绑定、预设存取。
-  - `worker.py` — 工作线程执行器（`ExecutionWorker` / `_Runner`），并在每个节点执行处写 loguru 日志（开始/完成/失败，含 kind 与参数）。
+  - `async_worker.py` — 异步执行 worker（`AsyncExecutionWorker`，QtAsyncio 运行中循环编排 + 守护线程池执行重活 + 单步看门狗超时恢复），并在每个节点执行处写 loguru 日志（开始/完成/失败，含 kind 与参数）。
   - `paths.py` / `logging_setup.py` — 软件根目录解析（开发=项目根，打包=exe 目录）与 loguru 文件日志初始化（`logs/app.log`，1 MB 覆盖、只保留最新一份）。
   - `settings_manager.py` — 设置管理器（QSettings，软件根目录 `settings.ini`）、主题/连线/网格应用函数与设置对话框（`SettingsDialog`）；
     设置项以 `SettingGroup`（`SettingOption`：显示标签/存储值/运行时载荷）为**唯一源头**，

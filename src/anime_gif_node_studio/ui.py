@@ -21,7 +21,7 @@ from .settings_manager import (
     apply_grid_mode,
     apply_pipe_style,
 )
-from .worker import ExecutionWorker, TimedResult
+from .async_worker import AsyncExecutionWorker, TimedResult
 
 # 导出型终端节点（gif 合成 / 格式化 PNG 输出）：导出按钮按节点类上声明的
 # EXPORT_KIND 分派（nodes.GifExportNode.EXPORT_KIND == "gif" 等），
@@ -182,7 +182,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # 可在设置中修改（下次启动生效）；workspace 参数（测试注入）优先。
         self.backend = MediaBackend(workspace or self.settings.cache_dir())
         self.backend.clear_workspace()
-        self.worker = ExecutionWorker(self); self.active_request = None; self.active_revisions = {}; self.operation_elapsed = {}; self.auto_mode = False
+        self.worker = AsyncExecutionWorker(self); self.active_request = None; self.active_revisions = {}; self.operation_elapsed = {}; self.auto_mode = False
         # 缓存超限淘汰提示：工作线程写入（_execute_step），UI 线程在运行完成时显示并清空。
         self._cache_eviction_note = None
         self._auto_pending: list[StudioNode] = []

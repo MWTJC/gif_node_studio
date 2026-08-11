@@ -191,9 +191,9 @@ def test_big_gif_preview_keeps_qmovie(qapp):
 
 def test_worker_cancel_interrupts_running_step():
     """点击「停止」后：正在运行的步骤在下一个进度检查点被中断并发出 cancelled。"""
-    from anime_gif_node_studio.worker import ExecutionWorker
+    from anime_gif_node_studio.async_worker import AsyncExecutionWorker
 
-    worker = ExecutionWorker()
+    worker = AsyncExecutionWorker()
     try:
         results = {"cancelled": False, "succeeded": False, "failed": False}
 

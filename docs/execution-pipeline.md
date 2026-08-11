@@ -3,7 +3,7 @@
 > 原文档章节：`TECHNICAL.md` §9。
 
 1. UI 线程构建**纯执行计划**：`(node_id, 具体类, params, upstream 引用)`（`ui._execution_plan`）。
-2. `ExecutionWorker.submit_steps` 在工作线程按序执行 `具体类.execute(inputs, params, backend.for_node(node_id))`；执行期间 `backend` 通过注入的 `progress_callback` 把 `(fraction, label)` 经 `progress` 信号上报 UI。
+2. `AsyncExecutionWorker.submit_steps` 编排协程（GUI 线程，QtAsyncio 运行中循环）把重活经守护线程池按序执行 `具体类.execute(inputs, params, backend.for_node(node_id))`；执行期间 `backend` 通过注入的 `progress_callback` 把 `(fraction, label)` 经 `progress` 信号上报 UI。
 3. 每步发出 `step_started` / `step_succeeded`，UI 线程立即应用产物、`show_preview`、`set_sequence_frames`、状态与耗时；节点库底部共用进度条由 `progress` 信号驱动（fraction 为 `None` 时显示不确定进度）。
    - 输出元数据（`describe_output`，可能探测大 GIF）在**工作线程**计算并随 `TimedResult.metadata` 返回，
      不阻塞 UI，且计入该步骤「上次运行耗时」。

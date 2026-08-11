@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sys
 
-from PySide6 import QtWidgets
+from PySide6 import QtAsyncio, QtWidgets
 
 from .logging_setup import install_hang_diagnostics, setup_logging
 from .ui import MainWindow, apply_theme
@@ -20,4 +20,6 @@ def main() -> int:
     apply_theme(app)
     window = MainWindow()
     window.show()
-    return app.exec()
+    # QtAsyncio：asyncio 循环骑在 Qt 事件循环上（生产执行路径由
+    # AsyncExecutionWorker 使用）；关窗（quitOnLastWindowClosed）即退出。
+    return QtAsyncio.run()
