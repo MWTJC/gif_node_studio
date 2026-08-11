@@ -1,0 +1,65 @@
+# 预览机制（清单携带预览图）
+
+> 原文档章节：`TECHNICAL.md` §5。
+
+## 输入节点：默认首帧预览
+
+- `InputNode.execute` 调用 `backend.extract_first_frame(manifest)` 并把结果写入 `manifest.preview`：
+  - `STATIC_SEQUENCE` → 直接引用 `sources[0]`（本身即图像）；
+  - `ANIMATED_IMAGE` → PIL 取第 0 帧保存 RGBA PNG；
+  - `VIDEO` → PyAV 解码第一帧保存 PNG。
+- 预览图写入**该节点自己的缓存目录**（`backend.for_node(node_id)`）；清缓存后重跑即重建。
+
+## 裁剪节点：预览链式处理
+
+- `CropNode.execute` 调用 `backend.crop_preview(manifest, own)`：
+  以 `manifest.preview`（若无则回退 `extract_first_frame`）为源，按自身裁剪参数生成处理示意图，
+  并把结果写回 `manifest.preview`。因此「输入→裁剪→裁剪」时，第二个裁剪的预览基于第一个裁剪的预览（数据级累积）。
+- **可视化裁剪（2026-08）**：`CropNode.create_panel()` 返回 `ParameterPanel(..., crop_overlay=True)`，
+  预览区为 `CropOverlayWidget`（`node_base.py`）——在源图上绘制四条红色裁剪线
+  （框外压暗即被裁部分，含三分构图辅助线与四角手柄），支持鼠标拖边/拖角/框内平移，
+  越界自动钳制（保证左<右、上<下，最小约 2px，杜绝非法 `CropSpec`）；
+  拖拽实时发 `values_changed`（归一化）→ 面板 `changed`（百分比）→ 参数/自动运行（限频 1/3s）；
+  面板「结果」缩略图（96×96）按当前参数**实时裁剪源图**（不依赖运行）。
+- overlay 的源图 = 上游清单预览（未应用本节点裁剪）：`ui.preview_path_for_node` 对
+  `kind=="crop"` 优先返回 `_crop_overlay_source`（上游输出清单的 `manifest.preview`，
+  链式语义一致：第二个裁剪的红框画在第一个裁剪的结果上）；无上游时回退自身输出预览。
+- **拖拽撤销折叠**：`MainWindow._param_gesture_*` 用 `graph.begin_undo/end_undo` 把
+  滑条/裁剪的整个拖拽手势折叠为**一条**撤销记录；宏在首次真实变化时才开启
+  （保证宏内第一条 `PropertyChangedCmd` 记录手势前的值），空手势（按下未拖动）
+  不产生任何撤销记录。
+
+## 帧滑动预览（格式化 / 序列往复 / 颜色深度 / 抽帧节点）
+
+- `FormatNode`、`PingPongNode`（序列倒带）、`DitherNode`、`SamplingNode` 的 `create_panel()`
+  返回 `ParameterPanel(..., scrub_frames=True)`，
+  预览区下方有帧滑条 + 「帧 i/N」标签；无输出时禁用。
+- UI 在步骤成功/单节点成功后，若结果为 `SequenceArtifact`，
+  调用 `panel.set_sequence_frames(result.frames)` 喂入帧路径；拖动滑条即时切换预览帧。
+
+## UI 预览路径优先级
+
+```
+node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] → MediaManifest.preview → MediaManifest.sources[0] → Path(.gif)
+```
+
+- 预览框固定为 **200×200（1:1）**，不随预览内容变化；显示内容大于预览框时保持纵横比缩小显示，小于等于预览框时原尺寸显示（`ParameterPanel._fit_preview_size`）。
+  两个例外：**图片1:1分辨率查看**（`res1to1_view`）与 **GIF 合成节点**（`gif_export`）通过
+  `ParameterPanel(..., preview_1to1=True)` 按素材原始像素尺寸显示（GIF 合成产物
+  `preview.gif` 的预览框 = 动画画布尺寸，不缩放；见关键 ADR-0040）。
+
+## 截取节点：起始帧预览
+
+- `TimeTrimNode` / `FrameTrimNode` 运行后（**无需下游格式化**），`backend.extract_start_frame(manifest)`
+  物化截取起点帧并写入 `manifest.preview`，预览框直接显示起点帧：
+  - time 模式（视频）→ PyAV seek 到起点秒解码；
+  - frame 模式：静态序列直接引用 `sources[index]`；GIF 用 PIL `seek(index)`；
+    视频按帧号换算秒后 seek 解码。
+- 尽力而为：提取失败返回 `None`，保留上游预览不中断运行。
+- 语义一致性：下游裁剪节点会基于该起点帧做链式预览，与解码范围一致。
+
+## gif 输入节点：自身预览框直接播放 gif
+
+- `manifest.preview` 仍为首帧静态 PNG（供下游裁剪示意/格式化前预览）；
+- 但 `ui.preview_path_for_node` 对 `gif_input` 节点特判：其**自身预览框**直接显示源 gif
+  （`QMovie` 播放动画），而非首帧静态图。源 gif 是用户文件，不参与缓存清理。

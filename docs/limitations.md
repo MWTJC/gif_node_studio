@@ -1,0 +1,30 @@
+# 已知限制与改进方向
+
+> 原文档章节：`TECHNICAL.md` §11。
+
+1. **~~跨模式截取混链不可合成~~（已修复，见[规格合成语义](spec-composition.md#修复原则)/关键 ADR-0028）**：截取节点改为
+   串行合成（`compose_trim`），后级基于前级窗口进一步截取，跨模式（time↔frame）
+   同样叠加。跨模式合成所需的帧率用「总帧数 / 总时长」估算，对 VFR（可变帧率）
+   视频为近似值；帧窗口换算的边界取整亦为近似（精确到帧号取整）。
+2. **重命名不重排布局**：NodeGraphQt 对 `name` 属性不触发 `draw_node`，节点尺寸创建时定型。
+   如需即时适配，可在重命名路径主动调用 `node.view.draw_node()`（未实现）。
+3. **目录构建需 QApplication**：`_definitions_by_class()` 实例化全部节点类（约 57 ms），
+   只能在 QApplication 存在时调用；无 GUI 的脚本场景需先建 Qt 应用。
+4. **旧预设不兼容**：`TrimNode`/`kind="trim"` 已移除；且截取节点参数已从秒/帧号 → 百分比（0–100%）
+   又改为「起点 % + 持续秒数/帧数」（`start`/`duration`），旧预设中的 `start`/`end` 数值
+   会被重新解释或丢失，需重建（无迁移实现；如需兼容，可注册 `TrimNode` 别名类并映射到 `time_trim`）。
+5. **`engine.py` 未使用**：`ExecutionGraph`/`RuntimeNode` 无任何引用（历史遗留）。
+   建议：删除，或作为框架无关引擎恢复用于无 GUI 测试/批处理。
+6. **视频首帧提取成本**：`extract_first_frame` 用 PyAV 解码至首个关键帧（首个 GOP），
+   成本随 GOP 长度增长；对预览而言可接受，极端长 GOP 视频可考虑 seek 到首个关键帧。
+7. **GIF 后端**：仅使用 Wand（不再需要 `magick.exe` CLI）。若部署环境连 ImageMagick 动态库都没有，GIF 解包/导出会报错（视频链路不受影响）；发行时需随程序携带 ImageMagick 运行时（[发行打包](packaging.md)）。
+8. **进度粒度**：移除 `MagickSetImageProgressMonitor` 后（关键 ADR-0012），GIF 的
+   coalesce/量化/优化等长操作期间进度条为不确定态（逐帧/逐阶段仍有显式进度）。
+9. **测试现状**：共 159 项（offscreen，`QT_QPA_PLATFORM=offscreen`），覆盖目录/构造/预设
+   往返/预览/合成语义/颜色深度/序列处理/设置/导出并行/通道合并等；详细清单与注意点见
+   [验证方式](testing.md)。
+10. **可视化裁剪 overlay 为静态首帧**：`CropOverlayWidget` 显示的是输入清单的静态预览图
+    （视频/GIF 的首帧），红框作用于全部帧；对 GIF 动画预览可考虑在 overlay 上叠加
+    `GifPreviewPlayer` 播放（未实现）。overlay 交互区固定 200×200，图像等比适配
+    （可放大也可缩小，与其它预览「只缩小」约定不同，属裁剪交互的有意取舍，见
+    `CropOverlayWidget` 类注释）。

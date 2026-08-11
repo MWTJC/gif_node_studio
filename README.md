@@ -58,7 +58,11 @@ uv run python -m anime_gif_node_studio
 
 新增节点时，继承 `StudioNode`（或 `InputNode`、`ManifestNode`、`SequenceNode` 等族基类），在同一个 class 中声明 `DEFINITION`（含输入/输出端口与参数）、`HELP` 与 `execute()`；只有布局确实特殊时才覆写 `create_panel()`。最后将 class 加入 `NODE_CLASSES`，其余目录与按 `kind` 查找会自动派生。
 
-程序仅使用 Wand 绑定 ImageMagick 动态库完成 GIF 解码与导出（不再派生 `magick.exe` 子进程）。运行时探测 `<programs-dir>\ImageMagick-7.1.1-Q16-HDRI` 等安装目录，设置 `MAGICK_HOME` / `WAND_MAGICK_LIBRARY_PATH` / `MAGICK_CONFIGURE_PATH` / `MAGICK_MODULE_PATH` 后验证 Wand 可用性；视频链路不依赖 ImageMagick。发行打包时需要随程序携带 ImageMagick 运行时文件，清单见 `docs/TECHNICAL.md` 打包章节。
+程序仅使用 Wand 绑定 ImageMagick 动态库完成 GIF 解码与导出（不再派生 `magick.exe` 子进程）。运行时探测 `<programs-dir>\ImageMagick-7.1.1-Q16-HDRI` 等安装目录，设置 `MAGICK_HOME` / `WAND_MAGICK_LIBRARY_PATH` / `MAGICK_CONFIGURE_PATH` / `MAGICK_MODULE_PATH` 后验证 Wand 可用性；视频链路不依赖 ImageMagick。发行打包时需要随程序携带 ImageMagick 运行时文件，清单见 [docs/packaging.md](docs/packaging.md)。
+
+## 文档
+
+完整技术文档（架构、预览/合成语义、51 条关键决策记录、测试与打包说明）见 **[docs/ 文档中心](docs/README.md)**。
 
 ## 测试
 
