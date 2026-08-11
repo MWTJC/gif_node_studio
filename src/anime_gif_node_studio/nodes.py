@@ -236,8 +236,18 @@ class CropNode(ManifestNode):
                     P("bottom", "下 %", "float", 100.0, 1, 100),
                 ),
             ),
-            help="输入格式化清单\n用左、上、右、下百分比裁剪。必须满足左<右、上<下；\n输出格式化清单。",
+            help=(
+                "输入格式化清单\n"
+                "在预览图上用鼠标直接拖动四条红色裁剪线（框外压暗即被裁掉部分，"
+                "右下小图实时预览裁剪结果）；也可拖动框内整体平移、四角缩放；"
+                "必须满足左<右、上<下（控件自动钳制）。\n"
+                "输出格式化清单。"
+            ),
         )
+
+    def create_panel(self):
+        # 可视化裁剪面板：源图 + 红色裁剪线拖拽，替代左/上/右/下四个滑条。
+        return ParameterPanel(self.definition, crop_overlay=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):

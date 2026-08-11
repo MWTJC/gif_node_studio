@@ -130,6 +130,19 @@ bottom = self.top    + inner.bottom * (self.bottom - self.top)
 - `CropNode.execute` 调用 `backend.crop_preview(manifest, own)`：
   以 `manifest.preview`（若无则回退 `extract_first_frame`）为源，按自身裁剪参数生成处理示意图，
   并把结果写回 `manifest.preview`。因此「输入→裁剪→裁剪」时，第二个裁剪的预览基于第一个裁剪的预览（数据级累积）。
+- **可视化裁剪（2026-08）**：`CropNode.create_panel()` 返回 `ParameterPanel(..., crop_overlay=True)`，
+  预览区为 `CropOverlayWidget`（`node_base.py`）——在源图上绘制四条红色裁剪线
+  （框外压暗即被裁部分，含三分构图辅助线与四角手柄），支持鼠标拖边/拖角/框内平移，
+  越界自动钳制（保证左<右、上<下，最小约 2px，杜绝非法 `CropSpec`）；
+  拖拽实时发 `values_changed`（归一化）→ 面板 `changed`（百分比）→ 参数/自动运行（限频 1/3s）；
+  面板「结果」缩略图（96×96）按当前参数**实时裁剪源图**（不依赖运行）。
+- overlay 的源图 = 上游清单预览（未应用本节点裁剪）：`ui.preview_path_for_node` 对
+  `kind=="crop"` 优先返回 `_crop_overlay_source`（上游输出清单的 `manifest.preview`，
+  链式语义一致：第二个裁剪的红框画在第一个裁剪的结果上）；无上游时回退自身输出预览。
+- **拖拽撤销折叠**：`MainWindow._param_gesture_*` 用 `graph.begin_undo/end_undo` 把
+  滑条/裁剪的整个拖拽手势折叠为**一条**撤销记录；宏在首次真实变化时才开启
+  （保证宏内第一条 `PropertyChangedCmd` 记录手势前的值），空手势（按下未拖动）
+  不产生任何撤销记录。
 
 ### 5.3 帧滑动预览（格式化 / 序列往复 / 颜色深度 / 抽帧节点）
 
@@ -240,6 +253,10 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 
 - NodeGraphQt 的 `PropertyChangedCmd` 对非自定义属性 `name` 不触发 `draw_node`，
   因此**重命名不会重新布局节点尺寸**（尺寸在创建时定型）——属于库行为，当前接受。
+- **参数撤销不刷新面板控件**：`PropertyChangedCmd` 撤销/重做只写模型属性
+  （`model.set_property`），不回调 `EmbeddedPanelWidget.set_value`，因此撤销滑条/裁剪
+  拖拽后，滑条位置与裁剪红框仍停留在撤销前状态（`node.params` 亦不回滚，仅在下次
+  参数变化/克隆/读预设时重新同步）——既有行为，接受。
 
 ---
 
@@ -812,6 +829,26 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
       `test_transparent_gif_preview_scaled_preserves_alpha`（默认 200×200 框缩放
       预览仍保留透明像素）、`test_big_gif_preview_keeps_qmovie`（大 GIF 不进入
       自定义播放器）。
+49. **画面裁剪可视化（红线拖拽）**（用户需求，2026-08）：裁剪节点滑条改四条红色
+    可拖拽裁剪线。新增 `CropOverlayWidget`（`node_base.py`）替换裁剪节点预览区
+    （`ParameterPanel(crop_overlay=True)`，`CropNode.create_panel()` 覆写）——
+    源图 + 红框（框外压暗）+ 四角手柄 + 三分辅助线，拖边/拖角/框内平移，越界
+    自动钳制；面板新增「结果」96px 缩略图实时预览裁剪结果（QPixmap.copy，不依赖
+    运行）；`ui.preview_path_for_node` 对 crop 优先返回上游清单预览
+    （`_crop_overlay_source`，未应用本节点裁剪）。执行链路零改动（`execute` 仍读
+    四个百分比参数），序列化/预设兼容（参数仍是 left/top/right/bottom 属性）。
+    另：滑条与裁剪拖拽新增**手势撤销折叠**——`MainWindow._param_gesture_*` 用
+    `graph.begin_undo/end_undo` 把整个手势合并为一条撤销记录，宏在首次真实变化时
+    才开启（空手势零记录）；`_params_changed` 只写值变化的键。
+    测试：`tests/test_crop_overlay.py` 19 项（坐标映射纯函数/拖拽与钳制/面板集成/
+    MainWindow 撤销折叠与预览路径/paintEvent 渲染像素回归）。坑：①角命中命名
+    「tl/tr/bl/br」必须与 `_apply_gesture` 分支一致（曾因返回「lt」导致角拖拽失效）；
+    ②QTest 鼠标事件在 pytest-qt teardown 触发 Windows access violation → 改用
+    `QApplication.sendEvent` 同步投递 `QMouseEvent`；③PySide6 `QPainter.drawPixmap`
+    无两参 `(QRectF, QPixmap)` 重载（用户实测运行节点时 paintEvent 抛 TypeError）→
+    用三参 `drawPixmap(fitted, pixmap, QRectF(pixmap.rect()))`，并加
+    `test_overlay_paint_event_renders_image_and_red_lines`（`widget.grab()` 触发
+    真实 paintEvent，断言图像区/红框边像素）防回归。
 ---
 
 ## 11. 已知限制与改进方向
@@ -837,7 +874,7 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 9. **测试现状**：`tests/test_nodes_refactor.py` 55 项 + `tests/test_stop_and_preview.py` 6 项
    + `tests/test_logging_and_cache.py` 3 项 + `tests/test_backdrop.py` 8 项
    + `tests/test_status_bar.py` 4 项 + `tests/test_png_export.py` 5 项
-   + `tests/test_settings.py` 14 项（共 **120 项**：原有 104 + 新增 13 项新节点/序列测试 + 3 项 GIF 预览透明测试）
+   + `tests/test_settings.py` 14 项 + `tests/test_crop_overlay.py` 19 项（共 **139 项**：原有 120 + 新增 19 项可视化裁剪）
    （offscreen，`QT_QPA_PLATFORM=offscreen`），
    覆盖目录/构造/预设往返/标题宽度/widget 居中/首帧预览/裁剪合成/截取合成（同模式与**跨模式串行叠加**）/抽帧（整数与小数比值）/序列产物无帧率字段/
    GIF 解包 alpha/GIF 快速探测/截取起始帧预览/重跑清缓存/GIF 合成导出全链路/日志与缓存目录/背景框（节点库按钮、覆盖选中节点、无选中居中、双击改名、撤销删除、删除不影响框内节点、预设往返）/
@@ -856,6 +893,14 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
    视频链路在开发期用 PyAV 现场生成 mp4 验证过（未固化为测试文件）；GIF 链路依赖本机 ImageMagick。
    注意：Hermes 环境的 `PYTHONPATH` 会把 hermes-agent venv 注入 sys.path（PIL 等被遮蔽），
    测试若出现 wand 原生崩溃/异常，先确认 `sys.path` 中无 `hermes-agent` 条目。
+   另：QTest 注入鼠标事件在 pytest-qt teardown 的 processEvents 阶段触发 Windows 原生
+   access violation（offscreen），控件交互测试改用 `QApplication.sendEvent` 同步投递
+   `QMouseEvent`（`tests/test_crop_overlay.py` 的 `send_mouse` 辅助）。
+10. **可视化裁剪 overlay 为静态首帧**：`CropOverlayWidget` 显示的是输入清单的静态预览图
+    （视频/GIF 的首帧），红框作用于全部帧；对 GIF 动画预览可考虑在 overlay 上叠加
+    `GifPreviewPlayer` 播放（未实现）。overlay 交互区固定 200×200，图像等比适配
+    （可放大也可缩小，与其它预览「只缩小」约定不同，属裁剪交互的有意取舍，见
+    `CropOverlayWidget` 类注释）。
 
 ---
 
@@ -1008,7 +1053,7 @@ uv run nuitka .\src\anime_gif_node_studio
 | `gif_input` | `GifInputNode` | 输入 | → 格式化清单 | 首帧预览；自身预览框直接播放 gif |
 | `time_trim` | `TimeTrimNode` | 预格式化 | 清单→清单 | 仅视频；起点 % slider + 持续秒数；起点帧预览；同模式合成 |
 | `frame_trim` | `FrameTrimNode` | 预格式化 | 清单→清单 | 起点 % slider + 持续帧数（int）；起点帧预览；同模式合成 |
-| `crop` | `CropNode` | 预格式化 | 清单→清单 | 规格合成 + 预览链式处理 |
+| `crop` | `CropNode` | 预格式化 | 清单→清单 | 规格合成 + 预览链式处理 + 可视化裁剪（四条红线拖拽，结果缩略图实时预览，拖拽折叠为一条撤销） |
 | `format` | `FormatNode` | 格式化 | 清单→序列 | 分辨率%；产物为图片序列（不含帧率信息）；帧滑动预览 |
 | `brightness` | `BrightnessNode` | 一般处理 | 序列→序列 | 亮度 |
 | `saturation` | `SaturationNode` | 一般处理 | 序列→序列 | 饱和度 |

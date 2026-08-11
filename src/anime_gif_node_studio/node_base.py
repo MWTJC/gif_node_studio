@@ -69,6 +69,10 @@ class NodeDefinition:
 
 class SliderSpinBox(QtWidgets.QWidget):
     valueChanged = QtCore.Signal(float)
+    # 滑条拖拽手势：sliderPressed/sliderReleased（以及数值框编辑结束）触发，
+    # 供上层把整个拖拽手势折叠为一条撤销记录（见 MainWindow._param_gesture_*）。
+    gesture_begin = QtCore.Signal()
+    gesture_end = QtCore.Signal()
 
     def __init__(self, minimum: float, maximum: float, value: float, integer: bool = False, parent=None):
         super().__init__(parent)
@@ -91,6 +95,9 @@ class SliderSpinBox(QtWidgets.QWidget):
         layout.addWidget(self.spin)
         self.slider.valueChanged.connect(self._from_slider)
         self.spin.valueChanged.connect(self._from_spin)
+        self.slider.sliderPressed.connect(self.gesture_begin)
+        self.slider.sliderReleased.connect(self.gesture_end)
+        self.spin.editingFinished.connect(self.gesture_end)
         self.setValue(value)
 
     def _from_slider(self, raw: int) -> None:
@@ -113,6 +120,322 @@ class SliderSpinBox(QtWidgets.QWidget):
     def setValue(self, value) -> None:
         self.spin.setValue(value)
         self.slider.setValue(round(float(value) * self.factor))
+
+
+class CropOverlayWidget(QtWidgets.QWidget):
+    """可视化裁剪控件：在源图上绘制四条红色裁剪线，支持鼠标拖动调整裁剪范围。
+
+    - 坐标约定：内部状态为归一化值（0~1），与 ``CropSpec`` 一致；
+    - 显示：图像按等比适配到控件内（可放大也可缩小，居中），与其它节点
+      「只缩小」的预览约定不同——裁剪交互需要尽量大的可拖拽区域；
+    - 交互：拖动四条边/四个角调整裁剪区；在框内拖动整体平移；框外压暗即
+      「被裁掉的部分」，结果由上层缩略图实时展示；
+    - 信号：拖拽期间实时发 ``values_changed``（归一化字典）；手势开始/结束
+      发 ``gesture_begin`` / ``gesture_end``，供上层把整个手势折叠为一条
+      撤销记录（见 ``MainWindow._param_gesture_*``）。
+    """
+
+    values_changed = QtCore.Signal(dict)
+    gesture_begin = QtCore.Signal()
+    gesture_end = QtCore.Signal()
+
+    SIZE = 200  # 与 ParameterPanel.PREVIEW_SIZE 保持一致（裁剪节点专用交互区）
+    EDGE_TOLERANCE = 6.0   # 命中边线的像素容差
+    MIN_EDGE_PX = 2.0      # 裁剪区最小边长（屏幕像素），防止拖成空区
+    HANDLE_SIZE = 7.0      # 四角手柄边长
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(self.SIZE, self.SIZE)
+        self.setMouseTracking(True)
+        self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
+        self._pixmap: QtGui.QPixmap | None = None
+        self._values: dict[str, float] = {"left": 0.0, "top": 0.0, "right": 1.0, "bottom": 1.0}
+        self._active: str | None = None          # 当前拖拽目标（边/角/move）
+        self._press_norm: tuple[float, float] | None = None
+        self._press_values: dict[str, float] | None = None
+
+    # ------------------------------------------------------------------
+    # 坐标映射（纯函数，便于无 Qt 事件测试）
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def fitted_rect(widget_size: QtCore.QSize, image_size: QtCore.QSize) -> QtCore.QRectF:
+        """图像等比适配到控件内的绘制区域（KeepAspectRatio、居中）。"""
+        if widget_size.isEmpty() or image_size.isEmpty():
+            return QtCore.QRectF()
+        scale = min(
+            widget_size.width() / image_size.width(),
+            widget_size.height() / image_size.height(),
+        )
+        width = image_size.width() * scale
+        height = image_size.height() * scale
+        x = (widget_size.width() - width) / 2.0
+        y = (widget_size.height() - height) / 2.0
+        return QtCore.QRectF(x, y, width, height)
+
+    @staticmethod
+    def widget_to_normalized(pos: QtCore.QPointF, fitted: QtCore.QRectF) -> tuple[float, float]:
+        """控件坐标 → 归一化图像坐标（越界钳制到 0~1）。"""
+        if fitted.isEmpty():
+            return 0.0, 0.0
+        nx = (pos.x() - fitted.x()) / fitted.width()
+        ny = (pos.y() - fitted.y()) / fitted.height()
+        return max(0.0, min(1.0, nx)), max(0.0, min(1.0, ny))
+
+    @staticmethod
+    def normalized_to_widget(nx: float, ny: float, fitted: QtCore.QRectF) -> QtCore.QPointF:
+        if fitted.isEmpty():
+            return QtCore.QPointF()
+        return QtCore.QPointF(fitted.x() + nx * fitted.width(), fitted.y() + ny * fitted.height())
+
+    @staticmethod
+    def crop_rect(values: dict, image_size: QtCore.QSize) -> QtCore.QRect:
+        """归一化裁剪值 → 像素矩形（钳制到图像范围，至少 1px）。"""
+        width = max(1, image_size.width())
+        height = max(1, image_size.height())
+        left = max(0.0, min(1.0, float(values.get("left", 0.0))))
+        top = max(0.0, min(1.0, float(values.get("top", 0.0))))
+        right = max(0.0, min(1.0, float(values.get("right", 1.0))))
+        bottom = max(0.0, min(1.0, float(values.get("bottom", 1.0))))
+        if right <= left:
+            right = min(1.0, left + 1.0 / width)
+        if bottom <= top:
+            bottom = min(1.0, top + 1.0 / height)
+        return QtCore.QRect(
+            round(left * width),
+            round(top * height),
+            max(1, round((right - left) * width)),
+            max(1, round((bottom - top) * height)),
+        )
+
+    # ------------------------------------------------------------------
+    # 状态读写
+    # ------------------------------------------------------------------
+
+    def set_image(self, path: str | Path | None) -> None:
+        """设置源图（None 清空）。保存全分辨率位图，供结果缩略图实时裁剪。"""
+        if not path:
+            self._pixmap = None
+        else:
+            pixmap = QtGui.QPixmap(str(path))
+            self._pixmap = pixmap if not pixmap.isNull() else None
+        self.update()
+
+    def source_pixmap(self) -> QtGui.QPixmap | None:
+        return self._pixmap
+
+    def has_image(self) -> bool:
+        return self._pixmap is not None
+
+    def values(self) -> dict[str, float]:
+        return dict(self._values)
+
+    def set_values(self, values: dict) -> None:
+        """程序化设置归一化裁剪值（不触发 values_changed/手势信号）。"""
+        clamped = self._clamped_values(values)
+        if clamped != self._values:
+            self._values = clamped
+            self.update()
+
+    # ------------------------------------------------------------------
+    # 内部：钳制与拖拽
+    # ------------------------------------------------------------------
+
+    def _image_size(self) -> QtCore.QSize:
+        if self._pixmap is not None:
+            return self._pixmap.size()
+        return QtCore.QSize(1, 1)
+
+    def _min_span(self) -> tuple[float, float]:
+        """归一化最小跨度（对应屏幕上约 2px，防拖成空区）。"""
+        fitted = self.fitted_rect(self.size(), self._image_size())
+        min_w = self.MIN_EDGE_PX / fitted.width() if fitted.width() > 0 else 0.5
+        min_h = self.MIN_EDGE_PX / fitted.height() if fitted.height() > 0 else 0.5
+        return min(0.49, min_w), min(0.49, min_h)
+
+    def _clamped_values(self, values: dict) -> dict[str, float]:
+        """把任意输入钳制为合法裁剪（0~1、左<右、上<下）。"""
+        min_w, min_h = self._min_span()
+        left = max(0.0, min(1.0, float(values.get("left", self._values["left"]))))
+        top = max(0.0, min(1.0, float(values.get("top", self._values["top"]))))
+        right = max(0.0, min(1.0, float(values.get("right", self._values["right"]))))
+        bottom = max(0.0, min(1.0, float(values.get("bottom", self._values["bottom"]))))
+        right = max(right, left + min_w)
+        bottom = max(bottom, top + min_h)
+        left = min(left, right - min_w)
+        top = min(top, bottom - min_h)
+        return {"left": left, "top": top, "right": right, "bottom": bottom}
+
+    def _hit_test(self, pos: QtCore.QPointF) -> str | None:
+        """按按下位置返回拖拽目标：'left'/'top'/'right'/'bottom'、角 'tl'/'tr'/'bl'/'br'、
+        'move'（框内平移）；未命中返回 None。"""
+        if not self.has_image():
+            return None
+        fitted = self.fitted_rect(self.size(), self._image_size())
+        if fitted.isEmpty():
+            return None
+        left_pt = self.normalized_to_widget(self._values["left"], self._values["top"], fitted)
+        right_pt = self.normalized_to_widget(self._values["right"], self._values["bottom"], fitted)
+        left, top = left_pt.x(), left_pt.y()
+        right, bottom = right_pt.x(), right_pt.y()
+        tol = self.EDGE_TOLERANCE
+        near_left = abs(pos.x() - left) <= tol
+        near_right = abs(pos.x() - right) <= tol
+        near_top = abs(pos.y() - top) <= tol
+        near_bottom = abs(pos.y() - bottom) <= tol
+        inside = left <= pos.x() <= right and top <= pos.y() <= bottom
+        if (near_left or near_right) and (near_top or near_bottom):
+            horizontal = "l" if near_left else "r"
+            vertical = "t" if near_top else "b"
+            return vertical + horizontal  # "tl"/"tr"/"bl"/"br"
+        if near_left:
+            return "left"
+        if near_right:
+            return "right"
+        if near_top:
+            return "top"
+        if near_bottom:
+            return "bottom"
+        if inside:
+            return "move"
+        return None
+
+    def _apply_gesture(self, pos: QtCore.QPointF) -> None:
+        """按当前拖拽目标更新归一化值；变化时发 values_changed。"""
+        fitted = self.fitted_rect(self.size(), self._image_size())
+        if fitted.isEmpty() or self._press_values is None or self._press_norm is None:
+            return
+        nx, ny = self.widget_to_normalized(pos, fitted)
+        min_w, min_h = self._min_span()
+        values = dict(self._press_values)
+        active = self._active
+        if active == "move":
+            span_w = values["right"] - values["left"]
+            span_h = values["bottom"] - values["top"]
+            dx = nx - self._press_norm[0]
+            dy = ny - self._press_norm[1]
+            left = max(0.0, min(1.0 - span_w, values["left"] + dx))
+            top = max(0.0, min(1.0 - span_h, values["top"] + dy))
+            values["left"], values["top"] = left, top
+            values["right"], values["bottom"] = left + span_w, top + span_h
+        elif active in ("left", "right"):
+            if active == "left":
+                values["left"] = max(0.0, min(nx, values["right"] - min_w))
+            else:
+                values["right"] = max(values["left"] + min_w, min(1.0, nx))
+        elif active in ("top", "bottom"):
+            if active == "top":
+                values["top"] = max(0.0, min(ny, values["bottom"] - min_h))
+            else:
+                values["bottom"] = max(values["top"] + min_h, min(1.0, ny))
+        elif active in ("tl", "tr", "bl", "br"):
+            if active in ("tl", "bl"):
+                values["left"] = max(0.0, min(nx, values["right"] - min_w))
+            else:
+                values["right"] = max(values["left"] + min_w, min(1.0, nx))
+            if active in ("tl", "tr"):
+                values["top"] = max(0.0, min(ny, values["bottom"] - min_h))
+            else:
+                values["bottom"] = max(values["top"] + min_h, min(1.0, ny))
+        else:
+            return
+        if values != self._values:
+            self._values = values
+            self.update()
+            self.values_changed.emit(dict(values))
+
+    # ------------------------------------------------------------------
+    # 鼠标与绘制
+    # ------------------------------------------------------------------
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() != QtCore.Qt.MouseButton.LeftButton:
+            return
+        active = self._hit_test(event.position())
+        if active is None:
+            self._active = None
+            return
+        self._active = active
+        self._press_values = dict(self._values)
+        fitted = self.fitted_rect(self.size(), self._image_size())
+        self._press_norm = self.widget_to_normalized(event.position(), fitted)
+        self.gesture_begin.emit()
+        event.accept()
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._active is not None and self._press_values is not None:
+            self._apply_gesture(event.position())
+            event.accept()
+            return
+        # 悬停：按命中目标切换光标形状
+        active = self._hit_test(event.position())
+        if active == "move":
+            self.setCursor(QtCore.Qt.CursorShape.SizeAllCursor)
+        elif active in ("left", "right"):
+            self.setCursor(QtCore.Qt.CursorShape.SizeHorCursor)
+        elif active in ("top", "bottom"):
+            self.setCursor(QtCore.Qt.CursorShape.SizeVerCursor)
+        elif active in ("tl", "br"):
+            self.setCursor(QtCore.Qt.CursorShape.SizeFDiagCursor)
+        elif active in ("tr", "bl"):
+            self.setCursor(QtCore.Qt.CursorShape.SizeBDiagCursor)
+        else:
+            self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._active is None:
+            return
+        self._active = None
+        self._press_values = None
+        self._press_norm = None
+        self.gesture_end.emit()
+        event.accept()
+
+    def paintEvent(self, _event) -> None:
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        painter.fillRect(self.rect(), QtGui.QColor("#14161a"))
+        fitted = self.fitted_rect(self.size(), self._image_size())
+        if not self.has_image() or fitted.isEmpty():
+            painter.setPen(QtGui.QColor("#8a9099"))
+            painter.drawText(self.rect(), QtCore.Qt.AlignmentFlag.AlignCenter, "无预览")
+            return
+        painter.drawPixmap(fitted, self._pixmap, QtCore.QRectF(self._pixmap.rect()))
+        left_pt = self.normalized_to_widget(self._values["left"], self._values["top"], fitted)
+        right_pt = self.normalized_to_widget(self._values["right"], self._values["bottom"], fitted)
+        left, top = left_pt.x(), left_pt.y()
+        right, bottom = right_pt.x(), right_pt.y()
+        crop_rect = QtCore.QRectF(left, top, right - left, bottom - top)
+        # 框外压暗（即「被裁掉的部分」）
+        outer = QtGui.QPainterPath()
+        outer.addRect(fitted)
+        inner = QtGui.QPainterPath()
+        inner.addRect(crop_rect)
+        painter.fillPath(outer.subtracted(inner), QtGui.QColor(0, 0, 0, 130))
+        # 三分构图辅助线（区域足够大时才画）
+        if crop_rect.width() >= 40 and crop_rect.height() >= 40:
+            guide = QtGui.QPen(
+                QtGui.QColor(255, 255, 255, 70),
+                1,
+                QtCore.Qt.PenStyle.DotLine,
+            )
+            painter.setPen(guide)
+            for fraction in (1.0 / 3.0, 2.0 / 3.0):
+                x = left + crop_rect.width() * fraction
+                y = top + crop_rect.height() * fraction
+                painter.drawLine(QtCore.QPointF(x, top), QtCore.QPointF(x, bottom))
+                painter.drawLine(QtCore.QPointF(left, y), QtCore.QPointF(right, y))
+        # 红色裁剪边线
+        red = QtGui.QPen(QtGui.QColor("#ff4d4d"), 2)
+        painter.setPen(red)
+        painter.drawRect(crop_rect)
+        # 四角手柄
+        painter.setPen(QtCore.Qt.PenStyle.NoPen)
+        painter.setBrush(QtGui.QColor("#ff4d4d"))
+        half = self.HANDLE_SIZE / 2.0
+        for cx, cy in ((left, top), (right, top), (left, bottom), (right, bottom)):
+            painter.drawRect(QtCore.QRectF(cx - half, cy - half, self.HANDLE_SIZE, self.HANDLE_SIZE))
 
 
 class FilePathWidget(QtWidgets.QWidget):
@@ -242,8 +565,16 @@ class ParameterPanel(QtWidgets.QWidget):
     run_requested = QtCore.Signal()
     export_requested = QtCore.Signal()
     geometry_changed = QtCore.Signal()
+    # 连续控件（滑条/可视化裁剪）拖拽手势的开始/结束：MainWindow 据此把整个
+    # 手势折叠为一条撤销记录（begin_undo/end_undo 宏），避免逐 tick 压撤销。
+    gesture_begin = QtCore.Signal()
+    gesture_end = QtCore.Signal()
 
     PREVIEW_SIZE = 200  # 固定预览框边长（1:1），不随预览内容变化
+    # 可视化裁剪模式（crop_overlay=True）下由 CropOverlayWidget 接管的参数名：
+    # 不再生成滑条行，值由 overlay 直接读写（面板侧为百分比、overlay 内为归一化）。
+    CROP_OVERLAY_PARAMS = ("left", "top", "right", "bottom")
+    RESULT_PREVIEW_SIZE = 96  # 裁剪结果缩略图边长（随拖拽实时更新，不依赖运行）
     # 自定义 GIF 播放器（GifPreviewPlayer）的适用范围：带透明索引的小尺寸 GIF。
     # 估算 RGBA 内存 = 帧数 × 宽 × 高 × 4，超过预算或帧数过多时回退 QMovie
     # 流式播放（big.gif 1185 帧 956×488 估算 ≈2.2GB，coalesce ≈8.7s，不可接受）。
@@ -258,26 +589,43 @@ class ParameterPanel(QtWidgets.QWidget):
         "error": ("错误", "#ff6868", (135, 38, 45)),
     }
 
-    def __init__(self, definition: NodeDefinition, parent=None, *, export_enabled: bool = False, scrub_frames: bool = False, export_path_param: str | None = None, preview_1to1: bool = False):
+    def __init__(self, definition: NodeDefinition, parent=None, *, export_enabled: bool = False, scrub_frames: bool = False, export_path_param: str | None = None, preview_1to1: bool = False, crop_overlay: bool = False):
         super().__init__(parent)
         self.definition = definition
         self.widgets: dict[str, QtWidgets.QWidget] = {}
         self._scrub_frames = scrub_frames
         self._preview_1to1 = preview_1to1
+        self._crop_overlay = crop_overlay
         self._frames: list[str] = []
         form = QtWidgets.QFormLayout(self)
         form.setContentsMargins(8, 8, 8, 8)
         for parameter in definition.params:
             if parameter.name == export_path_param:
                 continue  # 该参数行延后到“导出到指定路径”按钮上方
+            if crop_overlay and parameter.name in self.CROP_OVERLAY_PARAMS:
+                continue  # 可视化裁剪：参数由 overlay 控件接管，不生成滑条行
             widget = self.make_parameter_widget(parameter)
             self.widgets[parameter.name] = widget
             form.addRow(parameter.label, widget)
-        self.preview = QtWidgets.QLabel("无预览")
-        self.preview.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        self.preview.setFixedSize(self.PREVIEW_SIZE, self.PREVIEW_SIZE)
-        # self.preview.setStyleSheet("background:#969696;padding:5px;border-radius:3px;")
-        self.preview.setStyleSheet("background:#14161a;border:1px solid #444")
+        if crop_overlay:
+            # 可视化裁剪面板：源图 + 红色裁剪线（可拖拽）+ 结果缩略图 + 数值只读。
+            self.crop_overlay = CropOverlayWidget()
+            self.crop_overlay.values_changed.connect(self._on_crop_overlay_changed)
+            self.crop_overlay.gesture_begin.connect(self.gesture_begin)
+            self.crop_overlay.gesture_end.connect(self.gesture_end)
+            self.result_preview = QtWidgets.QLabel("—")
+            self.result_preview.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+            self.result_preview.setFixedSize(self.RESULT_PREVIEW_SIZE, self.RESULT_PREVIEW_SIZE)
+            self.result_preview.setStyleSheet("background:#14161a;border:1px solid #444;color:#8a9099;")
+            self.crop_readout = QtWidgets.QLabel("左 0% · 上 0% · 右 100% · 下 100%")
+            self.crop_readout.setWordWrap(True)
+            self.crop_readout.setStyleSheet("color:#ff8a8a;")
+        else:
+            self.preview = QtWidgets.QLabel("无预览")
+            self.preview.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+            self.preview.setFixedSize(self.PREVIEW_SIZE, self.PREVIEW_SIZE)
+            # self.preview.setStyleSheet("background:#969696;padding:5px;border-radius:3px;")
+            self.preview.setStyleSheet("background:#14161a;border:1px solid #444")
         if scrub_frames:
             self.frame_slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
             self.frame_slider.setEnabled(False)
@@ -299,7 +647,12 @@ class ParameterPanel(QtWidgets.QWidget):
         actions = QtWidgets.QHBoxLayout()
         actions.addWidget(self.run_button)
         actions.addWidget(self.status)
-        form.addRow(self.preview)
+        if self._crop_overlay:
+            form.addRow(self.crop_overlay)
+            form.addRow("结果", self.result_preview)
+            form.addRow("数值", self.crop_readout)
+        else:
+            form.addRow(self.preview)
         if export_path_param:
             parameter = next(p for p in definition.params if p.name == export_path_param)
             widget = self.make_parameter_widget(parameter)
@@ -399,6 +752,9 @@ class ParameterPanel(QtWidgets.QWidget):
                 float(parameter.minimum), float(parameter.maximum), float(parameter.default), parameter.kind == "int"
             )
             widget.valueChanged.connect(lambda _value: self.changed.emit(self.values()))
+            # 滑条拖拽手势 → 面板手势 → MainWindow 撤销宏折叠（整个拖拽 = 一条撤销）。
+            widget.gesture_begin.connect(self.gesture_begin)
+            widget.gesture_end.connect(self.gesture_end)
             return widget
         widget = QtWidgets.QSpinBox() if parameter.kind == "int" else QtWidgets.QDoubleSpinBox()
         widget.setKeyboardTracking(False)  # 键盘编辑仅在提交时发值（见 SliderSpinBox 注释）
@@ -409,7 +765,11 @@ class ParameterPanel(QtWidgets.QWidget):
     def values(self) -> dict[str, Any]:
         result = {}
         for parameter in self.definition.params:
-            widget = self.widgets[parameter.name]
+            if self._crop_overlay and parameter.name in self.CROP_OVERLAY_PARAMS:
+                continue  # 由 crop_overlay 的归一化值换算为百分比（下方统一处理）
+            widget = self.widgets.get(parameter.name)
+            if widget is None:
+                continue  # 安全兜底（不应发生）
             if isinstance(widget, FilePathWidget):
                 result[parameter.name] = widget.edit.text()
             elif isinstance(widget, QtWidgets.QComboBox):
@@ -418,10 +778,15 @@ class ParameterPanel(QtWidgets.QWidget):
                 result[parameter.name] = widget.isChecked()
             else:
                 result[parameter.name] = widget.value()
+        if self._crop_overlay:
+            for name, value in self.crop_overlay.values().items():
+                result[name] = round(value * 100.0, 2)
         return result
 
     def set_values(self, values: dict[str, Any]) -> None:
         for name, value in values.items():
+            if self._crop_overlay and name in self.CROP_OVERLAY_PARAMS:
+                continue  # 由 crop_overlay 接管（下方统一写入）
             widget = self.widgets.get(name)
             if isinstance(widget, FilePathWidget):
                 widget.edit.setText(str(value))
@@ -431,6 +796,15 @@ class ParameterPanel(QtWidgets.QWidget):
                 widget.setChecked(bool(value))
             elif widget is not None:
                 widget.setValue(value)
+        if self._crop_overlay:
+            overlay_values = {
+                name: float(value) / 100.0
+                for name, value in values.items()
+                if name in self.CROP_OVERLAY_PARAMS
+            }
+            if overlay_values:
+                self.crop_overlay.set_values(overlay_values)
+            self._refresh_crop_ui(self.crop_overlay.values())
 
     def set_status(self, state: str, detail: str = "") -> None:
         text, color, _ = self.STATUS_STYLE[state]
@@ -475,6 +849,13 @@ class ParameterPanel(QtWidgets.QWidget):
         # locked even though a different preview is visible.
         self.release_preview()
         if not path:
+            return
+        if self._crop_overlay:
+            # 可视化裁剪：overlay 显示「未应用本节点裁剪」的源图（由
+            # MainWindow.preview_path_for_node 提供），结果缩略图按当前
+            # 参数实时裁剪源图（拖拽时亦即时更新，不依赖运行）。
+            self.crop_overlay.set_image(path)
+            self._refresh_crop_ui(self.crop_overlay.values())
             return
         if str(path).lower().endswith(".gif"):
             # 带透明的 GIF 走自定义播放器（透明区域与序列预览一致）；其余回退 QMovie。
@@ -562,6 +943,12 @@ class ParameterPanel(QtWidgets.QWidget):
             ))
 
     def release_preview(self) -> None:
+        if self._crop_overlay:
+            # 可视化裁剪：清空 overlay 源图与结果缩略图。
+            self.crop_overlay.set_image(None)
+            self.result_preview.setPixmap(QtGui.QPixmap())
+            self.result_preview.setText("—")
+            return
         player = getattr(self, "_gif_player", None)
         if player is not None:
             player.stop()
@@ -580,6 +967,33 @@ class ParameterPanel(QtWidgets.QWidget):
         self.preview.setPixmap(QtGui.QPixmap())
         self.preview.clear()
         self.preview.setText("无预览")
+
+    # --- 可视化裁剪（crop_overlay）：拖拽回调 / 缩略图 / 数值只读 ---
+
+    def _on_crop_overlay_changed(self, values: dict) -> None:
+        """overlay 拖拽回调：刷新缩略图与数值只读，并按面板惯例发出 changed（百分比）。"""
+        self._refresh_crop_ui(values)
+        self.changed.emit(self.values())
+
+    def _refresh_crop_ui(self, values: dict) -> None:
+        """刷新裁剪节点的结果缩略图与数值只读（不触发 changed，拖拽/程序化共用）。"""
+        self.crop_readout.setText(
+            f"左 {values['left'] * 100:.1f}% · 上 {values['top'] * 100:.1f}% · "
+            f"右 {values['right'] * 100:.1f}% · 下 {values['bottom'] * 100:.1f}%"
+        )
+        pixmap = self.crop_overlay.source_pixmap()
+        if pixmap is None or pixmap.isNull():
+            self.result_preview.setPixmap(QtGui.QPixmap())
+            self.result_preview.setText("—")
+            return
+        rect = CropOverlayWidget.crop_rect(values, pixmap.size())
+        cropped = pixmap.copy(rect)
+        self.result_preview.setPixmap(cropped.scaled(
+            self.RESULT_PREVIEW_SIZE,
+            self.RESULT_PREVIEW_SIZE,
+            QtCore.Qt.AspectRatioMode.KeepAspectRatio,
+            QtCore.Qt.TransformationMode.SmoothTransformation,
+        ))
 
     def _fit_preview_size(self, source_size: QtCore.QSize) -> QtCore.QSize:
         """预览内容适配固定预览框：大于框则按纵横比缩小，否则原尺寸显示。"""

@@ -500,6 +500,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self.panels[node.id] = node.panel
         node.panel.changed.connect(lambda values, n=node: self._params_changed(n, values))
+        node.panel.gesture_begin.connect(lambda n=node: self._param_gesture_begin(n))
+        node.panel.gesture_end.connect(lambda n=node: self._param_gesture_end(n))
         node.panel.run_requested.connect(lambda n=node: self._on_node_run_clicked(n))
         node.panel.export_requested.connect(lambda n=node: self.export_node(n))
 
@@ -542,10 +544,42 @@ class MainWindow(QtWidgets.QMainWindow):
             self._refresh_help()
 
     def _params_changed(self, node, values):
+        gesture = getattr(self, "_param_gesture", None)
+        if gesture is not None and gesture["node"] is node:
+            gesture["dirty"] = True
+            # 延迟开宏：首次真实变化才 begin_undo，确保宏内第一个 PropertyChangedCmd
+            # 的 old_val 是手势前的值；空手势（按下未拖动）根本不产生撤销记录。
+            if gesture["stack"] is None:
+                graph = node.graph
+                if graph is not None:
+                    graph.begin_undo(f"调整 {node.NODE_NAME} 参数")
+                    gesture["stack"] = graph
         node.params = values
-        for name, value in values.items(): node.set_property(name, value)
+        # 只写发生变化的键：减少撤销命令数量（滑条/裁剪拖拽逐 tick 只更新被拖的边）。
+        for name, value in values.items():
+            if node.get_property(name) == value:
+                continue
+            node.set_property(name, value)
         self._mark_dirty(node)
         if self.auto_mode: self._request_auto_run(node)
+
+    # --- 参数手势撤销折叠：滑条/可视化裁剪的整个拖拽 = 一条撤销记录 ---
+    # （连续控件拖拽逐 tick 触发 changed，若每 tick 都压撤销会刷屏撤销栈；
+    #  宏在首次变化时才开启（见 _params_changed），空手势不会有任何撤销记录。）
+
+    def _param_gesture_begin(self, node):
+        if getattr(self, "_param_gesture", None) is not None:
+            return  # 理论上同一时刻只有一个手势，防御性跳过
+        self._param_gesture = {"node": node, "dirty": False, "stack": None}
+
+    def _param_gesture_end(self, node):
+        gesture = getattr(self, "_param_gesture", None)
+        if gesture is None or gesture["node"] is not node:
+            return
+        self._param_gesture = None
+        stack = gesture["stack"]
+        if stack is not None:
+            stack.end_undo()
 
     # --- 顶栏视图/编辑操作（复用 hotkey_functions 的 graph 级功能函数） ---
 
@@ -1026,6 +1060,13 @@ class MainWindow(QtWidgets.QMainWindow):
     def preview_export_path(self, node): return self.backend.for_node(node.id).workspace / "preview.gif"
 
     def preview_path_for_node(self, node):
+        if node.KIND == "crop":
+            # 可视化裁剪：面板 overlay 显示「未应用本节点裁剪」的源图
+            # （上游清单预览，不依赖本节点是否已运行），红框即本节点裁剪
+            # 范围；裁剪结果由面板的结果缩略图按当前参数实时裁剪源图生成。
+            source = self._crop_overlay_source(node)
+            if source is not None:
+                return source
         output = node.preview_output or node.output_data
         if isinstance(output, AnalysisResult):
             path = Path(output.path)
@@ -1045,6 +1086,20 @@ class MainWindow(QtWidgets.QMainWindow):
             if output.preview: return Path(output.preview)
             if output.sources: return Path(output.sources[0])
         if isinstance(output, Path) and output.suffix.lower() == ".gif" and output.exists(): return output
+        return None
+
+    def _crop_overlay_source(self, node):
+        """裁剪节点可视化 overlay 的源图：上游输出清单携带的预览（未应用本节点裁剪）。
+
+        链式裁剪时上游也是裁剪节点，其输出清单的 preview 已是「被上游裁过」的图，
+        与数据级链式预览语义一致（本节点的红框画在上游结果上）。
+        """
+        for input_port in node.input_ports():
+            for output_port in input_port.connected_ports():
+                upstream = output_port.node()
+                data = upstream.preview_output or upstream.output_data
+                if isinstance(data, MediaManifest) and data.preview:
+                    return Path(data.preview)
         return None
 
     def export_gif(self, node):
