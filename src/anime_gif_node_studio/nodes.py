@@ -504,7 +504,7 @@ class SequenceAddNode(SequenceNode):
                 ),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
-                    P("resample", "缩放算法", "choice", "兰索斯", choices=RESAMPLE_CHOICES),
+                    P("resample", "缩放算法", "choice", "Lanczos", choices=RESAMPLE_CHOICES),
                     P("strategy", "缩放策略", "choice", "适合", choices=SCALE_STRATEGY_CHOICES),
                 ),
             ),

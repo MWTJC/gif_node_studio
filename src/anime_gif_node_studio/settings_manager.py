@@ -38,7 +38,7 @@ THEME_CHOICES = (
 )
 
 # 透明背景色（1:1 查看节点的「透明背景」勾选后使用的预览框背景色）
-ALPHA_BG_GREEN = "green"       # 绿幕色
+ALPHA_BG_GREEN = "#00FF00"       # 绿幕色
 ALPHA_BG_MAGENTA = "magenta"   # 品红色
 # 下拉菜单顺序：[绿幕色, 品红色]（(显示文本, 存储值)）
 ALPHA_BG_CHOICES = (

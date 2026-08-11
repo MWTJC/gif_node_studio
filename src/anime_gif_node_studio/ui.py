@@ -651,9 +651,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def _alpha_bg_color(self) -> str:
         """当前设置的透明背景色（CSS 颜色，1:1 查看节点预览框背景）。"""
         return {
-            ALPHA_BG_GREEN: "#00b140",      # 绿幕色
+            ALPHA_BG_GREEN: "#00ff00",      # 绿幕色
             ALPHA_BG_MAGENTA: "#ff00ff",    # 品红色
-        }.get(self.settings.alpha_bg(), "#00b140")
+        }.get(self.settings.alpha_bg(), "#00ff00")
 
     def _apply_alpha_bg_color(self, _value: str | None = None) -> None:
         """把当前设置的透明背景色应用到所有节点的预览框（1:1 查看节点勾选后使用）。"""

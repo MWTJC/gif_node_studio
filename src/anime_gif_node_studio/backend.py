@@ -160,12 +160,12 @@ DITHER_KEYS: dict[str, str] = {
 # ---------------------------------------------------------------------------
 # 缩放算法下拉（中文标签 → 机器键 → PIL Resampling）。兰索斯质量最高，
 # 作为默认（与 PS「存储为 Web 所用格式」的默认双三次同属高质量重采样）。
-RESAMPLE_CHOICES: tuple[str, ...] = ("最近邻", "双线性", "双三次", "兰索斯")
+RESAMPLE_CHOICES: tuple[str, ...] = ("最近邻", "双线性", "双三次", "Lanczos")
 RESAMPLE_KEYS: dict[str, str] = {
     "最近邻": "nearest",
     "双线性": "bilinear",
     "双三次": "bicubic",
-    "兰索斯": "lanczos",
+    "Lanczos": "lanczos",
 }
 RESAMPLE_MAP: dict[str, Image.Resampling] = {
     "nearest": Image.Resampling.NEAREST,
