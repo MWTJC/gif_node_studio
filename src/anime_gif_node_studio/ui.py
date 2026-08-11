@@ -16,6 +16,8 @@ from .node_base import NodeDefinition, ParameterPanel, PortType, SliderSpinBox, 
 from .nodes import NODE_CLASSES, NodeCategory, node_class_by_kind, node_definitions, node_help_by_kind
 from .paths import app_root_dir
 from .settings_manager import (
+    ALPHA_BG_GREEN,
+    ALPHA_BG_MAGENTA,
     SettingsDialog,
     SettingsManager,
     apply_color_scheme,
@@ -504,6 +506,8 @@ class MainWindow(QtWidgets.QMainWindow):
         node.panel.gesture_end.connect(lambda n=node: self._param_gesture_end(n))
         node.panel.run_requested.connect(lambda n=node: self._on_node_run_clicked(n))
         node.panel.export_requested.connect(lambda n=node: self.export_node(n))
+        # 注入透明背景色（1:1 查看节点「透明背景」勾选后使用；其余节点无该参数则无效果）。
+        node.panel.set_preview_bg_color(self._alpha_bg_color())
 
     def _on_selected(self, node):
         self._selected_node = node if isinstance(node, StudioNode) else None
@@ -640,7 +644,23 @@ class MainWindow(QtWidgets.QMainWindow):
         dialog = SettingsDialog(self.settings, parent=self)
         # 「重置设置」后重新应用连线/网格样式（主题已由对话框即时应用）。
         dialog.reset_requested.connect(self._apply_view_settings)
+        # 透明背景色变更 → 应用到所有 1:1 查看节点面板（刷新预览框背景）。
+        dialog.alpha_bg_changed.connect(self._apply_alpha_bg_color)
         dialog.exec()
+
+    def _alpha_bg_color(self) -> str:
+        """当前设置的透明背景色（CSS 颜色，1:1 查看节点预览框背景）。"""
+        return {
+            ALPHA_BG_GREEN: "#00b140",      # 绿幕色
+            ALPHA_BG_MAGENTA: "#ff00ff",    # 品红色
+        }.get(self.settings.alpha_bg(), "#00b140")
+
+    def _apply_alpha_bg_color(self, _value: str | None = None) -> None:
+        """把当前设置的透明背景色应用到所有节点的预览框（1:1 查看节点勾选后使用）。"""
+        color = self._alpha_bg_color()
+        for node in self.graph.all_nodes():
+            if isinstance(node, StudioNode):
+                node.panel.set_preview_bg_color(color)
 
     def _apply_view_settings(self):
         """把设置中的连线样式/背景网格应用到画布（启动与重置设置时调用）。"""
@@ -835,10 +855,10 @@ class MainWindow(QtWidgets.QMainWindow):
             plan = self._execution_plan(order)
         except ValueError as exc:
             self.statusBar().showMessage(f"无法运行：{exc}")
-            if self.auto_mode:
-                # 计划校验失败（如端口类型不符）同样视为报错，自动关闭自动模式。
-                self.auto_action.setChecked(False)
-            QtWidgets.QMessageBox.critical(self, "无法运行", str(exc))
+            if not self.auto_mode:
+                # 手动运行时计划校验失败（如端口类型不符）弹窗提示；
+                # 自动模式下不弹窗、不关闭自动模式（改善用户注意力体验）。
+                QtWidgets.QMessageBox.critical(self, "无法运行", str(exc))
             return
         if clear_preview:
             # 手动点击运行时先清空预览框，避免旧结果在执行期间残留。
@@ -857,7 +877,14 @@ class MainWindow(QtWidgets.QMainWindow):
             params = dict(current.params)
             upstream = []
             for input_port in current.input_ports():
-                for output_port in input_port.connected_ports():
+                connected = list(input_port.connected_ports())
+                if not connected:
+                    # 未连接的输入端口生成占位条目：多输入节点（如 RGBA 通道合并
+                    # 的透明度通道可空）必须能区分「未连接」与「连接了空值」——
+                    # 占位条目在 _execute_step 里解析为 None 输入。
+                    upstream.append(("none", None, ""))
+                    continue
+                for output_port in connected:
                     mismatch = self._connection_type_mismatch(input_port, output_port)
                     if mismatch is not None:
                         raise ValueError(mismatch)
@@ -910,6 +937,10 @@ class MainWindow(QtWidgets.QMainWindow):
         inputs = []
         for entry in upstream:
             source_kind, value, port_name = entry
+            if source_kind == "none":
+                # 未连接的输入端口占位：解析为 None（多输入节点据此判断可空输入）。
+                inputs.append(None)
+                continue
             result = produced[value] if source_kind == "planned" else value
             if isinstance(result, MultiOutput) and port_name:
                 # 多输出节点（RGBA 通道分离）：按上游输出端口名取出对应通道。
@@ -1034,12 +1065,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.stop_action.setEnabled(False)
         self._hide_progress()
         if self.auto_mode:
-            # 自动模式下遇节点报错自动关闭自动模式，避免错误状态下的连续重算。
-            self.auto_action.setChecked(False)
-            self.statusBar().showMessage(f"运行失败，自动模式已关闭：{message}")
+            # 自动模式下遇节点报错：不弹窗警告、不关闭自动模式（改善用户注意力
+            # 体验）——错误由底部状态栏显示即可；节点面板已标记为 error。
+            self.statusBar().showMessage(f"运行失败：{message}")
         else:
             self.statusBar().showMessage(f"运行失败：{message}")
-        QtWidgets.QMessageBox.critical(self, "节点运行失败", message)
+            QtWidgets.QMessageBox.critical(self, "节点运行失败", message)
 
     def _feed_sequence_frames(self, panel, result) -> None:
         """把可逐帧查看的帧路径喂给面板滑条。

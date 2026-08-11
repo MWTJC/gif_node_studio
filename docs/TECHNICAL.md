@@ -1,7 +1,7 @@
 # Anime GIF Node Studio — 技术说明与复盘文档
 
 > 本文档面向后续开发/复盘：记录当前架构、设计决策、关键修正及其动机、已知限制与改进方向。
-> 最后更新：新增「序列相加 / RGBA 通道分离」节点、序列往复改为序列倒带、图片1:1分辨率查看支持滑条逐帧查看序列；修复 Qt QMovie 忽略 GIF 透明色索引导致的预览透明区域显示为黑色/白色的缺陷（详见 §10 第 46–48 条）。
+> 最后更新：新增「RGBA 通道合并」节点（与通道分离互逆，透明度可空）；图片1:1分辨率查看新增「透明背景」勾选框（绿幕/品红，设置中可选）；自动模式遇节点报错不再弹窗、不再关闭自动模式（报错由底部状态栏显示）（详见 §10 第 50 条）。
 
 ---
 
@@ -60,7 +60,7 @@
 
 ### 3.3 注册表与目录派生
 
-- 唯一有序注册表：`NODE_CLASSES`（当前 22 个具体类）。
+- 唯一有序注册表：`NODE_CLASSES`（当前 25 个具体类）。
 - 由于声明只在实例上，目录按 `TestModuleLib.get_all_test()` 的方式**实例化每个类一次**并记忆化
   （`_definitions_by_class()`），再派生：
   - `node_definitions()` — 目录（类别分组、按钮标题）；
@@ -286,10 +286,10 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
      不阻塞 UI，且计入该步骤「上次运行耗时」。
 4. 脏传播：参数/连线变化 → 下游全部 `dirty`；`run_to` 只跑脏祖先；`run_from` 跑脏链路。
    - **手动运行**（节点面板 ▶ 按钮）：`run_to(node, clear_preview=True)`，提交前先清空执行链上各节点预览框；
-   - **自动模式**（工具栏「自动」）：仅执行到**用户当前调整的节点**为止（不再联动下游）；全局限频每秒最多 3 次（挂起队列 + 单次 QTimer）；节点报错时自动关闭自动模式并清空挂起请求；
+   - **自动模式**（工具栏「自动」）：仅执行到**用户当前调整的节点**为止（不再联动下游）；全局限频每秒最多 3 次（挂起队列 + 单次 QTimer）；**节点报错时不弹窗警告、不关闭自动模式**——错误由底部状态栏显示，节点面板标记 error（用户需求，§10 第 50 条）；
    - **手动启用自动模式时**：立即把全部脏节点的链末端排队执行（启动即开始自动运行）；
    - **删除已连接节点时**：执行链中任何脏节点声明了输入端口却无连线则跳过本次自动运行（不报「节点无输入」），重新连线后自动恢复。
-5. 失败：`failed` 信号 + 状态置 `error`；不清除上次成功产物；自动模式下报错自动关闭自动模式。
+5. 失败：`failed` 信号 + 状态置 `error`；不清除上次成功产物；自动模式下报错不弹窗、不关闭自动模式（报错由底部状态栏显示），手动运行仍弹窗（§10 第 50 条）。
 6. **重跑清理旧缓存**：节点由脏状态重新运行时，`_execute_step` 在执行前快照该节点工作区顶层条目
    （`backend.snapshot_workspace`），执行成功后删除快照中的旧产物（`backend.clear_previous_run`，
    尽力而为、删除失败不中断运行），仅保留被本次运行原地覆盖的固定文件（gif_export 的 `preview.gif`）；
@@ -689,10 +689,13 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
         时按设置恢复画布（默认曲线连线 + 网格线背景）；
       * **设置对话框** `SettingsDialog`：固定尺寸（440×340）、模态，QTabWidget
         切换「设置」/「关于」页；「设置」页含颜色主题下拉
-        [浅色, 深色, 跟随系统]（变更即时应用并保存）与「重置设置」按钮；
+        [浅色, 深色, 跟随系统]（变更即时应用并保存）、**透明背景色下拉
+        [绿幕色, 品红色]**（`view/alpha_bg`，默认绿幕，变更即时保存并发出
+        `alpha_bg_changed` 信号由主窗口应用到 1:1 查看节点面板，§10 第 50 条）
+        与「重置设置」按钮；
         「关于」页显示程序名/版本/简介/技术栈/设置文件路径；
       * **重置设置**：恢复默认 = **深色主题 + 网格线背景（lines）+ 曲线连线
-        （curved）**，同步下拉框、即时应用主题，并发出 `reset_requested` 信号
+        （curved）+ 绿幕透明背景**，同步下拉框、即时应用主题，并发出 `reset_requested` 信号
         由主窗口 `_apply_view_settings` 重应用连线/网格。
       顶栏新增「设置」按钮（`settings_action`）→ `open_settings()`。
     - 测试：新增 `tests/test_settings.py`（14 项：默认值/文件落盘/读写往返/非法值
@@ -849,6 +852,47 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
     用三参 `drawPixmap(fitted, pixmap, QRectF(pixmap.rect()))`，并加
     `test_overlay_paint_event_renders_image_and_red_lines`（`widget.grab()` 触发
     真实 paintEvent，断言图像区/红框边像素）防回归。
+50. **RGBA 通道合并 + 1:1 查看透明背景 + 自动模式报错不弹窗**（用户需求，2026-08）：
+    - **RGBA 通道合并节点**（`channel_merge`，一般处理，序列→序列）：
+      `ChannelMergeNode` 四输入（红通道/绿通道/蓝通道/透明度通道，全部 SEQUENCE）
+      一输出（序列图片），与 `channel_split` **互逆**——`backend.merge_channels`
+      逐帧取各输入的灰度值（`convert("L")`）作为对应通道值合成 RGBA，
+      split→merge 往返像素级还原（含半透明像素）；帧滑条预览。
+      - **透明度通道可空**：未连接（None）时按**不透明**处理（alpha=255），
+        由执行计划**未连接端口占位**保证位置正确（见下）；
+      - **数值防呆**：红/绿/蓝任一未连接或为空序列、各通道序列**长度不一致**
+        （用户需求核心校验）、各通道帧**尺寸不一致**均抛清晰中文错误。
+    - **执行计划未连接端口占位**（架构增强，配合合并节点的可空输入）：
+      `ui._execution_plan` 遍历输入端口时对**未连接端口生成占位条目**
+      `("none", None, "")`（此前只收集已连接端口，多输入节点无法区分
+      「未连接」与「连接了空值」，位置也会因跳过的端口错位）；
+      `_execute_step` 把占位解析为 `None` 输入。单输入节点行为不变
+      （无连接 → inputs=[None] → 仍报「节点无输入」）；序列相加的
+      「需要连接两个输入序列」校验语义不变（未连接端口为 None）。
+    - **图片1:1分辨率查看「透明背景」勾选框**（用户需求，2026-08）：
+      `ResolutionViewNode` 新增 `transparent_bg`（bool，默认 False）参数；
+      `ParameterPanel(..., preview_bg_param="transparent_bg")`——该勾选框为
+      **纯显示选项**：`make_parameter_widget` 的 bool 分支对 `preview_bg_param`
+      命中的参数只连接 `_refresh_preview_bg`（刷新预览框背景色），**不触发
+      changed/运行**；`set_values` 末尾统一刷新（预设/克隆恢复背景）。
+      - 背景色由**设置管理器**定义：新增 `view/alpha_bg`（`green` 绿幕 /
+        `magenta` 品红，默认绿幕 `#00b140`），`SettingsDialog` 设置页新增
+        「透明背景色」下拉（即时保存 + `alpha_bg_changed` 信号）；
+        `MainWindow._bind_node` 按设置注入 `panel.set_preview_bg_color(...)`，
+        `_apply_alpha_bg_color` 在设置变更/重置后应用到全部节点面板。
+      - 效果：勾选后预览框透明像素直接透出绿幕/品红背景，便于检查序列
+        透明通道（静态图、GIF 播放、滑条逐帧均生效）。
+    - **自动模式报错不再弹窗/不关闭自动模式**（用户需求，2026-08）：
+      `_run_failed` 与 `run_to` 的计划校验 except 分支在 `self.auto_mode`
+      开启时不再 `QMessageBox.critical`、不再 `auto_action.setChecked(False)`——
+      错误由**底部状态栏**显示（「运行失败：…」），节点面板标记 error；
+      **手动运行**（自动模式关闭）仍弹窗。自动模式保持开启后，用户修正
+      参数/连线可继续自动重算（`test_auto_mode_error_then_recovers`）。
+    - 测试：`tests/test_channel_merge_and_transparent_bg.py` 19 项
+      （节点注册/往返还原/透明度空=不透明/位置占位/长度不等/缺必填/空序列/
+      尺寸不一致 raise/全链路透明度可空；1:1 透明背景参数与勾选刷新/
+      纯显示不触发运行/设置默认与往返/对话框下拉/MainWindow 注入与变更；
+      自动模式报错不弹窗且保持开启/手动仍弹窗/报错后修正可恢复）。
 ---
 
 ## 11. 已知限制与改进方向
@@ -874,7 +918,8 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 9. **测试现状**：`tests/test_nodes_refactor.py` 55 项 + `tests/test_stop_and_preview.py` 6 项
    + `tests/test_logging_and_cache.py` 3 项 + `tests/test_backdrop.py` 8 项
    + `tests/test_status_bar.py` 4 项 + `tests/test_png_export.py` 5 项
-   + `tests/test_settings.py` 14 项 + `tests/test_crop_overlay.py` 19 项（共 **139 项**：原有 120 + 新增 19 项可视化裁剪）
+   + `tests/test_settings.py` 14 项 + `tests/test_crop_overlay.py` 19 项
+   + `tests/test_channel_merge_and_transparent_bg.py` 19 项（共 **158 项**：原有 139 + 新增 19 项通道合并/透明背景/自动模式报错）
    （offscreen，`QT_QPA_PLATFORM=offscreen`），
    覆盖目录/构造/预设往返/标题宽度/widget 居中/首帧预览/裁剪合成/截取合成（同模式与**跨模式串行叠加**）/抽帧（整数与小数比值）/序列产物无帧率字段/
    GIF 解包 alpha/GIF 快速探测/截取起始帧预览/重跑清缓存/GIF 合成导出全链路/日志与缓存目录/背景框（节点库按钮、覆盖选中节点、无选中居中、双击改名、撤销删除、删除不影响框内节点、预设往返）/
@@ -889,7 +934,11 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
    GIF 解包原始 RGBA 字节直取（去掉 wand PNG→PIL 双重编码，主循环提速 ~26x，
    像素与 PNG blob 路径一致）/
    设置管理器（QSettings 默认值与文件落盘、读写往返、非法值回退、重置；apply_theme 读设置；
-   MainWindow 启动恢复连线/网格、工具栏切换自动保存；设置对话框固定尺寸/两页/主题下拉/重置信号）；
+   MainWindow 启动恢复连线/网格、工具栏切换自动保存；设置对话框固定尺寸/两页/主题下拉/重置信号）/
+   RGBA 通道合并（注册/分离往返像素还原/透明度空=不透明/位置占位/长度不等/缺必填/空序列/尺寸不一致/
+   全链路透明度可空）/
+   1:1 查看透明背景（勾选刷新绿幕/品红、纯显示不触发运行、设置默认与往返、对话框下拉、MainWindow 注入）/
+   自动模式报错不弹窗且保持开启、手动仍弹窗、报错后修正可恢复；
    视频链路在开发期用 PyAV 现场生成 mp4 验证过（未固化为测试文件）；GIF 链路依赖本机 ImageMagick。
    注意：Hermes 环境的 `PYTHONPATH` 会把 hermes-agent venv 注入 sys.path（PIL 等被遮蔽），
    测试若出现 wand 原生崩溃/异常，先确认 `sys.path` 中无 `hermes-agent` 条目。
@@ -1040,9 +1089,9 @@ uv run nuitka .\src\anime_gif_node_studio
 
 ---
 
-## 附录：节点清单（24 个，`NODE_CLASSES` 顺序）
+## 附录：节点清单（25 个，`NODE_CLASSES` 顺序）
 
-> 节点库除下列 24 个节点外，另有「背景」分组的**背景框**按钮（NodeGraphQt
+> 节点库除下列 25 个节点外，另有「背景」分组的**背景框**按钮（NodeGraphQt
 > `BackdropNode`，`kind="backdrop"`）——它不是 StudioNode，不进 `NODE_CLASSES`，
 > 无端口/参数/执行，仅作画布分组框；详见 §10 第 31 条。
 
@@ -1069,8 +1118,9 @@ uv run nuitka .\src\anime_gif_node_studio
 | `dither` | `DitherNode` | 一般处理 | 序列→序列 | 颜色深度节点（PS「存储为 Web 所用格式」式，不实现「可选择」）：降低颜色深度算法（可感知(自适应)/随样性(感知)/受限(Web)/灰度/黑白/Windows/Mac OS）+ 仿色算法（扩散/无仿色/图案/杂色）+ 颜色数 + 图案阈值图/均匀色阶；互斥控件置灰（颜色数仅可感知/随样性/灰度可用，阈值图/均匀色阶仅图案时可用）；黑白输出只有纯黑/纯白；Windows/Mac OS 走 data/palettes/ 系统色板 PNG（可替换）；帧滑条预览 |
 | `sampling` | `SamplingNode` | 序列处理 | 序列→序列 | 抽帧：定义帧速/输出帧速（int，纯数值框，由用户输入）按比值抽帧（间隔=定义/输出，目标帧驱动，如 30→12 取源 0、2、5、8…）；输出 ≥ 定义时不抽帧；帧滑条预览 |
 | `channel_split` | `ChannelSplitNode` | 一般处理 | 序列→红/绿/蓝/透明度四个序列 | RGBA 通道分离：四通道均以灰度图输出（R==G==B、不透明），透明度通道灰度值=原 alpha；多输出端口按端口名解析；帧滑条预览（首个通道） |
+| `channel_merge` | `ChannelMergeNode` | 一般处理 | 红/绿/蓝/透明度四序列→序列 | RGBA 通道合并（与通道分离互逆）：每路输入取灰度值作为对应通道值，透明度通道未连接按不透明处理（alpha=255）；各通道长度/尺寸不一致、必填通道缺失或为空均报清晰中文错误；帧滑条预览 |
 | `png_export` | `PngExportNode` | 输出 | 序列→ | 运行写缓存 preview_frames/；「导出…」弹框保存（默认前缀 sequence_，命名 sequence_0001.png…） |
 | `palette_view` | `PaletteViewNode` | 分析 | 清单/序列→（无输出） | gif调色板查看：GIF 读颜色表条目（与元数据一致）、序列统计像素；>256 色报错不支持；禁视频 |
-| `res1to1_view` | `ResolutionViewNode` | 分析 | 清单/序列→（无输出） | 图片1:1分辨率查看：完全按素材原始尺寸显示（不缩放不裁剪）；序列可滑条逐帧查看，GIF 直接播放动画（透明 GIF 走自定义播放器），框 = 素材像素尺寸 |
+| `res1to1_view` | `ResolutionViewNode` | 分析 | 清单/序列→（无输出） | 图片1:1分辨率查看：完全按素材原始尺寸显示（不缩放不裁剪）；序列可滑条逐帧查看，GIF 直接播放动画（透明 GIF 走自定义播放器），框 = 素材像素尺寸；「透明背景」勾选后预览框改用绿幕/品红色（设置中可选，默认绿幕）便于观察透明通道 |
 
 端口约定：`格式化清单`（MANIFEST，橙色）与 `序列图片`（SEQUENCE，蓝色）。连线时按端口类型校验：不同类型端口拒绝连接并提示「非法连接：端口类型不符」；执行时同样校验，报错原因明确为端口类型不符。

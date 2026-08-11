@@ -37,6 +37,15 @@ THEME_CHOICES = (
     ("跟随系统", THEME_SYSTEM),
 )
 
+# 透明背景色（1:1 查看节点的「透明背景」勾选后使用的预览框背景色）
+ALPHA_BG_GREEN = "green"       # 绿幕色
+ALPHA_BG_MAGENTA = "magenta"   # 品红色
+# 下拉菜单顺序：[绿幕色, 品红色]（(显示文本, 存储值)）
+ALPHA_BG_CHOICES = (
+    ("绿幕色", ALPHA_BG_GREEN),
+    ("品红色", ALPHA_BG_MAGENTA),
+)
+
 
 class SettingsManager:
     """QSettings 驱动的设置管理器；设置文件为软件根目录 settings.ini。"""
@@ -95,13 +104,27 @@ class SettingsManager:
     def set_grid_mode(self, mode: int) -> None:
         self.set("view/grid_mode", int(mode))
 
+    # --- 透明背景色（1:1 查看节点「透明背景」勾选后的预览框背景色） ---
+
+    def alpha_bg(self) -> str:
+        value = self.get("view/alpha_bg", ALPHA_BG_GREEN)
+        if value not in (ALPHA_BG_GREEN, ALPHA_BG_MAGENTA):
+            return ALPHA_BG_GREEN
+        return value
+
+    def set_alpha_bg(self, value: str) -> None:
+        if value not in (ALPHA_BG_GREEN, ALPHA_BG_MAGENTA):
+            raise ValueError(f"未知透明背景色：{value}")
+        self.set("view/alpha_bg", value)
+
     # --- 重置 ---
 
     def reset(self) -> None:
-        """恢复默认设置：深色主题、网格线背景、曲线连线样式。"""
+        """恢复默认设置：深色主题、网格线背景、曲线连线样式、绿幕透明背景。"""
         self.set_theme(self.DEFAULT_THEME)
         self.set_pipe_style(self.DEFAULT_PIPE_STYLE)
         self.set_grid_mode(self.DEFAULT_GRID_MODE)
+        self.set_alpha_bg(ALPHA_BG_GREEN)
 
 
 # ---------------------------------------------------------------------------
@@ -162,6 +185,9 @@ class SettingsDialog(QtWidgets.QDialog):
     """
 
     reset_requested = QtCore.Signal()
+    # 透明背景色变更（str：green / magenta）——主窗口据此把新颜色应用到
+    # 所有「图片1:1分辨率查看」节点的预览框背景。
+    alpha_bg_changed = QtCore.Signal(str)
 
     DIALOG_WIDTH = 440
     DIALOG_HEIGHT = 340
@@ -190,6 +216,20 @@ class SettingsDialog(QtWidgets.QDialog):
         self.theme_combo.setCurrentIndex(index)
         self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
         form.addRow("颜色主题", self.theme_combo)
+
+        self.alpha_bg_combo = QtWidgets.QComboBox()
+        for label, key in ALPHA_BG_CHOICES:
+            self.alpha_bg_combo.addItem(label, key)
+        index = self.alpha_bg_combo.findData(settings.alpha_bg())
+        if index < 0:
+            index = self.alpha_bg_combo.findData(ALPHA_BG_GREEN)
+        self.alpha_bg_combo.setCurrentIndex(index)
+        self.alpha_bg_combo.currentIndexChanged.connect(self._on_alpha_bg_changed)
+        alpha_hint = QtWidgets.QLabel("「图片1:1分辨率查看」节点勾选「透明背景」后，预览框使用该颜色（默认绿幕色）。")
+        alpha_hint.setWordWrap(True)
+        alpha_hint.setStyleSheet("color:#909090;")
+        form.addRow("透明背景色", self.alpha_bg_combo)
+        form.addRow(alpha_hint)
 
         hint = QtWidgets.QLabel("「连线样式」「背景网格」由工具栏按钮切换，变更后自动保存到设置。")
         hint.setWordWrap(True)
@@ -270,12 +310,22 @@ class SettingsDialog(QtWidgets.QDialog):
         self.settings.set_theme(theme)
         self._apply_theme(theme)
 
+    def _on_alpha_bg_changed(self, _index: int) -> None:
+        """透明背景色变更：立即保存，并把新颜色应用到所有 1:1 查看节点面板。"""
+        value = self.alpha_bg_combo.currentData()
+        self.settings.set_alpha_bg(value)
+        self.alpha_bg_changed.emit(value)
+
     def _on_reset(self) -> None:
         self.settings.reset()
         index = self.theme_combo.findData(self.settings.theme())
         self.theme_combo.setCurrentIndex(index)
         # 主题未变化时 currentIndexChanged 不触发，仍需显式应用一次。
         self._apply_theme(self.settings.theme())
+        alpha_index = self.alpha_bg_combo.findData(self.settings.alpha_bg())
+        self.alpha_bg_combo.setCurrentIndex(alpha_index)
+        if self.settings.alpha_bg() != self.alpha_bg_combo.currentData():
+            self.alpha_bg_changed.emit(self.settings.alpha_bg())
         self.reset_requested.emit()
 
     @staticmethod

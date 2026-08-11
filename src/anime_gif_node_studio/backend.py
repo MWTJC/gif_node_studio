@@ -854,6 +854,64 @@ class MediaBackend:
             for name in ("red", "green", "blue", "alpha")
         )
 
+    def merge_channels(
+        self,
+        red: SequenceArtifact | None,
+        green: SequenceArtifact | None,
+        blue: SequenceArtifact | None,
+        alpha: SequenceArtifact | None,
+    ) -> SequenceArtifact:
+        """RGBA 通道合并（四路灰度序列 → 一个 RGBA 序列，与 split_channels 互逆）。
+
+        - 每个输入帧取**灰度值**（``convert(\"L\")``）作为对应通道值——通道分离
+          节点输出的正是 R==G==B 的灰度图（值即原通道值），因此 split→merge
+          往返可像素级还原；普通彩色输入则取其亮度作为该通道值；
+        - ``alpha`` 为 ``None``（未连接/占位）时按**不透明**处理（alpha=255）；
+        - 红/绿/蓝三个必填通道未连接或为空 → 抛清晰中文错误；
+        - 各通道序列**长度不一致** → raise（用户需求）；
+        - 各通道帧**尺寸不一致** → raise（``Image.merge`` 要求各通道同尺寸，
+          主动校验避免模糊的底层错误）。
+        """
+        channels = [("红通道", red), ("绿通道", green), ("蓝通道", blue), ("透明度通道", alpha)]
+        for name, artifact in channels[:3]:
+            if artifact is None:
+                raise ValueError(f"RGBA 通道合并：{name}未连接")
+            if not artifact.frames:
+                raise ValueError(f"RGBA 通道合并：{name}为空序列")
+        lengths = {
+            name: len(artifact.frames) for name, artifact in channels if artifact is not None
+        }
+        if len(set(lengths.values())) != 1:
+            detail = "、".join(f"{name}={count}" for name, count in lengths.items())
+            raise ValueError(f"RGBA 通道合并：各通道序列长度不一致（{detail}）")
+        total = lengths["红通道"]
+        sizes: dict[str, tuple[int, int]] = {}
+        for name, artifact in channels:
+            if artifact is None:
+                continue
+            with Image.open(artifact.frames[0]) as image:
+                sizes[name] = image.size
+        if len(set(sizes.values())) != 1:
+            detail = "、".join(f"{name}={w}×{h}" for name, (w, h) in sizes.items())
+            raise ValueError(f"RGBA 通道合并：各通道帧尺寸不一致（{detail}）")
+        width, height = sizes["红通道"]
+        output = self._job_dir("merge")
+
+        def process(index: int) -> Image.Image:
+            images: list[Image.Image] = []
+            for name, artifact in channels:
+                if artifact is None:
+                    continue
+                with Image.open(artifact.frames[index]) as image:
+                    images.append(image.convert("L"))
+            if alpha is None:
+                # 透明度通道未连接 → 按不透明处理（alpha=255）。
+                images.append(Image.new("L", (width, height), 255))
+            return Image.merge("RGBA", images)
+
+        paths = self._parallel_pil_export(total, output, "RGBA 通道合并", process)
+        return SequenceArtifact(paths, width, height, True, str(output))
+
     def sample_frames(
         self, artifact: SequenceArtifact, in_fps: int, out_fps: int
     ) -> SequenceArtifact:

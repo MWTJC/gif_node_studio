@@ -589,13 +589,17 @@ class ParameterPanel(QtWidgets.QWidget):
         "error": ("错误", "#ff6868", (135, 38, 45)),
     }
 
-    def __init__(self, definition: NodeDefinition, parent=None, *, export_enabled: bool = False, scrub_frames: bool = False, export_path_param: str | None = None, preview_1to1: bool = False, crop_overlay: bool = False):
+    def __init__(self, definition: NodeDefinition, parent=None, *, export_enabled: bool = False, scrub_frames: bool = False, export_path_param: str | None = None, preview_1to1: bool = False, crop_overlay: bool = False, preview_bg_param: str | None = None):
         super().__init__(parent)
         self.definition = definition
         self.widgets: dict[str, QtWidgets.QWidget] = {}
         self._scrub_frames = scrub_frames
         self._preview_1to1 = preview_1to1
         self._crop_overlay = crop_overlay
+        # 透明背景显示选项（如 1:1 查看节点的「透明背景」勾选框）：参数名
+        # 对应的 bool 控件变化时只刷新预览框背景色，不触发运行。
+        self._preview_bg_param = preview_bg_param
+        self._preview_bg_color = "#00b140"  # 默认绿幕色（由 MainWindow 按设置注入）
         self._frames: list[str] = []
         form = QtWidgets.QFormLayout(self)
         form.setContentsMargins(8, 8, 8, 8)
@@ -732,7 +736,11 @@ class ParameterPanel(QtWidgets.QWidget):
         if parameter.kind == "bool":
             widget = QtWidgets.QCheckBox()
             widget.setChecked(bool(parameter.default))
-            widget.toggled.connect(lambda _value: self.changed.emit(self.values()))
+            if parameter.name == self._preview_bg_param:
+                # 透明背景显示选项：只刷新预览框背景色，不触发 changed/运行。
+                widget.toggled.connect(lambda _value: self._refresh_preview_bg())
+            else:
+                widget.toggled.connect(lambda _value: self.changed.emit(self.values()))
             return widget
         if parameter.widget == "spin":
             # 仅数值框（无滑条）：用于截取节点的“持续秒数/帧数”等数值输入。
@@ -805,6 +813,29 @@ class ParameterPanel(QtWidgets.QWidget):
             if overlay_values:
                 self.crop_overlay.set_values(overlay_values)
             self._refresh_crop_ui(self.crop_overlay.values())
+        self._refresh_preview_bg()
+
+    def set_preview_bg_color(self, color: str) -> None:
+        """注入透明背景色（绿幕/品红，来自设置管理器）；刷新当前预览框背景。"""
+        self._preview_bg_color = color
+        self._refresh_preview_bg()
+
+    def _refresh_preview_bg(self) -> None:
+        """按透明背景勾选状态刷新预览框背景色（纯显示选项，不触发运行）。
+
+        - 勾选：预览框背景使用注入的透明背景色（绿幕/品红，默认绿幕色），
+          便于观察序列的透明通道（透明像素直接透出背景色）；
+        - 未勾选：恢复默认深色背景。
+        """
+        if not self._preview_bg_param or self._crop_overlay:
+            return
+        enabled = bool(self.values().get(self._preview_bg_param))
+        if enabled:
+            self.preview.setStyleSheet(
+                f"background:{self._preview_bg_color};border:1px solid #444"
+            )
+        else:
+            self.preview.setStyleSheet("background:#14161a;border:1px solid #444")
 
     def set_status(self, state: str, detail: str = "") -> None:
         text, color, _ = self.STATUS_STYLE[state]

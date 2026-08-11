@@ -742,6 +742,44 @@ class ChannelSplitNode(SequenceNode):
         })
 
 
+class ChannelMergeNode(SequenceNode):
+    """RGBA 通道合并：红/绿/蓝/透明度四路序列 → 一个 RGBA 序列（与通道分离互逆）。"""
+
+    NODE_NAME = "RGBA通道合并"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "channel_merge", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(
+                    PortDefinition("红通道", PortType.SEQUENCE),
+                    PortDefinition("绿通道", PortType.SEQUENCE),
+                    PortDefinition("蓝通道", PortType.SEQUENCE),
+                    PortDefinition("透明度通道", PortType.SEQUENCE),
+                ),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+            ),
+            help=(
+                "输入图片序列红/绿/蓝/透明度通道\n"
+                "把四路通道序列合并为一个 RGBA 序列：每路输入取灰度值作为对应通道值\n"
+                "（与「RGBA通道分离」互逆，split→merge 往返像素级还原）。\n"
+                "透明度通道未连接时按不透明处理（alpha=255）；\n"
+                "各通道序列长度必须一致，否则运行报错。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与格式化/通道分离节点一致：可拖动滑条逐帧预览合并结果。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        # 输入按端口定义顺序占位（未连接为 None）：红/绿/蓝/透明度。
+        red, green, blue, alpha = (inputs + [None] * 4)[:4]
+        return backend.merge_channels(red, green, blue, alpha)
+
+
 class PaletteViewNode(StudioNode):
     """gif调色板查看：分析类节点，可接清单或序列，无输出。"""
 
@@ -786,17 +824,24 @@ class ResolutionViewNode(StudioNode):
                     PortDefinition("格式化清单", PortType.MANIFEST),
                     PortDefinition("序列图片", PortType.SEQUENCE),
                 ),
+                params=(P("transparent_bg", "透明背景", "bool", False),),
             ),
             help=(
                 "输入图片序列/格式化清单\n"
                 "完全按素材原始像素尺寸 1:1 显示，不缩放、不裁剪。\n"
-                "序列输入可拖动滑条逐帧查看全部帧（GIF 清单直接播放动画，视频清单仅显示首帧）。"
+                "序列输入可拖动滑条逐帧查看全部帧（GIF 清单直接播放动画，视频清单仅显示首帧）。\n"
+                "勾选「透明背景」后预览框改用绿幕/品红色背景（颜色在「设置」中可选，默认绿幕色），\n"
+                "便于观察序列的透明通道（透明像素直接透出背景色）。"
             ),
         )
 
     def create_panel(self):
-        # 序列输入可逐帧滑条查看；GIF 清单走 QMovie 播放；预览框 1:1 不缩放。
-        return ParameterPanel(self.definition, scrub_frames=True, preview_1to1=True)
+        # 序列输入可逐帧滑条查看；GIF 清单走 QMovie 播放；预览框 1:1 不缩放；
+        # 「透明背景」勾选框为纯显示选项（只刷新预览框背景色，不触发运行）。
+        return ParameterPanel(
+            self.definition, scrub_frames=True, preview_1to1=True,
+            preview_bg_param="transparent_bg",
+        )
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -884,6 +929,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     DitherNode,
     SamplingNode,
     ChannelSplitNode,
+    ChannelMergeNode,
     PngExportNode,
     PaletteViewNode,
     ResolutionViewNode,
