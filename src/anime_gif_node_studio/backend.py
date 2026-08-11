@@ -737,14 +737,16 @@ class MediaBackend:
         fps: float | None = None,
         colors: int = 256,
         dither: str = "FloydSteinberg",
-        optimize: bool = True,
+        optimize_layers: bool = True,
+        optimize_transparency: bool = True,
         loop: int = 0,
         width_percent: int = 100,
     ) -> Path:
         """GIF 导出（Wand，无 CLI 子进程）。
 
         流程：逐帧载入（含缩放/dispose）→ MagickQuantizeImages 共享调色板量化
-        → coalesce → optimize_layers 帧优化 → 重设帧延迟 → loop → 保存。
+        →（可选 optimize_layers 帧优化 / optimize_transparency 透明优化）
+        → 重设帧延迟 → loop → 保存。
         与旧 CLI 命令 `-delay -dispose frames -resize -dither -colors -loop
         -coalesce -layers Optimize` 行为对齐。
         """
@@ -772,7 +774,8 @@ class MediaBackend:
             artifact, path, delay=delay,
             target_width=target_width, target_height=target_height,
             colors=colors, dither_index=dither_method,
-            optimize=optimize, loop=loop,
+            optimize_layers=optimize_layers, optimize_transparency=optimize_transparency,
+            loop=loop,
         )
 
     def color_reduce_sequence(
@@ -856,6 +859,7 @@ class MediaBackend:
                     self._progress((index + 1) / total, "颜色深度")
                 # 2) 调色板策略：固定色板路径（含黑白）remap 已就位；
                 #    octree 路径做共享量化。
+                self._progress(None, "量化调色板")
                 if fixed_palette is None:
                     number_colors = max(2, min(256, int(colors)))
                     colorspace = "lab" if algorithm == "perceptual" else "srgb"
@@ -981,13 +985,15 @@ class MediaBackend:
         target_height: int,
         colors: int,
         dither_index: int,
-        optimize: bool,
+        optimize_layers: bool,
+        optimize_transparency: bool,
         loop: int,
         prep=None,
         prep_label: str = "载入帧",
     ) -> Path:
         """GIF 组装公共流程：逐帧载入（可选逐帧预处理）→ 共享调色板量化 →
-        coalesce → optimize_layers → 重设帧延迟 → loop → 保存。
+        可选帧优化（optimize_layers）/ 透明优化（optimize_transparency）→
+        重设帧延迟 → loop → 保存。
 
         ``prep(frame)`` 在帧 append 前调用，可对帧做逐帧颜色/仿色处理。
         """
@@ -1011,13 +1017,23 @@ class MediaBackend:
             # 说明：进度不再依赖 MagickSetImageProgressMonitor（与 wand 组合存在
             # 随机性原生崩溃，见 _format_animated_image 注释）；各阶段用显式
             # 进度上报，长操作（量化/优化）期间为不确定进度。
+            self._progress(None, "量化调色板")
             _wand_quantize_all(gif.wand, max(2, min(256, colors)), dither_index)
             self._progress(1.0, "量化调色板")
 
-            if optimize:
-                # gif.coalesce()
+            # 「帧优化」与「透明优化」独立开关（GIF 合成节点两个 checkbox）：
+            # - optimize_layers：合并帧间未变化区域（-layers Optimize 帧优化）；
+            # - optimize_transparency：把帧间未变化的像素置为透明（-layers
+            #   OptimizeTransparency 透明优化）。
+            # 保持与旧 `-coalesce -layers Optimize` 相同的执行顺序：先帧优化、
+            # 后透明优化；各自按开关独立生效。
+            if optimize_layers or optimize_transparency:
+                self._progress(None, "优化帧")
+            if optimize_layers:
                 gif.optimize_layers()
+            if optimize_transparency:
                 gif.optimize_transparency()
+            if optimize_layers or optimize_transparency:
                 self._progress(1.0, "优化帧")
 
             # 优化会重建帧，延迟需在 optimize 之后重设（wand 文档说明）。

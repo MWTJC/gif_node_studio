@@ -15,6 +15,13 @@ from .media_info import describe_output, display_metadata
 from .node_base import NodeDefinition, ParameterPanel, PortType, SliderSpinBox, StudioNode
 from .nodes import NODE_CLASSES, NodeCategory, node_class_by_kind, node_definitions, node_help_by_kind
 from .paths import app_root_dir
+from .settings_manager import (
+    SettingsDialog,
+    SettingsManager,
+    apply_color_scheme,
+    apply_grid_mode,
+    apply_pipe_style,
+)
 from .worker import ExecutionWorker, TimedResult
 
 # 无输出端点的 GIF 终端节点：运行写入专用缓存 preview.gif，导出按钮才写用户文件。
@@ -160,8 +167,11 @@ class MainWindow(QtWidgets.QMainWindow):
     # 自动模式全局执行限频：每秒最多 3 次（防止拖动参数时频繁重算）。
     AUTO_MIN_INTERVAL = 1.0 / 3.0
 
-    def __init__(self, workspace=None):
+    def __init__(self, workspace=None, settings: SettingsManager | None = None):
         super().__init__()
+        # 设置管理器（QSettings，软件根目录 settings.ini）：应用启动时恢复
+        # 保存的颜色主题/连线样式/背景网格；测试可注入临时路径的管理器。
+        self.settings = settings if settings is not None else SettingsManager()
         # 底部状态栏使用继承重写的 StatusBar：未指定持续时间时统一
         # 3Hz 闪烁 3 下 → 原消息持续 5 秒（见 StatusBar 类说明）。
         self.setStatusBar(StatusBar(self))
@@ -180,6 +190,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._auto_timer.timeout.connect(self._flush_auto_run)
         self.node_context_command_names = []
         self.graph = NodeGraph()
+        # 应用启动时恢复上次保存的连线样式/背景网格（设置界面不可见，
+        # 由工具栏切换后自动保存；默认：曲线连线 + 网格线背景）。
+        apply_pipe_style(self.graph, self.settings.pipe_style())
+        apply_grid_mode(self.graph, self.settings.grid_mode())
         # 上下文菜单（Graph/Nodes/Pipes）由代码构建，不再读取 hotkeys.json。
         self._build_graph_context_menu()
 
@@ -324,6 +338,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.del_node_action.setIcon(qta.icon('ri.chat-delete-fill'))
         self.clc_cache_action = toolbar.addAction("清缓存", self.clear_cache)
         self.clc_cache_action.setIcon(qta.icon('mdi.delete-empty-outline'))
+        toolbar.addSeparator()
+        # 设置：打开设置对话框（颜色主题下拉、关于信息、重置设置）。
+        self.settings_action = toolbar.addAction("设置", self.open_settings)
+        self.settings_action.setIcon(qta.icon('mdi.cog-outline'))
         toolbar.addSeparator()
         # 克隆当前选中节点（copy+paste 并重新绑定，见 clone_selection）。
         self.clone_action = toolbar.addAction("克隆", self.clone_selection)
@@ -548,7 +566,7 @@ class MainWindow(QtWidgets.QMainWindow):
         _fn(self.graph)
 
     def toggle_pipe_style(self):
-        """循环切换连线样式：折线(angle) → 直线(straight) → 曲线(curved)。"""
+        """循环切换连线样式：折线(angle) → 直线(straight) → 曲线(curved)；切换后保存到设置。"""
         from NodeGraphQt.constants import PipeLayoutEnum
         from .hotkeys.hotkey_functions import angle_pipe, curved_pipe, straight_pipe
 
@@ -559,10 +577,12 @@ class MainWindow(QtWidgets.QMainWindow):
         index = values.index(current) if current in values else -1
         next_index = (index + 1) % len(values)
         funcs[next_index](self.graph)
+        # 设置界面不可见：连线样式由工具栏切换后自动保存（下次启动恢复）。
+        self.settings.set_pipe_style(values[next_index])
         self.statusBar().showMessage(f"连线样式：{labels[values[next_index]]}")
 
     def toggle_grid_mode(self):
-        """循环切换背景网格：无 → 圆点 → 网格线。"""
+        """循环切换背景网格：无 → 圆点 → 网格线；切换后保存到设置。"""
         from NodeGraphQt.constants import ViewerEnum
         from .hotkeys.hotkey_functions import bg_grid_dots, bg_grid_lines, bg_grid_none
 
@@ -577,7 +597,21 @@ class MainWindow(QtWidgets.QMainWindow):
         index = values.index(current) if current in values else -1
         next_index = (index + 1) % len(values)
         funcs[next_index](self.graph)
+        # 设置界面不可见：背景网格由工具栏切换后自动保存（下次启动恢复）。
+        self.settings.set_grid_mode(values[next_index])
         self.statusBar().showMessage(f"背景网格：{labels[values[next_index]]}")
+
+    def open_settings(self):
+        """打开设置对话框（固定尺寸；QTabWidget 切换「设置」/「关于」）。"""
+        dialog = SettingsDialog(self.settings, parent=self)
+        # 「重置设置」后重新应用连线/网格样式（主题已由对话框即时应用）。
+        dialog.reset_requested.connect(self._apply_view_settings)
+        dialog.exec()
+
+    def _apply_view_settings(self):
+        """把设置中的连线样式/背景网格应用到画布（启动与重置设置时调用）。"""
+        apply_pipe_style(self.graph, self.settings.pipe_style())
+        apply_grid_mode(self.graph, self.settings.grid_mode())
 
     def clone_selection(self):
         """克隆当前选中的节点（copy+paste）：NodeGraphQt 的 paste 走 add_node 创建，
@@ -1121,6 +1155,12 @@ class MainWindow(QtWidgets.QMainWindow):
         super().closeEvent(event)
 
 
-def apply_theme(app):
+def apply_theme(app, settings: SettingsManager | None = None):
+    """应用全局主题：Fusion 样式 + 设置中保存的颜色方案（默认深色）。
+
+    主题由设置管理器提供（浅色/深色/跟随系统）；未传入设置管理器时
+    按软件根目录 settings.ini 读取（不存在时用默认「深色」）。
+    """
     app.setStyle("Fusion")
-    app.styleHints().setColorScheme(QtGui.Qt.ColorScheme.Dark)
+    settings = settings if settings is not None else SettingsManager()
+    apply_color_scheme(app, settings.theme())

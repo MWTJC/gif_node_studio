@@ -446,7 +446,7 @@ class PingPongNode(SequenceNode):
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
-                "ping_pong", self.NODE_NAME, NodeCategory.PROCESS,
+                "ping_pong", self.NODE_NAME, NodeCategory.SEQUENCE,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
             ),
@@ -470,7 +470,7 @@ class SequenceTrimNode(SequenceNode):
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
-                "sequence_trim", self.NODE_NAME, NodeCategory.PROCESS,
+                "sequence_trim", self.NODE_NAME, NodeCategory.SEQUENCE,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -511,11 +511,14 @@ class GifExportNode(SequenceNode):
                 params=(
                     P("fps", "帧速", "float", 12.0, 0.1, 100),
                     P("size_percent", "尺寸 %", "int", 100, 1, 100),
-                    P("optimize", "帧/透明优化", "bool", True),
+                    P("optimize_layers", "帧优化", "bool", True),
+                    P("optimize_transparency", "透明优化", "bool", True),
                 ),
             ),
             help=(
-                "输入图片序列\n合并图片序列为gif文件"
+                "输入图片序列\n合并图片序列为gif文件；\n"
+                "「帧优化」合并帧间未变化区域，「透明优化」把帧间未变化的像素置为透明；"
+                "\n两项优化互相独立。"
             ),
         )
 
@@ -531,7 +534,8 @@ class GifExportNode(SequenceNode):
         return backend.export_gif(
             cls.sequence(inputs), backend.workspace / "preview.gif",
             fps=float(params["fps"]),
-            optimize=bool(params["optimize"]),
+            optimize_layers=bool(params["optimize_layers"]),
+            optimize_transparency=bool(params["optimize_transparency"]),
             width_percent=int(params["size_percent"]),
         )
 
@@ -598,7 +602,7 @@ class SamplingNode(SequenceNode):
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
-                "sampling", self.NODE_NAME, NodeCategory.PROCESS,
+                "sampling", self.NODE_NAME, NodeCategory.SEQUENCE,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(

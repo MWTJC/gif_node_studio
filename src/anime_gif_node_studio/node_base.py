@@ -25,6 +25,7 @@ class NodeCategory(str, Enum):
     INPUT = "输入"
     PREFORMAT = "预格式化"
     FORMAT = "格式化"
+    SEQUENCE = "序列处理"
     PROCESS = "一般处理"
     OUTPUT = "输出"
     ANALYSIS = "分析"

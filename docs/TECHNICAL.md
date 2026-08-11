@@ -21,6 +21,7 @@
   - `ui.py` — 主窗口、节点库、执行计划、预览/元数据绑定、预设存取。
   - `worker.py` — 工作线程执行器（`ExecutionWorker` / `_Runner`），并在每个节点执行处写 loguru 日志（开始/完成/失败，含 kind 与参数）。
   - `paths.py` / `logging_setup.py` — 软件根目录解析（开发=项目根，打包=exe 目录）与 loguru 文件日志初始化（`logs/app.log`，1 MB 覆盖、只保留最新一份）。
+  - `settings_manager.py` — 设置管理器（QSettings，软件根目录 `settings.ini`）、主题/连线/网格应用函数与设置对话框（`SettingsDialog`）。
   - `executors.py` — `execute_node(kind, ...)` 兼容边界（当前无调用方，保留给持久化 kind 场景）。
   - `engine.py` — 框架无关的 `ExecutionGraph`/`RuntimeNode`，**当前无任何模块引用**（历史遗留，见 §11）。
   - `sequence.py` — 文件名连续数字序列发现。
@@ -645,6 +646,43 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
       self.HOLD_MS)`——原消息持续 5 秒后自动清除，不再显示「持续处理」；
       `PROCESSING_TEXT`/`PROCESSING_MS` 常量删除，`HOLD_MS` 取代 `PROCESSING_MS`。
       注意：这是对 §10 第 34 条「持续处理」语义的**用户主动反转**（§34 条目同步更新）。
+42. **GIF 合成优化拆分 + 「序列处理」分类 + 设置管理器**（用户需求，2026-08）：
+    - **GIF 合成节点「帧/透明优化」拆为两个 checkbox**：参数 `optimize`（帧/透明优化）
+      拆分为 `optimize_layers`（帧优化）与 `optimize_transparency`（透明优化），
+      默认均勾选。后端 `export_gif`/`_assemble_gif` 同步拆分：
+      `optimize_layers` → `gif.optimize_layers()`（合并帧间未变化区域，
+      `-layers Optimize`）；`optimize_transparency` → `gif.optimize_transparency()`
+      （把帧间未变化的像素置为透明，`-layers OptimizeTransparency`）；
+      执行顺序保持旧行为（先帧优化后透明优化），各自独立生效。
+    - **序列往复/序列截取/抽帧独立为「序列处理」分类**：`NodeCategory` 新增
+      `SEQUENCE = "序列处理"`（节点库分组位于「格式化」与「一般处理」之间），
+      `PingPongNode`/`SequenceTrimNode`/`SamplingNode` 从 `PROCESS`（一般处理）
+      迁入；其余一般处理节点（亮度/饱和度/色相/色彩平衡/二值化/灰度化/对比度/
+      颜色深度）不变。kind 与执行语义不变，旧预设兼容。
+    - **设置管理器（QSettings，软件根目录 settings.ini）**：新增
+      `settings_manager.py`——`SettingsManager`（QSettings `Format.IniFormat`，
+      文件 = `app_root_dir()/settings.ini`；测试可注入临时路径）：
+      * **颜色主题**（`ui/theme`，浅色 `light`/深色 `dark`/跟随系统 `system`）：
+        `apply_color_scheme` 映射到 `app.styleHints().setColorScheme(
+        QtGui.Qt.ColorScheme.Light/Dark/Unknown)`；`apply_theme` 启动时按设置
+        应用（默认深色，保持原行为）；
+      * **连线样式/背景网格**（`view/pipe_style`/`view/grid_mode`）：**设置界面
+        不可见**，由工具栏「连线样式」「背景网格」按钮切换后自动保存
+        （`toggle_pipe_style`/`toggle_grid_mode` 末尾写入设置），MainWindow 启动
+        时按设置恢复画布（默认曲线连线 + 网格线背景）；
+      * **设置对话框** `SettingsDialog`：固定尺寸（440×340）、模态，QTabWidget
+        切换「设置」/「关于」页；「设置」页含颜色主题下拉
+        [浅色, 深色, 跟随系统]（变更即时应用并保存）与「重置设置」按钮；
+        「关于」页显示程序名/版本/简介/技术栈/设置文件路径；
+      * **重置设置**：恢复默认 = **深色主题 + 网格线背景（lines）+ 曲线连线
+        （curved）**，同步下拉框、即时应用主题，并发出 `reset_requested` 信号
+        由主窗口 `_apply_view_settings` 重应用连线/网格。
+      顶栏新增「设置」按钮（`settings_action`）→ `open_settings()`。
+    - 测试：新增 `tests/test_settings.py`（14 项：默认值/文件落盘/读写往返/非法值
+      回退/重置、`apply_theme` 读设置、MainWindow 启动恢复与工具栏切换自动保存、
+      对话框固定尺寸/两页/下拉/重置信号）；`test_gif_export_params_slimmed` 断言
+      两个独立 checkbox、`test_sequence_trim_node_registered_and_panel` 断言
+      「序列处理」分类、新增 `test_sequence_processing_category_is_separate`。
 
 ---
 
@@ -668,9 +706,10 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 7. **GIF 后端**：仅使用 Wand（不再需要 `magick.exe` CLI）。若部署环境连 ImageMagick 动态库都没有，GIF 解包/导出会报错（视频链路不受影响）；发行时需随程序携带 ImageMagick 运行时（§13）。
 8. **进度粒度**：移除 `MagickSetImageProgressMonitor` 后（§10 第 12 条），GIF 的
    coalesce/量化/优化等长操作期间进度条为不确定态（逐帧/逐阶段仍有显式进度）。
-9. **测试现状**：`tests/test_nodes_refactor.py` 54 项 + `tests/test_stop_and_preview.py` 5 项
+9. **测试现状**：`tests/test_nodes_refactor.py` 55 项 + `tests/test_stop_and_preview.py` 6 项
    + `tests/test_logging_and_cache.py` 3 项 + `tests/test_backdrop.py` 8 项
    + `tests/test_status_bar.py` 4 项 + `tests/test_png_export.py` 5 项
+   + `tests/test_settings.py` 14 项（共 **104 项**）
    （offscreen，`QT_QPA_PLATFORM=offscreen`），
    覆盖目录/构造/预设往返/标题宽度/widget 居中/首帧预览/裁剪合成/截取合成（同模式与**跨模式串行叠加**）/抽帧（整数与小数比值）/序列产物无帧率字段/
    GIF 解包 alpha/GIF 快速探测/截取起始帧预览/重跑清缓存/GIF 合成导出全链路/日志与缓存目录/背景框（节点库按钮、覆盖选中节点、无选中居中、双击改名、撤销删除、删除不影响框内节点、预设往返）/
@@ -678,7 +717,10 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
    灰度与黑白（黑白=纯黑白 + alpha 保留 + 四种仿色）、互斥控件置灰、杂色仿色、
    Windows/Mac OS 系统色板、色板 PNG 自愈与可替换）/
    序列截取（int 起止帧、[start, end) 半开区间、四类防呆报错）/二值化/灰度化/对比度/单张非序列图片输入/
-   GIF 合成预览框 1:1；
+   GIF 合成预览框 1:1/GIF 合成优化拆分（帧优化/透明优化两个独立开关）/
+   「序列处理」分类独立（序列往复/序列截取/抽帧）/
+   设置管理器（QSettings 默认值与文件落盘、读写往返、非法值回退、重置；apply_theme 读设置；
+   MainWindow 启动恢复连线/网格、工具栏切换自动保存；设置对话框固定尺寸/两页/主题下拉/重置信号）；
    视频链路在开发期用 PyAV 现场生成 mp4 验证过（未固化为测试文件）；GIF 链路依赖本机 ImageMagick。
    注意：Hermes 环境的 `PYTHONPATH` 会把 hermes-agent venv 注入 sys.path（PIL 等被遮蔽），
    测试若出现 wand 原生崩溃/异常，先确认 `sys.path` 中无 `hermes-agent` 条目。
@@ -689,7 +731,7 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 
 ```bash
 cd "<workspace>/anime-gif-node-studio"
-./.venv/Scripts/python.exe -m pytest -q        # 88 项：全部通过
+./.venv/Scripts/python.exe -m pytest -q        # 104 项：全部通过
 PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
 ```
 
@@ -753,7 +795,19 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
   `test_color_depth_enablement_disabled`（黑白/固定色板时颜色数置灰、非图案时阈值图/均匀色阶置灰）、
   `test_color_depth_bw_keeps_alpha_and_all_dithers`（黑白 × 四种仿色：RGB ⊆ 纯黑白 +
   半透明/全透明 alpha 保留）；`test_color_depth_grayscale_and_bw` 的黑白断言升级为
-  「输出 RGB ⊆ {(0,0,0),(255,255,255)}」。
+  「输出 RGB ⊆ {(0,0,0),(255,255,255)}」；
+  `test_sequence_processing_category_is_separate`（序列往复/序列截取/抽帧独立为
+  「序列处理」分类、其余节点不在该分类）、`test_gif_export_params_slimmed` 断言
+  帧速/尺寸%/帧优化/透明优化两个独立 checkbox。
+- 新增 `tests/test_settings.py`：`SettingsManager` 默认值（深色主题/曲线连线/网格线
+  背景）与文件落盘、读写往返（模拟重启重新构造管理器）、非法值回退默认、重置；
+  `apply_theme` 按设置应用主题（Fusion + 浅色/深色/跟随系统映射）；`MainWindow`
+  启动时按设置恢复连线样式/背景网格（含无设置文件时的默认值）、工具栏「连线样式」
+  「背景网格」切换后自动保存到设置、「设置」按钮存在、`_apply_view_settings` 重应用；
+  `SettingsDialog` 固定尺寸（440×340）/模态、QTabWidget 含「设置」「关于」两页、
+  主题下拉 [浅色, 深色, 跟随系统]（变更即时保存并应用）、「重置设置」恢复默认并
+  发出 `reset_requested`。测试注入临时 settings.ini（`SettingsManager(tmp_path/...)`），
+  不污染项目根。
 - 手动冒烟：`uv run anime-gif-node-studio`（真实窗口）。
 - 临时验证脚本模式：写一次性脚本 → 运行 → 删除（不进入工作区）。
 
@@ -831,11 +885,11 @@ uv run nuitka .\src\anime_gif_node_studio
 | `binarize` | `BinarizeNode` | 一般处理 | 序列→序列 | 二值化：阈值滑条 0–255，转灰度后按阈值输出纯黑/纯白（Alpha 保留）；帧滑条预览 |
 | `grayscale` | `GrayscaleNode` | 一般处理 | 序列→序列 | 灰度化（R==G==B，Alpha 保留）；帧滑条预览 |
 | `contrast` | `ContrastNode` | 一般处理 | 序列→序列 | 对比度调整（-100..100，Alpha 保留）；帧滑条预览 |
-| `ping_pong` | `PingPongNode` | 一般处理 | 序列→序列 | 序列往复；帧滑条预览 |
-| `sequence_trim` | `SequenceTrimNode` | 一般处理 | 序列→序列 | 序列截取：起始帧/结束帧（int 纯数值框）截取 [起始帧, 结束帧)；数值防呆（区间非法/越界报错）；帧滑条预览 |
-| `gif_export` | `GifExportNode` | 输出 | 序列→ | 帧速/尺寸%/帧透明优化；运行写缓存 preview.gif，「导出…」弹框保存（默认 output.gif）；预览框 1:1（与图片1:1分辨率查看一致，按 GIF 原始尺寸显示） |
+| `ping_pong` | `PingPongNode` | 序列处理 | 序列→序列 | 序列往复；帧滑条预览 |
+| `sequence_trim` | `SequenceTrimNode` | 序列处理 | 序列→序列 | 序列截取：起始帧/结束帧（int 纯数值框）截取 [起始帧, 结束帧)；数值防呆（区间非法/越界报错）；帧滑条预览 |
+| `gif_export` | `GifExportNode` | 输出 | 序列→ | 帧速/尺寸%/帧优化/透明优化（两个独立勾选）；运行写缓存 preview.gif，「导出…」弹框保存（默认 output.gif）；预览框 1:1（与图片1:1分辨率查看一致，按 GIF 原始尺寸显示） |
 | `dither` | `DitherNode` | 一般处理 | 序列→序列 | 颜色深度节点（PS「存储为 Web 所用格式」式，不实现「可选择」）：降低颜色深度算法（可感知(自适应)/随样性(感知)/受限(Web)/灰度/黑白/Windows/Mac OS）+ 仿色算法（扩散/无仿色/图案/杂色）+ 颜色数 + 图案阈值图/均匀色阶；互斥控件置灰（颜色数仅可感知/随样性/灰度可用，阈值图/均匀色阶仅图案时可用）；黑白输出只有纯黑/纯白；Windows/Mac OS 走 data/palettes/ 系统色板 PNG（可替换）；帧滑条预览 |
-| `sampling` | `SamplingNode` | 一般处理 | 序列→序列 | 抽帧：定义帧速/输出帧速（int，纯数值框，由用户输入）按比值抽帧（间隔=定义/输出，目标帧驱动，如 30→12 取源 0、2、5、8…）；输出 ≥ 定义时不抽帧；帧滑条预览 |
+| `sampling` | `SamplingNode` | 序列处理 | 序列→序列 | 抽帧：定义帧速/输出帧速（int，纯数值框，由用户输入）按比值抽帧（间隔=定义/输出，目标帧驱动，如 30→12 取源 0、2、5、8…）；输出 ≥ 定义时不抽帧；帧滑条预览 |
 | `png_export` | `PngExportNode` | 输出 | 序列→ | 运行写缓存 preview_frames/；「导出…」弹框保存（默认前缀 sequence_，命名 sequence_0001.png…） |
 | `palette_view` | `PaletteViewNode` | 分析 | 清单/序列→（无输出） | gif调色板查看：GIF 读颜色表条目（与元数据一致）、序列统计像素；>256 色报错不支持；禁视频 |
 | `res1to1_view` | `ResolutionViewNode` | 分析 | 清单/序列→（无输出） | 图片1:1分辨率查看：完全按素材原始尺寸显示（不缩放不裁剪），GIF 直接播放动画，框 = 素材像素尺寸 |
