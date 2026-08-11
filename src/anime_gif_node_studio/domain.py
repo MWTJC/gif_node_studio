@@ -196,8 +196,22 @@ class AnalysisResult:
     """分析类节点输出：预览图路径 + 附加元数据。
 
     描述与预览的统一出口：``describe_output`` 合并文件信息与 ``metadata``，
-    ``preview_path_for_node`` 取 ``path`` 显示。
+    ``preview_path_for_node`` 取 ``path`` 显示。``frames`` 供「图片1:1分辨率
+    查看」等节点携带可逐帧滑条查看的帧路径（分析节点自身不做全量物化）。
     """
 
     path: str | Path
     metadata: dict[str, Any] = field(default_factory=dict)
+    frames: tuple[str, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class MultiOutput:
+    """多输出端口节点的输出容器：``ports = {端口名: 值}``。
+
+    端口名与 ``NodeDefinition.outputs`` 中的端口名一致；执行计划按上游
+    输出端口名取出对应值喂给下游（见 ``ui._execution_plan`` / ``_execute_step``）。
+    ``preview_path_for_node`` / ``describe_output`` 对多输出节点取首个可显示通道。
+    """
+
+    ports: dict[str, Any] = field(default_factory=dict)

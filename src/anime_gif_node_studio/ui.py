@@ -9,7 +9,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtWidgets import QMenuBar, QSpacerItem
 import qtawesome as qta
 from .backend import MediaBackend
-from .domain import AnalysisResult, MediaKind, MediaManifest, SequenceArtifact
+from .domain import AnalysisResult, MediaKind, MediaManifest, MultiOutput, SequenceArtifact
 from .logging_setup import setup_logging
 from .media_info import describe_output, display_metadata
 from .node_base import NodeDefinition, ParameterPanel, PortType, SliderSpinBox, StudioNode
@@ -828,7 +828,10 @@ class MainWindow(QtWidgets.QMainWindow):
                     if mismatch is not None:
                         raise ValueError(mismatch)
                     node = output_port.node()
-                    upstream.append(("planned", node.id) if node.id in planned_ids else ("value", node.output_data))
+                    # 记录上游输出端口名：多输出节点（如 RGBA 通道分离）按端口名
+                    # 取出对应值；单输出节点输出端口名无影响（值即整个产物）。
+                    source = ("planned", node.id) if node.id in planned_ids else ("value", node.output_data)
+                    upstream.append((*source, output_port.name()))
             plan.append((current.id, type(current), params, upstream))
         return plan
 
@@ -870,7 +873,15 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _execute_step(self, step, produced, progress):
         node_id, node_class, params, upstream = step
-        inputs = [produced[value] if source == "planned" else value for source, value in upstream]
+        inputs = []
+        for entry in upstream:
+            source_kind, value, port_name = entry
+            result = produced[value] if source_kind == "planned" else value
+            if isinstance(result, MultiOutput) and port_name:
+                # 多输出节点（RGBA 通道分离）：按上游输出端口名取出对应通道。
+                inputs.append(result.ports.get(port_name))
+            else:
+                inputs.append(result)
         backend = self.backend.for_node(node_id, progress_callback=progress)
         # 节点由脏状态重新运行：捕获上一次运行留下的缓存，成功后删除
         # （新产物的 job 目录均为随机名，不会与旧缓存冲突）。
@@ -911,8 +922,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if current.KIND in GIF_SINK_KINDS: current.preview_output = self.preview_export_path(current)
         current.set_status("clean")
         current.panel.show_preview(self.preview_path_for_node(current))
-        if isinstance(result, SequenceArtifact):
-            current.panel.set_sequence_frames(result.frames)
+        self._feed_sequence_frames(current.panel, result)
         current.panel.show_runtime_info(current.last_elapsed_seconds, self.backend.for_node(current.id).cache_size())
         if current in self.graph.selected_nodes(): self._refresh_help()
 
@@ -937,8 +947,7 @@ class MainWindow(QtWidgets.QMainWindow):
             order[0].dirty = False
             order[0].set_status("clean")
             order[0].panel.show_preview(self.preview_path_for_node(order[0]))
-            if isinstance(result, SequenceArtifact):
-                order[0].panel.set_sequence_frames(result.frames)
+            self._feed_sequence_frames(order[0].panel, result)
             order[0].panel.show_runtime_info(order[0].last_elapsed_seconds, self.backend.for_node(order[0].id).cache_size())
             if order[0] in self.graph.selected_nodes(): self._refresh_help()
         self.active_request = None; self.active_revisions = {}; self.statusBar().showMessage("节点运行完成")
@@ -998,6 +1007,22 @@ class MainWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage(f"运行失败：{message}")
         QtWidgets.QMessageBox.critical(self, "节点运行失败", message)
 
+    def _feed_sequence_frames(self, panel, result) -> None:
+        """把可逐帧查看的帧路径喂给面板滑条。
+
+        - ``SequenceArtifact`` → 全部帧；
+        - ``AnalysisResult`` 携带 ``frames``（图片1:1分辨率查看的序列输入）→ 全部帧；
+        - ``MultiOutput``（RGBA 通道分离）→ 首个通道的帧（红通道）。
+        """
+        if isinstance(result, SequenceArtifact):
+            panel.set_sequence_frames(result.frames)
+        elif isinstance(result, AnalysisResult) and result.frames:
+            panel.set_sequence_frames(list(result.frames))
+        elif isinstance(result, MultiOutput):
+            first = next(iter(result.ports.values()), None)
+            if isinstance(first, SequenceArtifact):
+                panel.set_sequence_frames(first.frames)
+
     def preview_export_path(self, node): return self.backend.for_node(node.id).workspace / "preview.gif"
 
     def preview_path_for_node(self, node):
@@ -1005,6 +1030,12 @@ class MainWindow(QtWidgets.QMainWindow):
         if isinstance(output, AnalysisResult):
             path = Path(output.path)
             return path if path.exists() else None
+        if isinstance(output, MultiOutput):
+            # 多输出节点（RGBA 通道分离）：预览取首个可显示通道（红通道）。
+            for value in output.ports.values():
+                if isinstance(value, SequenceArtifact) and value.frames:
+                    return Path(value.frames[0])
+            return None
         if isinstance(output, SequenceArtifact) and output.frames: return Path(output.frames[0])
         if isinstance(output, MediaManifest):
             if node.KIND == "gif_input" and output.kind is MediaKind.ANIMATED_IMAGE and output.sources:

@@ -1,7 +1,7 @@
 # Anime GIF Node Studio — 技术说明与复盘文档
 
 > 本文档面向后续开发/复盘：记录当前架构、设计决策、关键修正及其动机、已知限制与改进方向。
-> 最后更新：颜色深度节点「调色板先行」「取色方式（频次中位切割）」两轮实验已回退（大颜色数下表现劣化），研究成果独立存档于 docs/RESEARCH_PS_COLOR_REDUCTION.md。
+> 最后更新：新增「序列相加 / RGBA 通道分离」节点、序列往复改为序列倒带、图片1:1分辨率查看支持滑条逐帧查看序列；修复 Qt QMovie 忽略 GIF 透明色索引导致的预览透明区域显示为黑色/白色的缺陷（详见 §10 第 46–48 条）。
 
 ---
 
@@ -133,7 +133,7 @@ bottom = self.top    + inner.bottom * (self.bottom - self.top)
 
 ### 5.3 帧滑动预览（格式化 / 序列往复 / 颜色深度 / 抽帧节点）
 
-- `FormatNode`、`PingPongNode`、`DitherNode`、`SamplingNode` 的 `create_panel()`
+- `FormatNode`、`PingPongNode`（序列倒带）、`DitherNode`、`SamplingNode` 的 `create_panel()`
   返回 `ParameterPanel(..., scrub_frames=True)`，
   预览区下方有帧滑条 + 「帧 i/N」标签；无输出时禁用。
 - UI 在步骤成功/单节点成功后，若结果为 `SequenceArtifact`，
@@ -750,7 +750,68 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
       yy记录.gif 240×240×13 帧 3.9ms/帧。
     - 注意：`_wand_rgba_bytes` 按 8-bit/通道读取（GIF 本身即 8-bit），
       CharPixel 存储；若未来接入 16-bit 源需改存储类型。
-
+46. **序列相加 + 序列倒带 + RGBA 通道分离 + 1:1 查看滑条化**（用户需求，2026-08）：
+    - **序列相加节点**（`sequence_add`，序列A/序列B → 序列，序列处理分类）：以 A 序列
+      分辨率为基准，把 B 序列按所选缩放算法与缩放策略缩放后追加到 A 末尾（A 帧原样
+      复制，像素不变；B 帧逐帧处理）。
+      - 缩放算法（`resample` 下拉）：最近邻/双线性/双三次/兰索斯（PIL `Image.resize`
+        重采样，默认兰索斯）；
+      - 缩放策略（`strategy` 下拉，默认「适合」）：**拉伸**=不保纵横比铺满画布；
+        **填充**=保纵横比放大到铺满（cover，溢出居中裁剪，保证画面填满）；
+        **适合**=保纵横比缩小到完整容纳（contain，居中贴在透明画布上，未填满区域为
+        全透明黑 rgba(0,0,0,0)，保证画面无裁剪）。产物 `has_alpha` 恒 True。
+      数值防呆：未知策略/算法、空序列、缺输入均抛清晰中文错误（`backend.concat_sequences`）。
+    - **序列往复 → 序列倒带**（`PingPongNode`，kind 稳定 `ping_pong`，NODE_NAME 改为
+      「序列倒带」）：不再自行追加序列（`backend.ping_pong` → `rewind_sequence`，只倒序
+      输出）。如需往复（原序列+倒带），由用户再接「序列相加」节点实现——倒带与相加
+      组合取代原往复的单一职责。
+    - **RGBA 通道分离节点**（`channel_split`，序列 → 红/绿/蓝/透明度四个序列，一般处理）：
+      `backend.split_channels` 逐帧把 RGBA 四通道拆开，**每个通道输出为灰度图**
+      （通道值复制到三通道 R==G==B、alpha 恒 255 不透明）——透明度通道的灰度值即原
+      alpha 值（255=不透明，0=全透明），便于直接预览与下游处理（透明像素若保留原
+      alpha 会在预览中不可见）。
+      **多输出端口机制（架构新增）**：执行计划 `ui._execution_plan` 的上游条目携带
+      **输出端口名**（`(source, value, port_name)`），`_execute_step` 对 `MultiOutput`
+      （domain.py 新增容器，`ports = {端口名: 值}`）按端口名取出对应通道喂给下游；
+      `preview_path_for_node` 取首个可显示通道（红通道）、`describe_output` 按端口名
+      逐通道给出帧数/尺寸摘要、`_feed_sequence_frames` 喂首个通道帧到滑条。
+      单输出节点不受影响（端口名无实际作用，值即整个产物）；旧预设中 `channel_split`
+      不存在（新增节点），其余节点端口/参数结构未变。
+    - **图片1:1分辨率查看节点**（`res1to1_view`）：面板改为 `scrub_frames=True` +
+      `preview_1to1=True`，可**滑条逐帧查看序列**，不再仅限于单张图片：
+      - 序列输入 → 返回全部帧（`AnalysisResult.frames`），滑条逐帧 1:1 查看；
+      - 静态图片序列清单（未被裁剪/截取/缩放修改，即原始帧）→ 滑条逐张查看源文件；
+        已被修改的清单回退为首帧预览（避免滑条内容与预览不一致）；
+      - GIF 清单 → 仍直接返回源 GIF（QMovie 播放动画）；视频清单 → 仅首帧（无滑条）。
+      `ParameterPanel.set_sequence_frames` 对 `AnalysisResult.frames` 同样生效
+      （`ui._feed_sequence_frames`）。
+47. **多输出端口执行计划**（架构新增，§10 第 46 条的一部分）：执行计划上游条目由
+    `(source, value)` 扩展为 `(source, value, output_port_name)`；`_execute_step` 按
+    端口名从 `MultiOutput` 容器取值。NodeGraphQt 的 `output_data` 仍是单值——多输出
+    节点的 `output_data` 整体存 `MultiOutput`，下游在解析时才按端口名取通道。
+48. **GIF 预览透明修复（Qt QMovie 忽略透明色索引）**（用户需求，2026-08）：
+    - **现象**：gif 合成节点导出的带透明 GIF（如 `gif_sample/transparent.gif`：
+      第 1 帧全不透明、第 2–4 帧左右区域透明）在预览框播放时，透明区域显示为
+      **黑色/白色**（第 2 帧黑、第 3–4 帧白），而序列预览（导出前与重新导入解码后）
+      均正常。
+    - **根因**：Qt 6.11.1 的 QMovie/GIF 解码器**不应用透明色索引**——把透明像素按
+      调色板对应颜色**不透明**渲染（实测 `currentPixmap()` 中 alpha=255、RGB=索引 0
+      的调色板色）。该 GIF 各帧带**局部颜色表**，索引 0 在全局表为 (4,6,7) 深色、
+      在后续帧局部表为白色 → 第 2 帧黑、第 3–4 帧白。文件本身有效（Wand coalesce
+      解码 alpha=0，序列预览正常），问题纯在 Qt 渲染层。
+    - **修复**：`ParameterPanel` 新增 `GifPreviewPlayer`（Wand 解码的自定义 GIF
+      播放器，`node_base.py`）——与格式化解包同源（coalesce + `_wand_rgba_bytes`
+      直取 RGBA），QTimer 按帧延迟驱动换帧，**透明区域 alpha=0 正确显示**（与序列
+      预览一致）；`show_preview` 对声明了透明索引（`media_info.gif_playback_info`
+      结构解析）且估算 RGBA 内存 ≤ 64MB、帧数 ≤ 512 的 GIF 走自定义播放器，
+      其余（大 GIF 如 big.gif 1185 帧 ≈2.2GB、无透明 GIF）仍走 QMovie 流式播放，
+      避免预览卡顿与内存暴涨；Wand 不可用时回退 QMovie。`release_preview` 统一
+      停止播放器并关闭 Wand 句柄。
+    - 测试：`test_transparent_gif_preview_uses_custom_player`（导出→重导入预览往返，
+      第 1–3 帧透明区域 alpha=0、中心不透明、释放恢复 200×200）、
+      `test_transparent_gif_preview_scaled_preserves_alpha`（默认 200×200 框缩放
+      预览仍保留透明像素）、`test_big_gif_preview_keeps_qmovie`（大 GIF 不进入
+      自定义播放器）。
 ---
 
 ## 11. 已知限制与改进方向
@@ -776,7 +837,7 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 9. **测试现状**：`tests/test_nodes_refactor.py` 55 项 + `tests/test_stop_and_preview.py` 6 项
    + `tests/test_logging_and_cache.py` 3 项 + `tests/test_backdrop.py` 8 项
    + `tests/test_status_bar.py` 4 项 + `tests/test_png_export.py` 5 项
-   + `tests/test_settings.py` 14 项（共 **104 项**）
+   + `tests/test_settings.py` 14 项（共 **120 项**：原有 104 + 新增 13 项新节点/序列测试 + 3 项 GIF 预览透明测试）
    （offscreen，`QT_QPA_PLATFORM=offscreen`），
    覆盖目录/构造/预设往返/标题宽度/widget 居中/首帧预览/裁剪合成/截取合成（同模式与**跨模式串行叠加**）/抽帧（整数与小数比值）/序列产物无帧率字段/
    GIF 解包 alpha/GIF 快速探测/截取起始帧预览/重跑清缓存/GIF 合成导出全链路/日志与缓存目录/背景框（节点库按钮、覆盖选中节点、无选中居中、双击改名、撤销删除、删除不影响框内节点、预设往返）/
@@ -934,9 +995,9 @@ uv run nuitka .\src\anime_gif_node_studio
 
 ---
 
-## 附录：节点清单（22 个，`NODE_CLASSES` 顺序）
+## 附录：节点清单（24 个，`NODE_CLASSES` 顺序）
 
-> 节点库除下列 22 个节点外，另有「背景」分组的**背景框**按钮（NodeGraphQt
+> 节点库除下列 24 个节点外，另有「背景」分组的**背景框**按钮（NodeGraphQt
 > `BackdropNode`，`kind="backdrop"`）——它不是 StudioNode，不进 `NODE_CLASSES`，
 > 无端口/参数/执行，仅作画布分组框；详见 §10 第 31 条。
 
@@ -956,13 +1017,15 @@ uv run nuitka .\src\anime_gif_node_studio
 | `binarize` | `BinarizeNode` | 一般处理 | 序列→序列 | 二值化：阈值滑条 0–255，转灰度后按阈值输出纯黑/纯白（Alpha 保留）；帧滑条预览 |
 | `grayscale` | `GrayscaleNode` | 一般处理 | 序列→序列 | 灰度化（R==G==B，Alpha 保留）；帧滑条预览 |
 | `contrast` | `ContrastNode` | 一般处理 | 序列→序列 | 对比度调整（-100..100，Alpha 保留）；帧滑条预览 |
-| `ping_pong` | `PingPongNode` | 序列处理 | 序列→序列 | 序列往复；帧滑条预览 |
+| `ping_pong` | `PingPongNode` | 序列处理 | 序列→序列 | 序列倒带（只倒序输出，不再自行追加；如需往复再接「序列相加」）；帧滑条预览 |
+| `sequence_add` | `SequenceAddNode` | 序列处理 | 序列A/序列B→序列 | 序列相加：以 A 分辨率为基准缩放 B 后追加；缩放算法（最近邻/双线性/双三次/兰索斯）+ 缩放策略（拉伸/填充/适合，默认适合，未填满区域全透明黑）；帧滑条预览 |
 | `sequence_trim` | `SequenceTrimNode` | 序列处理 | 序列→序列 | 序列截取：起始帧/结束帧（int 纯数值框）截取 [起始帧, 结束帧)；数值防呆（区间非法/越界报错）；帧滑条预览 |
 | `gif_export` | `GifExportNode` | 输出 | 序列→ | 帧速/尺寸%/帧优化/透明优化（两个独立勾选）；运行写缓存 preview.gif，「导出…」弹框保存（默认 output.gif）；预览框 1:1（与图片1:1分辨率查看一致，按 GIF 原始尺寸显示） |
 | `dither` | `DitherNode` | 一般处理 | 序列→序列 | 颜色深度节点（PS「存储为 Web 所用格式」式，不实现「可选择」）：降低颜色深度算法（可感知(自适应)/随样性(感知)/受限(Web)/灰度/黑白/Windows/Mac OS）+ 仿色算法（扩散/无仿色/图案/杂色）+ 颜色数 + 图案阈值图/均匀色阶；互斥控件置灰（颜色数仅可感知/随样性/灰度可用，阈值图/均匀色阶仅图案时可用）；黑白输出只有纯黑/纯白；Windows/Mac OS 走 data/palettes/ 系统色板 PNG（可替换）；帧滑条预览 |
 | `sampling` | `SamplingNode` | 序列处理 | 序列→序列 | 抽帧：定义帧速/输出帧速（int，纯数值框，由用户输入）按比值抽帧（间隔=定义/输出，目标帧驱动，如 30→12 取源 0、2、5、8…）；输出 ≥ 定义时不抽帧；帧滑条预览 |
+| `channel_split` | `ChannelSplitNode` | 一般处理 | 序列→红/绿/蓝/透明度四个序列 | RGBA 通道分离：四通道均以灰度图输出（R==G==B、不透明），透明度通道灰度值=原 alpha；多输出端口按端口名解析；帧滑条预览（首个通道） |
 | `png_export` | `PngExportNode` | 输出 | 序列→ | 运行写缓存 preview_frames/；「导出…」弹框保存（默认前缀 sequence_，命名 sequence_0001.png…） |
 | `palette_view` | `PaletteViewNode` | 分析 | 清单/序列→（无输出） | gif调色板查看：GIF 读颜色表条目（与元数据一致）、序列统计像素；>256 色报错不支持；禁视频 |
-| `res1to1_view` | `ResolutionViewNode` | 分析 | 清单/序列→（无输出） | 图片1:1分辨率查看：完全按素材原始尺寸显示（不缩放不裁剪），GIF 直接播放动画，框 = 素材像素尺寸 |
+| `res1to1_view` | `ResolutionViewNode` | 分析 | 清单/序列→（无输出） | 图片1:1分辨率查看：完全按素材原始尺寸显示（不缩放不裁剪）；序列可滑条逐帧查看，GIF 直接播放动画（透明 GIF 走自定义播放器），框 = 素材像素尺寸 |
 
 端口约定：`格式化清单`（MANIFEST，橙色）与 `序列图片`（SEQUENCE，蓝色）。连线时按端口类型校验：不同类型端口拒绝连接并提示「非法连接：端口类型不符」；执行时同样校验，报错原因明确为端口类型不符。

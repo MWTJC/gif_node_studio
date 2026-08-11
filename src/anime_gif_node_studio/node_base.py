@@ -12,8 +12,8 @@ from NodeGraphQt.qgraphics.node_base import NodeItem
 from PySide6 import QtCore, QtGui, QtWidgets
 import qtawesome as qta
 
-from .backend import MediaBackend
-from .media_info import format_bytes
+from .backend import MediaBackend, _wand_rgba_bytes, configure_imagemagick, require_wand
+from .media_info import format_bytes, gif_playback_info
 
 
 class PortType(str, Enum):
@@ -151,6 +151,92 @@ class FilePathWidget(QtWidgets.QWidget):
             self.changed.emit(value)
 
 
+class GifPreviewPlayer(QtCore.QObject):
+    """Wand 解码的 GIF 逐帧播放器（透明区域与序列预览一致）。
+
+    Qt 的 QMovie 会忽略 GIF 的透明色索引——把透明像素按调色板对应颜色
+    **不透明**渲染（实测 transparent.gif：第 2 帧透明区域显示黑色、第 3–4 帧
+    显示白色——各帧局部颜色表把索引 0 定义成不同颜色），因此带透明的 GIF
+    预览改走本播放器：Wand coalesce 后逐帧直取 RGBA 字节（与格式化解包
+    ``_format_animated_image`` 同源），QTimer 按帧延迟驱动换帧。
+
+    仅用于小尺寸 GIF（估算 RGBA 内存 ≤ ``GIF_PREVIEW_MEMORY_BUDGET`` 且帧数
+    有限）；大 GIF 仍走 QMovie 流式播放，避免预览卡顿与内存暴涨。
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._timer = QtCore.QTimer(self)
+        self._timer.timeout.connect(self._next)
+        self._wand = None
+        self._durations: list[int] = []
+        self._loop = 1          # 0 = 无限，正数 = 循环次数（调用方已归一化）
+        self._count = 0
+        self._index = 0
+        self._repeats = 0
+        self._on_frame = None
+
+    def start(self, path: str, durations: list[int], loop: int, on_frame) -> bool:
+        """打开 GIF 并 coalesce；成功后立即回调 ``on_frame(raw_rgba, w, h)`` 显示首帧并启动定时器。
+
+        Wand/ImageMagick 不可用或解码失败时返回 ``False``（调用方回退 QMovie）。
+        """
+        try:
+            require_wand(configure_imagemagick(), "GIF 预览")
+            from wand.image import Image as WandImage
+
+            self._wand = WandImage(filename=path)
+            self._wand.coalesce()
+        except Exception:
+            self.stop()
+            return False
+        self._count = len(self._wand.sequence)
+        self._durations = list(durations or [])
+        self._loop = loop
+        self._index = 0
+        self._repeats = 0
+        self._on_frame = on_frame
+        self._show(0)
+        self._schedule()
+        return True
+
+    def _show(self, index: int) -> None:
+        try:
+            raw, width, height = _wand_rgba_bytes(self._wand.sequence[index])
+            if self._on_frame is not None:
+                self._on_frame(raw, width, height)
+        except Exception:
+            self._timer.stop()  # 解码失败不再尝试换帧
+
+    def _delay_ms(self) -> int:
+        if not self._durations:
+            return 100
+        return max(10, self._durations[min(self._index, len(self._durations) - 1)])
+
+    def _schedule(self) -> None:
+        self._timer.start(self._delay_ms())
+
+    def _next(self) -> None:
+        self._index += 1
+        if self._index >= self._count:
+            self._repeats += 1
+            if self._loop and self._repeats >= self._loop:
+                self._timer.stop()
+                return
+            self._index = 0
+        self._show(self._index)
+        self._schedule()
+
+    def stop(self) -> None:
+        self._timer.stop()
+        if self._wand is not None:
+            try:
+                self._wand.close()
+            except Exception:
+                pass
+            self._wand = None
+
+
 class ParameterPanel(QtWidgets.QWidget):
     changed = QtCore.Signal(dict)
     run_requested = QtCore.Signal()
@@ -158,6 +244,11 @@ class ParameterPanel(QtWidgets.QWidget):
     geometry_changed = QtCore.Signal()
 
     PREVIEW_SIZE = 200  # 固定预览框边长（1:1），不随预览内容变化
+    # 自定义 GIF 播放器（GifPreviewPlayer）的适用范围：带透明索引的小尺寸 GIF。
+    # 估算 RGBA 内存 = 帧数 × 宽 × 高 × 4，超过预算或帧数过多时回退 QMovie
+    # 流式播放（big.gif 1185 帧 956×488 估算 ≈2.2GB，coalesce ≈8.7s，不可接受）。
+    GIF_PREVIEW_MEMORY_BUDGET = 64 * 1024 * 1024
+    GIF_PREVIEW_MAX_FRAMES = 512
     RUN_BUTTON_ICON = "fa6s.play"          # 节点「运行」键图标（空闲：播放）
     STOP_BUTTON_ICON = "fa6s.stop" # 节点「运行」键图标（运行中：可中断）
     STATUS_STYLE = {
@@ -385,45 +476,97 @@ class ParameterPanel(QtWidgets.QWidget):
         self.release_preview()
         if not path:
             return
-        movie = QtGui.QMovie(str(path)) if str(path).lower().endswith(".gif") else None
-        if movie and movie.isValid():
-            movie.jumpToFrame(0)
-            if self._preview_1to1:
-                # 1:1 查看 GIF：完全不缩放，预览框 = 动画原始画布尺寸
-                # （QMovie 不调 setScaledSize 即按原始尺寸播放）。
-                size = movie.currentPixmap().size()
-                if size.isEmpty():
-                    size = QtCore.QSize(self.PREVIEW_SIZE, self.PREVIEW_SIZE)
-                self.preview.setFixedSize(size)
-                self.preview.setMovie(movie)
-                self._movie = movie
-                movie.start()
-                self.adjustSize()
-                self.geometry_changed.emit()
-            else:
-                movie.setScaledSize(self._fit_preview_size(movie.currentPixmap().size()))
-                self.preview.setMovie(movie)
-                self._movie = movie
-                movie.start()
-        else:
-            pixmap = QtGui.QPixmap(str(path))
-            if pixmap.isNull():
+        if str(path).lower().endswith(".gif"):
+            # 带透明的 GIF 走自定义播放器（透明区域与序列预览一致）；其余回退 QMovie。
+            info = gif_playback_info(str(path))
+            if self._should_use_custom_gif_player(info) and self._start_custom_gif_player(str(path), info):
                 return
-            if self._preview_1to1:
-                # 1:1 分辨率查看：完全不缩放、不裁剪，预览框 = 图片原始像素尺寸。
-                size = pixmap.size()
-                self.preview.setFixedSize(size)
-                self.preview.setPixmap(pixmap)
-                self.adjustSize()
-                self.geometry_changed.emit()
-            else:
-                self.preview.setPixmap(pixmap.scaled(
-                    self._fit_preview_size(pixmap.size()),
-                    QtCore.Qt.AspectRatioMode.KeepAspectRatio,
-                    QtCore.Qt.TransformationMode.SmoothTransformation,
-                ))
+            movie = QtGui.QMovie(str(path))
+            if movie and movie.isValid():
+                movie.jumpToFrame(0)
+                if self._preview_1to1:
+                    # 1:1 查看 GIF：完全不缩放，预览框 = 动画原始画布尺寸
+                    # （QMovie 不调 setScaledSize 即按原始尺寸播放）。
+                    size = movie.currentPixmap().size()
+                    if size.isEmpty():
+                        size = QtCore.QSize(self.PREVIEW_SIZE, self.PREVIEW_SIZE)
+                    self.preview.setFixedSize(size)
+                    self.preview.setMovie(movie)
+                    self._movie = movie
+                    movie.start()
+                    self.adjustSize()
+                    self.geometry_changed.emit()
+                else:
+                    movie.setScaledSize(self._fit_preview_size(movie.currentPixmap().size()))
+                    self.preview.setMovie(movie)
+                    self._movie = movie
+                    movie.start()
+                return
+        pixmap = QtGui.QPixmap(str(path))
+        if pixmap.isNull():
+            return
+        if self._preview_1to1:
+            # 1:1 分辨率查看：完全不缩放、不裁剪，预览框 = 图片原始像素尺寸。
+            size = pixmap.size()
+            self.preview.setFixedSize(size)
+            self.preview.setPixmap(pixmap)
+            self.adjustSize()
+            self.geometry_changed.emit()
+        else:
+            self.preview.setPixmap(pixmap.scaled(
+                self._fit_preview_size(pixmap.size()),
+                QtCore.Qt.AspectRatioMode.KeepAspectRatio,
+                QtCore.Qt.TransformationMode.SmoothTransformation,
+            ))
+
+    # --- 自定义 GIF 播放器（透明区域正确显示；Qt QMovie 会忽略透明色索引） ---
+
+    def _should_use_custom_gif_player(self, info: dict | None) -> bool:
+        """是否用自定义播放器：GIF 声明了透明索引，且估算解码成本在预算内。"""
+        if info is None or info["transparent_index"] is None:
+            return False
+        estimated = info["frame_count"] * info["width"] * info["height"] * 4
+        return (
+            info["frame_count"] <= self.GIF_PREVIEW_MAX_FRAMES
+            and estimated <= self.GIF_PREVIEW_MEMORY_BUDGET
+        )
+
+    def _start_custom_gif_player(self, path: str, info: dict) -> bool:
+        """启动 Wand 解码的自定义 GIF 播放器；失败返回 False（调用方回退 QMovie）。"""
+        player = GifPreviewPlayer(self)
+        loop = info["loop"] if info["loop"] is not None else 1  # 未声明循环 → 播放一次
+        if not player.start(path, info["durations_ms"], loop, self._on_gif_frame):
+            player.deleteLater()
+            return False
+        self._gif_player = player
+        return True
+
+    def _on_gif_frame(self, raw: bytes, width: int, height: int) -> None:
+        """自定义播放器每帧回调：把 RGBA 字节显示到预览框（透明区域保留 alpha）。"""
+        image = QtGui.QImage(raw, width, height, width * 4, QtGui.QImage.Format.Format_RGBA8888)
+        if image.isNull():
+            return
+        image = image.copy()  # 与原始 bytes 缓冲解耦
+        pixmap = QtGui.QPixmap.fromImage(image)
+        if self._preview_1to1:
+            # 1:1：预览框 = 帧原始像素尺寸，不缩放不裁剪。
+            self.preview.setFixedSize(width, height)
+            self.preview.setPixmap(pixmap)
+            self.adjustSize()
+            self.geometry_changed.emit()
+        else:
+            self.preview.setPixmap(pixmap.scaled(
+                self._fit_preview_size(QtCore.QSize(width, height)),
+                QtCore.Qt.AspectRatioMode.KeepAspectRatio,
+                QtCore.Qt.TransformationMode.SmoothTransformation,
+            ))
 
     def release_preview(self) -> None:
+        player = getattr(self, "_gif_player", None)
+        if player is not None:
+            player.stop()
+            player.deleteLater()
+            self._gif_player = None
         movie = getattr(self, "_movie", None)
         if movie is not None:
             movie.stop()

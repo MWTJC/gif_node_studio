@@ -6,7 +6,7 @@ from typing import Any
 import av
 from PIL import Image, ImageSequence
 
-from .domain import AnalysisResult, MediaKind, MediaManifest, SequenceArtifact
+from .domain import AnalysisResult, MediaKind, MediaManifest, MultiOutput, SequenceArtifact
 
 VIDEO_EXTENSIONS = {
     ".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".flv",
@@ -320,6 +320,32 @@ def video_duration_seconds(path: str | Path) -> float | None:
     return None
 
 
+def gif_playback_info(path: str | Path) -> dict[str, Any] | None:
+    """解析 GIF 的播放信息（帧数/尺寸/每帧延迟/循环/透明索引），供预览播放器使用。
+
+    只扫描块结构不解码像素（与 ``_gif_parse`` 同源）；``transparent_index``
+    来自各帧图形控制扩展（GCE）的透明标志（``gif_palette_entries`` 同源）；
+    解析失败返回 ``None``（调用方回退 QMovie）。``loop``：0=无限循环，
+    None=未声明（播放一次），正数=循环次数。
+    """
+    parsed = _gif_parse(path)
+    if parsed is None:
+        return None
+    transparent: int | None = None
+    try:
+        _entries, transparent = gif_palette_entries(path)
+    except Exception:
+        pass
+    return {
+        "frame_count": parsed["frame_count"],
+        "width": parsed["width"],
+        "height": parsed["height"],
+        "durations_ms": parsed["durations_ms"],
+        "loop": parsed["loop"],
+        "transparent_index": transparent,
+    }
+
+
 def gif_native_fps(path: str | Path) -> float:
     """GIF 源原生帧率：帧时间（毫秒）中位数换算为 fps（1000 / 中位数 ms）。
 
@@ -372,6 +398,14 @@ def source_frame_count(manifest: MediaManifest) -> int | None:
 
 
 def describe_output(output: Any) -> dict[str, Any]:
+    if isinstance(output, MultiOutput):
+        # 多输出节点（RGBA 通道分离）：按端口名逐通道给出帧数/尺寸摘要。
+        info: dict[str, Any] = {}
+        for name, value in output.ports.items():
+            if isinstance(value, SequenceArtifact):
+                info[f"{name} 帧数"] = len(value.frames)
+                info[f"{name} 尺寸"] = f"{value.width} × {value.height}"
+        return info
     if isinstance(output, AnalysisResult):
         # 分析类节点：合并预览文件信息与附加元数据（颜色数/分辨率等）。
         info: dict[str, Any] = {}

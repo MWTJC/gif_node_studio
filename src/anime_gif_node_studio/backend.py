@@ -155,6 +155,35 @@ DITHER_KEYS: dict[str, str] = {
     "杂色": "noise",
 }
 
+# ---------------------------------------------------------------------------
+# 序列相加节点：B 序列缩放算法 / 缩放策略
+# ---------------------------------------------------------------------------
+# 缩放算法下拉（中文标签 → 机器键 → PIL Resampling）。兰索斯质量最高，
+# 作为默认（与 PS「存储为 Web 所用格式」的默认双三次同属高质量重采样）。
+RESAMPLE_CHOICES: tuple[str, ...] = ("最近邻", "双线性", "双三次", "兰索斯")
+RESAMPLE_KEYS: dict[str, str] = {
+    "最近邻": "nearest",
+    "双线性": "bilinear",
+    "双三次": "bicubic",
+    "兰索斯": "lanczos",
+}
+RESAMPLE_MAP: dict[str, Image.Resampling] = {
+    "nearest": Image.Resampling.NEAREST,
+    "bilinear": Image.Resampling.BILINEAR,
+    "bicubic": Image.Resampling.BICUBIC,
+    "lanczos": Image.Resampling.LANCZOS,
+}
+
+# 缩放策略：拉伸（不保纵横比，铺满画布）/ 填充（保纵横比放大到铺满，
+# 溢出部分居中裁剪，保证画面填满）/ 适合（保纵横比缩小到完整容纳，
+# 未填满区域用全透明黑 rgba(0,0,0,0) 填充，保证画面无裁剪）。默认「适合」。
+SCALE_STRATEGY_CHOICES: tuple[str, ...] = ("拉伸", "填充", "适合")
+SCALE_STRATEGY_KEYS: dict[str, str] = {
+    "拉伸": "stretch",
+    "填充": "fill",
+    "适合": "fit",
+}
+
 
 def windows_palette_colors() -> tuple[tuple[int, int, int], ...]:
     """Windows 3.1 256 色系统调色板（近似）。
@@ -699,17 +728,131 @@ class MediaBackend:
         paths = self._parallel_pil_export(total, output, "色彩调整", process)
         return SequenceArtifact(paths, artifact.width, artifact.height, True, str(output))
 
-    def ping_pong(self, artifact: SequenceArtifact) -> SequenceArtifact:
-        output = self._job_dir("pingpong")
-        order = list(artifact.frames) + list(reversed(artifact.frames))
+    def rewind_sequence(self, artifact: SequenceArtifact) -> SequenceArtifact:
+        """序列倒带（序列 → 序列）：把序列倒序输出（逆序播放）。
+
+        不再自行追加序列（原「序列往复」行为）：如需往复效果，由用户
+        再接「序列相加」节点把倒带结果接到原序列末尾。
+        """
+        output = self._job_dir("rewind")
+        order = list(reversed(artifact.frames))
         paths: list[str] = []
         total = len(order)
         for index, source in enumerate(order):
             target = output / f"frame_{index:06d}.png"
             shutil.copy2(source, target)
             paths.append(str(target))
-            self._progress((index + 1) / total, "序列往复")
+            self._progress((index + 1) / total, "序列倒带")
         return SequenceArtifact(tuple(paths), artifact.width, artifact.height, artifact.has_alpha, str(output))
+
+    def concat_sequences(
+        self,
+        a: SequenceArtifact,
+        b: SequenceArtifact,
+        *,
+        resample: str = "lanczos",
+        strategy: str = "fit",
+    ) -> SequenceArtifact:
+        """序列相加（序列 → 序列）：以 A 序列分辨率为基准，缩放 B 后追加到 A 末尾。
+
+        - ``resample``（缩放算法，机器键）：nearest / bilinear / bicubic / lanczos，
+          PIL ``Image.resize`` 的重采样算法；
+        - ``strategy``（缩放策略，机器键）：
+          * ``stretch``（拉伸）：不保纵横比，直接铺满 A 画布；
+          * ``fill``（填充）：保纵横比放大到**铺满**画布（cover），溢出部分
+            居中裁剪——保证画面填满；
+          * ``fit``（适合）：保纵横比缩小到**完整容纳**（contain），居中贴在
+            透明画布上，未填满区域为全透明黑 rgba(0,0,0,0)——保证画面无裁剪。
+
+        A 的帧原样复制（已处于目标分辨率，像素不变）；B 的每帧按策略缩放后
+        追加。输出分辨率 = A 的分辨率，``has_alpha`` 恒为 True（适合策略会
+        产生透明边缘，B 自身也可能带透明）。
+        """
+        if strategy not in SCALE_STRATEGY_KEYS.values():
+            raise ValueError(f"未知缩放策略：{strategy}")
+        if resample not in RESAMPLE_MAP:
+            raise ValueError(f"未知缩放算法：{resample}")
+        if not a.frames:
+            raise ValueError("序列A为空，无法相加")
+        if not b.frames:
+            raise ValueError("序列B为空，无法相加")
+        output = self._job_dir("concat")
+        target_w, target_h = a.width, a.height
+        paths: list[str] = []
+        # 1) A 序列帧原样复制（分辨率基准，像素不变）。
+        for index, source in enumerate(a.frames):
+            target = output / f"frame_{index:06d}.png"
+            shutil.copy2(source, target)
+            paths.append(str(target))
+        # 2) B 序列帧按策略缩放 + 合成透明画布后追加。
+        resampler = RESAMPLE_MAP[resample]
+        for index, source in enumerate(b.frames):
+            with Image.open(source) as image:
+                rgba = image.convert("RGBA")
+            scaled = self._scale_to_canvas(rgba, target_w, target_h, strategy, resampler)
+            target = output / f"frame_{len(a.frames) + index:06d}.png"
+            scaled.save(target, "PNG", compress_level=PNG_CACHE_COMPRESS_LEVEL)
+            paths.append(str(target))
+            self._progress((index + 1) / len(b.frames), "序列相加")
+        return SequenceArtifact(tuple(paths), target_w, target_h, True, str(output))
+
+    @staticmethod
+    def _scale_to_canvas(
+        image: Image.Image,
+        width: int,
+        height: int,
+        strategy: str,
+        resampler: Image.Resampling,
+    ) -> Image.Image:
+        """把单帧缩放到 ``(width, height)`` 画布（见 ``concat_sequences`` 的策略语义）。"""
+        src_w, src_h = image.size
+        if strategy == "stretch":
+            return image.resize((width, height), resampler)
+        if strategy == "fill":
+            # cover：保纵横比放大到铺满画布，溢出部分居中裁剪。
+            scale = max(width / src_w, height / src_h)
+            new_w, new_h = max(1, round(src_w * scale)), max(1, round(src_h * scale))
+            scaled = image.resize((new_w, new_h), resampler)
+            left, top = (new_w - width) // 2, (new_h - height) // 2
+            return scaled.crop((left, top, left + width, top + height))
+        # fit：contain——保纵横比缩小到完整容纳，未填满区域为全透明黑。
+        scale = min(width / src_w, height / src_h)
+        new_w, new_h = max(1, round(src_w * scale)), max(1, round(src_h * scale))
+        scaled = image.resize((new_w, new_h), resampler)
+        canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        canvas.paste(scaled, ((width - new_w) // 2, (height - new_h) // 2), scaled)
+        return canvas
+
+    def split_channels(self, artifact: SequenceArtifact) -> tuple[SequenceArtifact, SequenceArtifact, SequenceArtifact, SequenceArtifact]:
+        """RGBA 通道分离（序列 → 四个序列）。
+
+        每个通道输出为**灰度图**（R==G==B，通道值复制到三通道），Alpha 恒为
+        255（不透明）——透明度通道同样以灰度图输出（灰度值 = 原 alpha 值），
+        便于直接预览与下游处理（透明像素若保留原 alpha 会在预览中不可见）。
+        返回 (红, 绿, 蓝, 透明度) 四个序列产物。
+        """
+        output = self._job_dir("channel")
+        channel_dirs = {name: output / name for name in ("red", "green", "blue", "alpha")}
+        for directory in channel_dirs.values():
+            directory.mkdir(parents=True, exist_ok=True)
+        paths: dict[str, list[str]] = {name: [] for name in channel_dirs}
+        total = len(artifact.frames)
+        for index, source in enumerate(artifact.frames):
+            with Image.open(source) as image:
+                rgba = image.convert("RGBA")
+            red, green, blue, alpha = rgba.split()
+            for name, channel in (("red", red), ("green", green), ("blue", blue), ("alpha", alpha)):
+                gray = channel.convert("L")
+                target = channel_dirs[name] / f"frame_{index:06d}.png"
+                Image.merge("RGB", (gray, gray, gray)).save(
+                    target, "PNG", compress_level=PNG_CACHE_COMPRESS_LEVEL
+                )
+                paths[name].append(str(target))
+            self._progress((index + 1) / total, "RGBA 通道分离")
+        return tuple(
+            SequenceArtifact(tuple(paths[name]), artifact.width, artifact.height, False, str(channel_dirs[name]))
+            for name in ("red", "green", "blue", "alpha")
+        )
 
     def sample_frames(
         self, artifact: SequenceArtifact, in_fps: int, out_fps: int

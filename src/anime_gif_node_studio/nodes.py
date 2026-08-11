@@ -12,10 +12,22 @@ from .backend import (
     DITHER_KEYS,
     DITHER_KINDS,
     POSTERIZE_LEVELS,
+    RESAMPLE_CHOICES,
+    RESAMPLE_KEYS,
+    SCALE_STRATEGY_CHOICES,
+    SCALE_STRATEGY_KEYS,
     MediaBackend,
     ordered_dither_map_names,
 )
-from .domain import AnalysisResult, CropSpec, MediaKind, MediaManifest, SequenceArtifact, compose_trim
+from .domain import (
+    AnalysisResult,
+    CropSpec,
+    MediaKind,
+    MediaManifest,
+    MultiOutput,
+    SequenceArtifact,
+    compose_trim,
+)
 from .media_info import source_frame_count, video_duration_seconds
 from .node_base import (
     NodeCategory,
@@ -441,7 +453,7 @@ class ContrastNode(SequenceNode):
 
 
 class PingPongNode(SequenceNode):
-    NODE_NAME = "序列往复"
+    NODE_NAME = "序列倒带"
 
     def __init__(self):
         super().__init__(
@@ -450,7 +462,12 @@ class PingPongNode(SequenceNode):
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
             ),
-            help="输入图片序列\n把逆序帧附加到原序列，往复一遍。\n输出图片序列",
+            help=(
+                "输入图片序列\n"
+                "把序列倒序输出（倒带）；不再自行追加序列。\n"
+                "如需往复（原序列+倒带），再接「序列相加」节点把倒带结果接到原序列末尾。\n"
+                "输出图片序列"
+            ),
         )
 
     def create_panel(self):
@@ -459,7 +476,53 @@ class PingPongNode(SequenceNode):
 
     @classmethod
     def execute(cls, inputs, params, backend):
-        return backend.ping_pong(cls.sequence(inputs))
+        return backend.rewind_sequence(cls.sequence(inputs))
+
+
+class SequenceAddNode(SequenceNode):
+    """序列相加：输入序列A/序列B，以 A 分辨率为基准缩放 B 后追加到 A 末尾。"""
+
+    NODE_NAME = "序列相加"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "sequence_add", self.NODE_NAME, NodeCategory.SEQUENCE,
+                inputs=(
+                    PortDefinition("序列A", PortType.SEQUENCE),
+                    PortDefinition("序列B", PortType.SEQUENCE),
+                ),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    P("resample", "缩放算法", "choice", "兰索斯", choices=RESAMPLE_CHOICES),
+                    P("strategy", "缩放策略", "choice", "适合", choices=SCALE_STRATEGY_CHOICES),
+                ),
+            ),
+            help=(
+                "输入图片序列A、序列B\n"
+                "以 A 序列分辨率为基准，把 B 序列按所选缩放算法与缩放策略缩放后追加到 A 末尾。\n"
+                "缩放策略：拉伸=不保纵横比铺满画布；填充=保纵横比放大到铺满（溢出居中裁剪，保证画面填满）；\n"
+                "适合=保纵横比缩小到完整容纳（未填满区域用全透明黑 rgba(0,0,0,0) 填充，保证画面无裁剪）。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        if len(inputs) < 2 or inputs[0] is None or inputs[1] is None:
+            raise ValueError("序列相加需要连接两个输入序列（序列A、序列B）")
+        a, b = inputs[0], inputs[1]
+        if not isinstance(a, SequenceArtifact) or not isinstance(b, SequenceArtifact):
+            raise ValueError("序列相加的两个输入都必须是图片序列")
+        return backend.concat_sequences(
+            a,
+            b,
+            resample=RESAMPLE_KEYS[params["resample"]],
+            strategy=SCALE_STRATEGY_KEYS[params["strategy"]],
+        )
 
 
 class SequenceTrimNode(SequenceNode):
@@ -629,6 +692,46 @@ class SamplingNode(SequenceNode):
         )
 
 
+class ChannelSplitNode(SequenceNode):
+    """RGBA 通道分离：输入一个序列，输出红/绿/蓝/透明度四个序列（均为灰度图）。"""
+
+    NODE_NAME = "RGBA通道分离"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "channel_split", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(
+                    PortDefinition("红通道", PortType.SEQUENCE),
+                    PortDefinition("绿通道", PortType.SEQUENCE),
+                    PortDefinition("蓝通道", PortType.SEQUENCE),
+                    PortDefinition("透明度通道", PortType.SEQUENCE),
+                ),
+            ),
+            help=(
+                "输入图片序列\n"
+                "把 RGBA 四个通道分离为四个独立序列。\n"
+                "每个通道输出为灰度图（通道值复制到三通道、不透明）：\n"
+                "透明度通道的灰度值即原 alpha 值（255=不透明，0=全透明）。\n"
+                "输出四个图片序列（红/绿/蓝/透明度通道）"
+            ),
+        )
+
+    def create_panel(self):
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        red, green, blue, alpha = backend.split_channels(cls.sequence(inputs))
+        return MultiOutput({
+            "红通道": red,
+            "绿通道": green,
+            "蓝通道": blue,
+            "透明度通道": alpha,
+        })
+
+
 class PaletteViewNode(StudioNode):
     """gif调色板查看：分析类节点，可接清单或序列，无输出。"""
 
@@ -661,7 +764,7 @@ class PaletteViewNode(StudioNode):
 
 
 class ResolutionViewNode(StudioNode):
-    """图片1:1分辨率查看：分析类节点，预览框按 1:1 原始像素显示。"""
+    """图片1:1分辨率查看：分析类节点，预览框按 1:1 原始像素显示；序列可滑条逐帧查看。"""
 
     NODE_NAME = "图片1:1分辨率查看"
 
@@ -676,25 +779,50 @@ class ResolutionViewNode(StudioNode):
             ),
             help=(
                 "输入图片序列/格式化清单\n"
-                "序列取第 0 帧 / 其他清单取首帧。"
+                "完全按素材原始像素尺寸 1:1 显示，不缩放、不裁剪。\n"
+                "序列输入可拖动滑条逐帧查看全部帧（GIF 清单直接播放动画，视频清单仅显示首帧）。"
             ),
         )
 
     def create_panel(self):
-        return ParameterPanel(self.definition, preview_1to1=True)
+        # 序列输入可逐帧滑条查看；GIF 清单走 QMovie 播放；预览框 1:1 不缩放。
+        return ParameterPanel(self.definition, scrub_frames=True, preview_1to1=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
         manifest = next((value for value in inputs if isinstance(value, MediaManifest)), None)
         sequence = next((value for value in inputs if isinstance(value, SequenceArtifact)), None)
         if manifest is not None and manifest.kind is MediaKind.ANIMATED_IMAGE:
-            # GIF：直接返回源 GIF，预览按 1:1 播放动画，元数据走 probe_gif（帧数/帧时间/颜色板颜色数）。
+            # GIF：直接返回源 GIF，预览按 1:1 播放动画（QMovie），无滑条。
             path = manifest.sources[0]
+            frames: tuple[str, ...] = ()
+        elif sequence is not None and sequence.frames:
+            # 序列：滑条逐帧 1:1 查看全部帧。
+            path = sequence.frames[0]
+            frames = tuple(sequence.frames)
+        elif manifest is not None and manifest.kind is MediaKind.STATIC_SEQUENCE:
+            # 静态图片序列清单：仅当未被裁剪/截取/缩放修改时，源文件本身即
+            # 原始帧，可滑条逐张 1:1 查看；已被修改（预览≠原始帧）时只显示
+            # 预览首帧，避免滑条内容与预览不一致。
+            untouched = (
+                manifest.crop == CropSpec()
+                and manifest.start is None
+                and manifest.end is None
+                and manifest.scale_percent == 100
+            )
+            if untouched and manifest.sources:
+                path = manifest.sources[0]
+                frames = tuple(manifest.sources)
+            else:
+                path = backend.analysis_first_frame(manifest, sequence)
+                frames = ()
         else:
+            # 视频清单等：仅取代表性首帧，无滑条。
             path = backend.analysis_first_frame(manifest, sequence)
+            frames = ()
         with Image.open(path) as image:
             size = f"{image.width} × {image.height}"
-        return AnalysisResult(path, {"分辨率": size})
+        return AnalysisResult(path, {"分辨率": size}, frames=frames)
 
 
 class PngExportNode(SequenceNode):
@@ -740,10 +868,12 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     GrayscaleNode,
     ContrastNode,
     PingPongNode,
+    SequenceAddNode,
     SequenceTrimNode,
     GifExportNode,
     DitherNode,
     SamplingNode,
+    ChannelSplitNode,
     PngExportNode,
     PaletteViewNode,
     ResolutionViewNode,
