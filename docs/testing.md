@@ -4,7 +4,7 @@
 
 ```bash
 cd "<workspace>/anime-gif-node-studio"
-./.venv/Scripts/python.exe -m pytest -q        # 全量：159 项通过（2026-08）
+./.venv/Scripts/python.exe -m pytest -q        # 全量：185 项通过（2026-08）
 PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
 ```
 

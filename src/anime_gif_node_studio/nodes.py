@@ -455,6 +455,33 @@ class ContrastNode(SequenceNode):
         return backend.contrast_sequence(cls.sequence(inputs), amount=float(params["amount"]))
 
 
+class InvertNode(SequenceNode):
+    NODE_NAME = "反相"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "invert", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+            ),
+            help=(
+                "输入图片序列\n"
+                "把每帧颜色反相（RGB 各通道取 255 − 原值，如黑↔白、红↔青），\n"
+                "Alpha 保留。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与其它一般处理节点一致：可拖动滑条逐帧预览序列图片。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.invert_sequence(cls.sequence(inputs))
+
+
 class PingPongNode(SequenceNode):
     NODE_NAME = "序列倒带"
 
@@ -492,8 +519,8 @@ class SequenceAddNode(SequenceNode):
             definition=NodeDefinition(
                 "sequence_add", self.NODE_NAME, NodeCategory.SEQUENCE,
                 inputs=(
-                    PortDefinition("序列A", PortType.SEQUENCE),
-                    PortDefinition("序列B", PortType.SEQUENCE),
+                    PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
                 ),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -569,6 +596,97 @@ class SequenceTrimNode(SequenceNode):
         )
 
 
+class ResolutionAlignNode(SequenceNode):
+    """分辨率统一：输入序列A/序列B，以 A 分辨率为基准把 B 缩放到 A 尺寸（供通道合并前对齐）。"""
+
+    NODE_NAME = "分辨率统一"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "resolution_align", self.NODE_NAME, NodeCategory.SEQUENCE,
+                inputs=(
+                    PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
+                ),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    # 与「序列相加」完全一致的缩放选项（单一源头 options.py）。
+                    P("resample", "缩放算法", kind="choice", options=RESAMPLE),
+                    P("strategy", "缩放策略", kind="choice", options=SCALE_STRATEGY),
+                ),
+            ),
+            help=(
+                "输入图片序列A、序列B\n"
+                "以 A 序列分辨率为基准，把 B 序列按所选缩放算法与缩放策略缩放\n"
+                "（与「序列相加」一致）。\n"
+                "输出处理后的 B 序列（帧数不变，尺寸 = A 的尺寸）。\n"
+                "供通道合并前对齐各通道分辨率使用。\n"
+                "缩放策略：拉伸=不保纵横比铺满画布；填充=保纵横比放大到铺满（溢出居中裁剪）；\n"
+                "适合=保纵横比缩小到完整容纳（未填满区域用全透明黑填充）。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与「序列相加」一致：可拖动滑条逐帧预览处理后的 B 序列。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        if len(inputs) < 2 or inputs[0] is None or inputs[1] is None:
+            raise ValueError("分辨率统一需要连接两个输入序列（序列A、序列B）")
+        a, b = inputs[0], inputs[1]
+        if not isinstance(a, SequenceArtifact) or not isinstance(b, SequenceArtifact):
+            raise ValueError("分辨率统一的两个输入都必须是图片序列")
+        return backend.align_resolution(
+            a,
+            b,
+            # 标签 → 机器键（与「序列相加」一致）。
+            resample=RESAMPLE.key_of(params["resample"]),
+            strategy=SCALE_STRATEGY.key_of(params["strategy"]),
+        )
+
+
+class LengthAlignNode(SequenceNode):
+    """序列长度统一：输入序列A/序列B，按 A 的长度从 0 帧截取 B（B 不够截则报错）。"""
+
+    NODE_NAME = "序列长度统一"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "length_align", self.NODE_NAME, NodeCategory.SEQUENCE,
+                inputs=(
+                    PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
+                ),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+            ),
+            help=(
+                "输入图片序列A、序列B\n"
+                "按 A 序列的长度统一 B：B 短于 A 时把 B 的帧循环复制延长到 A 的长度\n"
+                "（如 B=[f0,f1,f2]、A 长 5 → [f0,f1,f2,f0,f1]）；B 长于 A 时保留前 len(A) 帧。\n"
+                "分辨率不变（输出尺寸 = B 的尺寸）。\n"
+                "供通道合并前对齐各通道长度使用。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与「序列截取」一致：可拖动滑条逐帧预览截取后的 B 序列。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        if len(inputs) < 2 or inputs[0] is None or inputs[1] is None:
+            raise ValueError("序列长度统一需要连接两个输入序列（序列A、序列B）")
+        a, b = inputs[0], inputs[1]
+        if not isinstance(a, SequenceArtifact) or not isinstance(b, SequenceArtifact):
+            raise ValueError("序列长度统一的两个输入都必须是图片序列")
+        return backend.align_length(a, b)
+
+
 class GifExportNode(SequenceNode):
     NODE_NAME = "GIF 合成"
 
@@ -585,21 +703,33 @@ class GifExportNode(SequenceNode):
                 params=(
                     P("fps", "帧速", "float", 12.0, 0.1, 100),
                     P("size_percent", "尺寸 %", "int", 100, 1, 100),
-                    P("optimize_layers", "帧优化", "bool", True),
-                    P("optimize_transparency", "透明优化", "bool", True),
+                    # 用户实测：帧优化/透明优化默认不勾选（默认导出未经优化的完整帧）。
+                    P("optimize_layers", "帧优化", "bool", False),
+                    P("optimize_transparency", "透明优化", "bool", False),
+                    # 纯显示选项（与「图片1:1分辨率查看」的「透明背景」一致）：
+                    # 勾选后预览框改用绿幕/品红色，便于观察透明通道，不触发运行。
+                    P("transparent_preview", "透明预览", "bool", False),
                 ),
             ),
             help=(
                 "输入图片序列\n合并图片序列为gif文件；\n"
                 "「帧优化」合并帧间未变化区域，「透明优化」把帧间未变化的像素置为透明；"
-                "\n两项优化互相独立。"
+                "\n两项优化默认不勾选（导出未经优化的完整帧），互相独立。\n"
+                "「透明预览」勾选后预览框改用绿幕/品红色背景（颜色在「设置」中可选），"
+                "\n便于观察透明通道（纯显示选项，不触发运行）。"
             ),
         )
 
     def create_panel(self):
         # preview_1to1：预览框与「图片1:1分辨率查看」节点一致——按 GIF 原始
-        # 像素尺寸显示，不缩放、不裁剪（gif 合成产物 preview.gif 为最终画布尺寸）。
-        return ParameterPanel(self.definition, export_enabled=True, preview_1to1=True)
+        # 像素尺寸显示，不缩放、不裁剪（gif 合成产物 preview.gif 为最终画布尺寸）；
+        # preview_bg_param：把「透明预览」勾选框接为纯显示选项（绿幕/品红背景）。
+        return ParameterPanel(
+            self.definition,
+            export_enabled=True,
+            preview_1to1=True,
+            preview_bg_param="transparent_preview",
+        )
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -718,10 +848,10 @@ class ChannelSplitNode(SequenceNode):
                 "channel_split", self.NODE_NAME, NodeCategory.PROCESS,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(
-                    PortDefinition("红通道", PortType.SEQUENCE),
-                    PortDefinition("绿通道", PortType.SEQUENCE),
-                    PortDefinition("蓝通道", PortType.SEQUENCE),
-                    PortDefinition("透明度通道", PortType.SEQUENCE),
+                    PortDefinition("红通道", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("绿通道", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("蓝通道", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("透明度通道", PortType.SEQUENCE, show_name=True),
                 ),
             ),
             help=(
@@ -757,10 +887,10 @@ class ChannelMergeNode(SequenceNode):
             definition=NodeDefinition(
                 "channel_merge", self.NODE_NAME, NodeCategory.PROCESS,
                 inputs=(
-                    PortDefinition("红通道", PortType.SEQUENCE),
-                    PortDefinition("绿通道", PortType.SEQUENCE),
-                    PortDefinition("蓝通道", PortType.SEQUENCE),
-                    PortDefinition("透明度通道", PortType.SEQUENCE),
+                    PortDefinition("红通道", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("绿通道", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("蓝通道", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("透明度通道", PortType.SEQUENCE, show_name=True),
                 ),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
             ),
@@ -783,6 +913,76 @@ class ChannelMergeNode(SequenceNode):
         # 输入按端口定义顺序占位（未连接为 None）：红/绿/蓝/透明度。
         red, green, blue, alpha = (inputs + [None] * 4)[:4]
         return backend.merge_channels(red, green, blue, alpha)
+
+
+class AlphaSplitNode(SequenceNode):
+    """A通道提取：输入 RGBA 序列 → 输出 alpha 通道灰度序列（只物化 1 份缓存）。
+
+    与「RGBA通道分离」的透明度通道语义一致，但不额外物化红/绿/蓝三份
+    通道缓存——只想提取 alpha 时无需为 RGBA 分离的 4 份缓存付账。
+    """
+
+    NODE_NAME = "A通道提取"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "alpha_split", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("透明度通道", PortType.SEQUENCE),),
+            ),
+            help=(
+                "输入图片序列\n"
+                "提取 alpha（透明度）通道为灰度序列（灰度值 = 原 alpha，R==G==B、不透明），\n"
+                "与「RGBA通道分离」的透明度通道语义一致，但只物化 1 份缓存\n"
+                "（RGBA 分离会同时物化红/绿/蓝/透明度 4 份缓存）。\n"
+                "输出透明度通道序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与通道分离节点一致：可拖动滑条逐帧预览 alpha 灰度序列。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.split_alpha(cls.sequence(inputs))
+
+
+class AlphaMergeNode(SequenceNode):
+    """A通道合并：RGB 序列 + alpha 灰度序列 → RGBA 序列（与 A通道分离 互逆）。"""
+
+    NODE_NAME = "A通道合并"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "alpha_merge", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(
+                    PortDefinition("RGB序列", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("透明度通道", PortType.SEQUENCE, show_name=True),
+                ),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+            ),
+            help=(
+                "输入图片序列 RGB序列、透明度通道\n"
+                "把 RGB 序列的彩色通道与透明度通道的灰度值合并为 RGBA 序列\n"
+                "（与「A通道分离」互逆：split→merge 可像素级还原）。\n"
+                "透明度通道未连接时按不透明处理（alpha=255）；\n"
+                "长度/帧尺寸不一致时运行报错。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与通道合并节点一致：可拖动滑条逐帧预览合并结果。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        # 输入按端口定义顺序占位（未连接为 None）：RGB序列/透明度通道。
+        rgb, alpha = (inputs + [None] * 2)[:2]
+        return backend.merge_alpha(rgb, alpha)
 
 
 class PaletteViewNode(StudioNode):
@@ -931,14 +1131,19 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     BinarizeNode,
     GrayscaleNode,
     ContrastNode,
+    InvertNode,
     PingPongNode,
     SequenceAddNode,
     SequenceTrimNode,
+    ResolutionAlignNode,
+    LengthAlignNode,
     GifExportNode,
     DitherNode,
     SamplingNode,
     ChannelSplitNode,
     ChannelMergeNode,
+    AlphaSplitNode,
+    AlphaMergeNode,
     PngExportNode,
     PaletteViewNode,
     ResolutionViewNode,

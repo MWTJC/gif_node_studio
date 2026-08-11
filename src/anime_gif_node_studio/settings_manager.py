@@ -111,6 +111,18 @@ ALPHA_BG = SettingGroup(
     default="#00FF00",
 )
 
+# ---------------------------------------------------------------------------
+# 缓存管理设置（自由值，不走 SettingGroup——那是枚举类选项的唯一源头）
+# ---------------------------------------------------------------------------
+# - cache/dir：临时缓存根目录。默认 = 软件根目录 cache/（与 MainWindow 现状
+#   一致；开发=项目根，打包=exe 目录）；可在设置对话框修改，下次启动生效。
+# - cache/limit_mb：缓存总大小上限（MB）。默认 4 GB，钳制到 [64, 102400]；
+#   超限时自动淘汰最旧中间缓存（见 backend.enforce_cache_limit）。
+DEFAULT_CACHE_DIR = str(app_root_dir() / "cache")
+CACHE_LIMIT_MIN_MB = 64
+CACHE_LIMIT_MAX_MB = 102400
+DEFAULT_CACHE_LIMIT_MB = 4096
+
 # 兼容别名：均由选项组派生（非平行定义）——组内改名时这里在导入期抛 KeyError，
 # 立刻暴露漂移而不是静默沿用旧值。
 THEME_LIGHT = THEME.value_of("浅色")
@@ -131,6 +143,11 @@ class SettingsManager:
     DEFAULT_THEME = THEME.default
     DEFAULT_PIPE_STYLE = 1   # NodeGraphQt PipeLayoutEnum.CURVED.value
     DEFAULT_GRID_MODE = 2    # NodeGraphQt ViewerEnum.GRID_DISPLAY_LINES.value
+    # 缓存管理默认值（模块级常量，见文件顶部；类属性镜像供实例/对话框引用）。
+    DEFAULT_CACHE_DIR = DEFAULT_CACHE_DIR
+    CACHE_LIMIT_MIN_MB = CACHE_LIMIT_MIN_MB
+    CACHE_LIMIT_MAX_MB = CACHE_LIMIT_MAX_MB
+    DEFAULT_CACHE_LIMIT_MB = DEFAULT_CACHE_LIMIT_MB
 
     def __init__(self, path: str | Path | None = None):
         self.path = Path(path) if path is not None else app_root_dir() / "settings.ini"
@@ -193,6 +210,35 @@ class SettingsManager:
             raise ValueError(f"未知透明背景色：{value}")
         self.set("view/alpha_bg", value)
 
+    # --- 缓存管理（临时缓存目录 / 总大小上限） ---
+
+    def cache_dir(self) -> str:
+        value = self.get("cache/dir", self.DEFAULT_CACHE_DIR)
+        return value if value and str(value).strip() else self.DEFAULT_CACHE_DIR
+
+    def set_cache_dir(self, value: str) -> None:
+        raw = str(value).strip()
+        if not raw:
+            raise ValueError("缓存目录不能为空")
+        path = Path(raw).expanduser()
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            probe = path / ".write_probe"
+            probe.write_text("probe", encoding="utf-8")
+            probe.unlink(missing_ok=True)
+        except OSError as exc:
+            raise ValueError(f"缓存目录不可用（无法创建或写入）：{raw}（{exc}）") from exc
+        # 存储绝对化路径（相对路径/家目录展开后落盘，避免下次启动时基准变化）。
+        self.set("cache/dir", str(path.resolve()))
+
+    def cache_limit_mb(self) -> int:
+        value = self._as_int(self.get("cache/limit_mb", self.DEFAULT_CACHE_LIMIT_MB), self.DEFAULT_CACHE_LIMIT_MB)
+        return max(self.CACHE_LIMIT_MIN_MB, min(self.CACHE_LIMIT_MAX_MB, value))
+
+    def set_cache_limit_mb(self, mb: int) -> None:
+        clamped = max(self.CACHE_LIMIT_MIN_MB, min(self.CACHE_LIMIT_MAX_MB, int(mb)))
+        self.set("cache/limit_mb", clamped)
+
     # --- 重置 ---
 
     def reset(self) -> None:
@@ -201,6 +247,9 @@ class SettingsManager:
         self.set_pipe_style(self.DEFAULT_PIPE_STYLE)
         self.set_grid_mode(self.DEFAULT_GRID_MODE)
         self.set_alpha_bg(ALPHA_BG.default)
+        # 缓存设置：默认值即合法，直接写存储值（不做可用性探测，避免副作用）。
+        self.set("cache/dir", self.DEFAULT_CACHE_DIR)
+        self.set_cache_limit_mb(self.DEFAULT_CACHE_LIMIT_MB)
 
 
 # ---------------------------------------------------------------------------
@@ -266,7 +315,7 @@ class SettingsDialog(QtWidgets.QDialog):
     alpha_bg_changed = QtCore.Signal(str)
 
     DIALOG_WIDTH = 440
-    DIALOG_HEIGHT = 340
+    DIALOG_HEIGHT = 470
 
     def __init__(self, settings: SettingsManager, parent=None):
         super().__init__(parent)
@@ -306,6 +355,33 @@ class SettingsDialog(QtWidgets.QDialog):
         alpha_hint.setStyleSheet("color:#909090;")
         form.addRow("透明背景色", self.alpha_bg_combo)
         form.addRow(alpha_hint)
+
+        # ---- 缓存管理：缓存目录（可调路径，下次启动生效）+ 总大小上限 ----
+        cache_dir_row = QtWidgets.QWidget()
+        cache_dir_layout = QtWidgets.QHBoxLayout(cache_dir_row)
+        cache_dir_layout.setContentsMargins(0, 0, 0, 0)
+        self.cache_dir_edit = QtWidgets.QLineEdit(settings.cache_dir())
+        self.cache_dir_edit.setReadOnly(True)
+        self.cache_dir_browse = QtWidgets.QPushButton("浏览…")
+        self.cache_dir_browse.clicked.connect(self._on_browse_cache_dir)
+        cache_dir_layout.addWidget(self.cache_dir_edit, 1)
+        cache_dir_layout.addWidget(self.cache_dir_browse)
+        form.addRow("缓存目录", cache_dir_row)
+        cache_hint = QtWidgets.QLabel("临时缓存目录；更改将于下次启动生效（旧缓存目录不会被自动删除）。")
+        cache_hint.setWordWrap(True)
+        cache_hint.setStyleSheet("color:#909090;")
+        form.addRow(cache_hint)
+
+        self.cache_limit_spin = QtWidgets.QSpinBox()
+        self.cache_limit_spin.setRange(settings.CACHE_LIMIT_MIN_MB, settings.CACHE_LIMIT_MAX_MB)
+        self.cache_limit_spin.setSuffix(" MB")
+        self.cache_limit_spin.setValue(settings.cache_limit_mb())
+        self.cache_limit_spin.valueChanged.connect(self._on_cache_limit_changed)
+        form.addRow("缓存大小上限", self.cache_limit_spin)
+        limit_hint = QtWidgets.QLabel("缓存总大小超过上限时，自动清理最旧的中间缓存（保留各节点最新结果与导出缓存）。")
+        limit_hint.setWordWrap(True)
+        limit_hint.setStyleSheet("color:#909090;")
+        form.addRow(limit_hint)
 
         hint = QtWidgets.QLabel("「连线样式」「背景网格」由工具栏按钮切换，变更后自动保存到设置。")
         hint.setWordWrap(True)
@@ -392,6 +468,24 @@ class SettingsDialog(QtWidgets.QDialog):
         self.settings.set_alpha_bg(value)
         self.alpha_bg_changed.emit(value)
 
+    def _on_browse_cache_dir(self) -> None:
+        """选择缓存目录：校验可写后保存（下次启动生效），失败弹警告并保持原值。"""
+        directory = QtWidgets.QFileDialog.getExistingDirectory(
+            self, "选择缓存目录", self.cache_dir_edit.text()
+        )
+        if not directory:
+            return
+        try:
+            self.settings.set_cache_dir(directory)
+        except ValueError as exc:
+            QtWidgets.QMessageBox.warning(self, "缓存目录不可用", str(exc))
+            return
+        self.cache_dir_edit.setText(self.settings.cache_dir())
+
+    def _on_cache_limit_changed(self, mb: int) -> None:
+        """缓存大小上限变更：立即保存（钳制到合法范围后落盘）。"""
+        self.settings.set_cache_limit_mb(mb)
+
     def _on_reset(self) -> None:
         self.settings.reset()
         index = self.theme_combo.findData(self.settings.theme())
@@ -402,6 +496,9 @@ class SettingsDialog(QtWidgets.QDialog):
         self.alpha_bg_combo.setCurrentIndex(alpha_index)
         if self.settings.alpha_bg() != self.alpha_bg_combo.currentData():
             self.alpha_bg_changed.emit(self.settings.alpha_bg())
+        # 缓存设置同步回默认（目录直接回写，上限经 valueChanged 自动保存）。
+        self.cache_dir_edit.setText(self.settings.cache_dir())
+        self.cache_limit_spin.setValue(self.settings.cache_limit_mb())
         self.reset_requested.emit()
 
     @staticmethod

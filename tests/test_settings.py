@@ -321,3 +321,89 @@ def test_settings_dialog_reset(qapp, tmp_path):
         assert emitted == [True]
     finally:
         dialog.close()
+
+
+# ---------------------------------------------------------------------------
+# 缓存管理设置（缓存目录 / 缓存大小上限）
+# ---------------------------------------------------------------------------
+
+
+def test_settings_manager_cache_dir_default_and_round_trip(tmp_path):
+    """缓存目录：默认 = 软件根目录 cache/；设置/读取往返（绝对化落盘）。"""
+    from anime_gif_node_studio.settings_manager import DEFAULT_CACHE_DIR
+    from anime_gif_node_studio.settings_manager import SettingsManager
+
+    settings = SettingsManager(str(tmp_path / "settings.ini"))
+    assert settings.cache_dir() == DEFAULT_CACHE_DIR
+
+    custom = tmp_path / "sub" / "cache_dir"
+    settings.set_cache_dir(str(custom))
+    assert settings.cache_dir() == str(custom.resolve())
+    assert custom.is_dir()  # setter 已创建目录并写入探测
+
+    # 落盘：重新构造一个管理器读取同一文件（模拟重启）。
+    reloaded = SettingsManager(str(tmp_path / "settings.ini"))
+    assert reloaded.cache_dir() == str(custom.resolve())
+
+
+def test_settings_manager_cache_dir_invalid_rejected(tmp_path):
+    """缓存目录非法（空 / 指向已有文件）时 set_cache_dir 抛 ValueError。"""
+    from anime_gif_node_studio.settings_manager import SettingsManager
+
+    settings = SettingsManager(str(tmp_path / "settings.ini"))
+    with pytest.raises(ValueError, match="不能为空"):
+        settings.set_cache_dir("   ")
+    occupied = tmp_path / "occupied.txt"
+    occupied.write_text("x", encoding="utf-8")
+    with pytest.raises(ValueError, match="不可用"):
+        settings.set_cache_dir(str(occupied))  # 已存在同名文件 → mkdir 失败
+
+
+def test_settings_manager_cache_limit_default_and_clamp(tmp_path):
+    """缓存大小上限：默认 4096 MB；越界钳制到 [64, 102400]。"""
+    from anime_gif_node_studio.settings_manager import SettingsManager
+
+    settings = SettingsManager(str(tmp_path / "settings.ini"))
+    assert settings.cache_limit_mb() == 4096
+    settings.set_cache_limit_mb(512)
+    assert settings.cache_limit_mb() == 512
+    settings.set_cache_limit_mb(1)        # 低于下限 → 钳到 64
+    assert settings.cache_limit_mb() == 64
+    settings.set_cache_limit_mb(999999)   # 高于上限 → 钳到 102400
+    assert settings.cache_limit_mb() == 102400
+
+
+def test_settings_reset_restores_cache_defaults(tmp_path):
+    """重置设置恢复缓存默认（目录 + 上限）。"""
+    from anime_gif_node_studio.settings_manager import (
+        DEFAULT_CACHE_DIR,
+        DEFAULT_CACHE_LIMIT_MB,
+        SettingsManager,
+    )
+
+    settings = SettingsManager(str(tmp_path / "settings.ini"))
+    settings.set_cache_dir(str(tmp_path / "custom"))
+    settings.set_cache_limit_mb(512)
+    settings.reset()
+    assert settings.cache_dir() == DEFAULT_CACHE_DIR
+    assert settings.cache_limit_mb() == DEFAULT_CACHE_LIMIT_MB
+
+
+def test_settings_dialog_cache_rows(qapp, tmp_path):
+    """设置对话框包含缓存目录行（只读 + 浏览按钮）与缓存大小上限行，与设置同步。"""
+    from anime_gif_node_studio.settings_manager import SettingsDialog, SettingsManager
+
+    settings = SettingsManager(str(tmp_path / "settings.ini"))
+    dialog = SettingsDialog(settings)
+    try:
+        assert dialog.cache_dir_edit.text() == settings.cache_dir()
+        assert dialog.cache_dir_edit.isReadOnly() is True
+        assert dialog.cache_dir_browse.text() == "浏览…"
+        assert dialog.cache_limit_spin.value() == settings.cache_limit_mb()
+        assert dialog.cache_limit_spin.minimum() == settings.CACHE_LIMIT_MIN_MB
+        assert dialog.cache_limit_spin.maximum() == settings.CACHE_LIMIT_MAX_MB
+        # 修改上限 → 立即保存。
+        dialog.cache_limit_spin.setValue(512)
+        assert settings.cache_limit_mb() == 512
+    finally:
+        dialog.close()

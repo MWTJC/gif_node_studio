@@ -38,6 +38,7 @@ class NodeCategory(str, Enum):
 class PortDefinition:
     name: str
     type: PortType
+    show_name: bool = False  # 是否在节点上显示端口名；多输入/输出节点置 True 便于区分端口
 
 
 @dataclass(frozen=True)
@@ -1242,9 +1243,9 @@ class StudioNode(BaseNode, ABC):
         # after their declaration instead of the base default.
         self.NODE_NAME = definition.title
         for port in self.definition.inputs:
-            self.add_input(port.name, display_name=False, color=self.PORT_COLORS[port.type])
+            self.add_input(port.name, display_name=port.show_name, color=self.PORT_COLORS[port.type])
         for port in self.definition.outputs:
-            self.add_output(port.name, display_name=False, color=self.PORT_COLORS[port.type])
+            self.add_output(port.name, display_name=port.show_name, color=self.PORT_COLORS[port.type])
         self.params = self.definition.default_params()
         for name, value in self.params.items():
             self.create_property(name, value)

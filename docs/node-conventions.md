@@ -21,13 +21,13 @@
 
 ## 注册表与目录派生
 
-- 唯一有序注册表：`NODE_CLASSES`（当前 25 个具体类）。
+- 唯一有序注册表：`NODE_CLASSES`（当前 30 个具体类）。
 - 由于声明只在实例上，目录按 `TestModuleLib.get_all_test()` 的方式**实例化每个类一次**并记忆化
   （`_definitions_by_class()`），再派生：
   - `node_definitions()` — 目录（类别分组、按钮标题）；
   - `node_class_by_kind(kind)` — kind → 类（`create_node` 用）；
   - `definition_by_kind(kind)` — kind → 定义。
-- 实测：目录构建（实例化 25 个节点）约 **57 ms**，缓存后 kind 查找约 **4 µs**；
+- 实测：目录构建（实例化 30 个节点）约 **57 ms**，缓存后 kind 查找约 **4 µs**；
   目录只在 QApplication 存在时调用（运行时安全）。
 - 禁止平行注册表（`NODE_DEFINITIONS` / `NODE_TYPES_BY_KIND` / `NODE_HELP` 等历史形态已移除）。
 

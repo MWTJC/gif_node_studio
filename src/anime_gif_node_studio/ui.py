@@ -11,10 +11,9 @@ import qtawesome as qta
 from .backend import MediaBackend
 from .domain import AnalysisResult, MediaKind, MediaManifest, MultiOutput, SequenceArtifact
 from .logging_setup import setup_logging
-from .media_info import describe_output, display_metadata
+from .media_info import describe_output, display_metadata, format_bytes
 from .node_base import NodeDefinition, ParameterPanel, PortType, SliderSpinBox, StudioNode
 from .nodes import NODE_CLASSES, NodeCategory, node_class_by_kind, node_definitions, node_help_by_kind
-from .paths import app_root_dir
 from .settings_manager import (
     SettingsDialog,
     SettingsManager,
@@ -179,10 +178,13 @@ class MainWindow(QtWidgets.QMainWindow):
         setup_logging()
         self.setWindowTitle("GIF Node Studio")
         self.setWindowIcon(qta.icon('mdi.animation', color='grey'))
-        # 临时缓存目录：软件根目录下 cache/（打包后为 exe 目录下 cache/）。
-        self.backend = MediaBackend(workspace or app_root_dir() / "cache")
+        # 临时缓存目录：默认软件根目录下 cache/（打包后为 exe 目录下 cache/），
+        # 可在设置中修改（下次启动生效）；workspace 参数（测试注入）优先。
+        self.backend = MediaBackend(workspace or self.settings.cache_dir())
         self.backend.clear_workspace()
         self.worker = ExecutionWorker(self); self.active_request = None; self.active_revisions = {}; self.operation_elapsed = {}; self.auto_mode = False
+        # 缓存超限淘汰提示：工作线程写入（_execute_step），UI 线程在运行完成时显示并清空。
+        self._cache_eviction_note = None
         self._auto_pending: list[StudioNode] = []
         self._auto_last_run = 0.0
         self._auto_timer = QtCore.QTimer(self)
@@ -865,6 +867,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 current.panel.release_preview()
         self.active_request = (request_id, order, node)
         self.active_revisions = {current.id: current.revision for current in order}
+        # 缓存大小上限在提交前（UI 线程）读取一次，工作线程不再触碰 QSettings。
+        self._active_cache_limit_bytes = self.settings.cache_limit_mb() * 1024 * 1024
         for current in order:
             current.set_status("running" if current is order[0] else "dirty", "排队" if current is not order[0] else "")
         self.worker.submit_steps(request_id, plan, self._execute_step)
@@ -957,6 +961,13 @@ class MainWindow(QtWidgets.QMainWindow):
         cache_name = getattr(node_class, "CACHE_FILENAME", None)
         keep = {backend.workspace / cache_name} if cache_name else set()
         backend.clear_previous_run(snapshot, keep)
+        # 缓存总量超限时自动淘汰最旧中间缓存（保留各节点最新结果与导出固定缓存）；
+        # 限额在提交时已由 UI 线程读入，工作线程只读这个值。
+        limit_bytes = getattr(self, "_active_cache_limit_bytes", None)
+        if limit_bytes is not None:
+            freed, removed = backend.enforce_cache_limit(limit_bytes)
+            if removed:
+                self._cache_eviction_note = f"缓存超限，已自动清理 {removed} 项（{format_bytes(freed)}）"
         return result
 
     def _active_node(self, request_id, node_id):
@@ -1015,6 +1026,11 @@ class MainWindow(QtWidgets.QMainWindow):
             order[0].panel.show_runtime_info(order[0].last_elapsed_seconds, self.backend.for_node(order[0].id).cache_size())
             if order[0] in self.graph.selected_nodes(): self._refresh_help()
         self.active_request = None; self.active_revisions = {}; self.statusBar().showMessage("节点运行完成")
+        # 本次运行发生过缓存超限淘汰：附带提示（读完即清空，避免残留到下轮）。
+        note = getattr(self, "_cache_eviction_note", None)
+        if note:
+            self._cache_eviction_note = None
+            self.statusBar().showMessage(note)
         self.stop_action.setEnabled(False)
         self._hide_progress()
 

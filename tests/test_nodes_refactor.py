@@ -35,7 +35,7 @@ def qapp():
 
 def test_catalog_and_kind_lookups():
     definitions = node_definitions()
-    assert len(definitions) == len(NODE_CLASSES) == 25
+    assert len(definitions) == len(NODE_CLASSES) == 30
     kinds = [d.kind for d in definitions]
     assert len(set(kinds)) == len(kinds)
     for node_class, definition in zip(NODE_CLASSES, definitions):
@@ -766,22 +766,25 @@ def test_dither_node_registered_and_panel(qapp):
 
 
 def test_gif_export_params_slimmed(qapp):
-    """GIF 合成节点：帧速、尺寸 %、「帧优化」「透明优化」两个独立勾选；导出按钮为「导出…」。"""
+    """GIF 合成节点：帧速、尺寸 %、「帧优化」「透明优化」「透明预览」；导出按钮为「导出…」。"""
     from anime_gif_node_studio.nodes import definition_by_kind, node_class_by_kind
 
     definition = definition_by_kind("gif_export")
     assert [p.name for p in definition.params] == [
-        "fps", "size_percent", "optimize_layers", "optimize_transparency",
+        "fps", "size_percent", "optimize_layers", "optimize_transparency", "transparent_preview",
     ]
     node = node_class_by_kind("gif_export")()
     panel = node.panel
     assert panel.export_button.isVisible()
     assert panel.export_button.text() == "导出…"
-    # 两个优化开关相互独立（各自是一个 checkbox）。
+    # 两个优化开关相互独立（各自是一个 checkbox），默认不勾选（用户实测需求）。
     assert isinstance(panel.widgets["optimize_layers"], QtWidgets.QCheckBox)
     assert isinstance(panel.widgets["optimize_transparency"], QtWidgets.QCheckBox)
-    assert panel.widgets["optimize_layers"].isChecked() is True
-    assert panel.widgets["optimize_transparency"].isChecked() is True
+    assert panel.widgets["optimize_layers"].isChecked() is False
+    assert panel.widgets["optimize_transparency"].isChecked() is False
+    # 「透明预览」为纯显示选项（绿幕/品红背景），不触发运行。
+    assert isinstance(panel.widgets["transparent_preview"], QtWidgets.QCheckBox)
+    assert panel.widgets["transparent_preview"].isChecked() is False
 
 
 def test_dither_sequence_reduces_colors(tmp_path):
@@ -946,6 +949,78 @@ def test_color_depth_bw_keeps_alpha_and_all_dithers(tmp_path):
             assert used <= {(0, 0, 0), (255, 255, 255)}, (dither, fp, used)
             assert rgba.getpixel((0, 0))[3] == 128, (dither, fp)   # 半透明保留
             assert rgba.getpixel((1, 0))[3] == 0, (dither, fp)     # 全透明保留
+
+
+def test_color_depth_octree_keeps_alpha_on_gray_content(tmp_path):
+    """octree 量化路径（可感知/随样性/灰度）× 灰度内容 RGBA 序列：alpha 必须保留。
+
+    回归保护：MagickQuantizeImages 对 RGB 内容为灰度（R==G==B）或 gray 色彩
+    空间的带 alpha 图像会破坏 alpha 通道（实测被量化成 0/1 或 0..N 的乱值，
+    产出全透明）——「灰度化→颜色深度」链路与「颜色深度/灰度」模式都命中。
+    量化前摘出 alpha 掩码、量化后回填，半透明/全透明像素都必须原样保留。
+    """
+    from anime_gif_node_studio.backend import MediaBackend
+    from anime_gif_node_studio.domain import SequenceArtifact
+    from anime_gif_node_studio.nodes import node_class_by_kind
+
+    backend = MediaBackend(tmp_path / "workspace")
+    output = tmp_path / "src"
+    output.mkdir()
+    frames = []
+    for i in range(3):
+        # R==G==B 的灰度内容（灰度化节点输出形态），带半透明/全透明像素。
+        value = i * 40 + 20
+        image = Image.new("RGBA", (8, 8), (value, value, value, 255))
+        image.putpixel((0, 0), (128, 128, 128, 128))    # 半透明
+        image.putpixel((1, 0), (10, 10, 10, 0))         # 全透明
+        target = output / f"frame_{i:06d}.png"
+        image.save(target)
+        frames.append(str(target))
+    artifact = SequenceArtifact(tuple(frames), 8, 8, True, str(output))
+    dither_node = node_class_by_kind("dither")
+    for algorithm in ("可感知(自适应)", "随样性(感知)", "灰度"):
+        for dither in ("扩散", "无仿色"):
+            result = dither_node.execute(
+                [artifact],
+                {"algorithm": algorithm, "colors": 4, "dither": dither, "map": "o8x8", "levels": "6"},
+                backend.for_node("dither"),
+            )
+            for fp in result.frames:
+                rgba = Image.open(fp).convert("RGBA")
+                assert rgba.getpixel((0, 0))[3] == 128, (algorithm, dither, fp)   # 半透明保留
+                assert rgba.getpixel((1, 0))[3] == 0, (algorithm, dither, fp)     # 全透明保留
+                assert rgba.getpixel((2, 0))[3] == 255, (algorithm, dither, fp)   # 不透明保留
+
+
+def test_color_depth_after_grayscale_node_keeps_alpha(tmp_path):
+    """用户链路回归：灰度化节点 → 颜色深度节点，产出不得为全透明。"""
+    from anime_gif_node_studio.backend import MediaBackend
+    from anime_gif_node_studio.domain import SequenceArtifact
+    from anime_gif_node_studio.nodes import node_class_by_kind
+
+    backend = MediaBackend(tmp_path / "workspace")
+    output = tmp_path / "src"
+    output.mkdir()
+    frames = []
+    for i in range(3):
+        image = Image.new("RGBA", (8, 8), (i * 60 + 20, 120, 200, 255))
+        image.putpixel((0, 0), (255, 0, 0, 128))    # 半透明
+        target = output / f"frame_{i:06d}.png"
+        image.save(target)
+        frames.append(str(target))
+    artifact = SequenceArtifact(tuple(frames), 8, 8, True, str(output))
+    gray_seq = node_class_by_kind("grayscale").execute([artifact], {}, backend.for_node("gray"))
+    dither_node = node_class_by_kind("dither")
+    for algorithm in ("可感知(自适应)", "灰度"):
+        result = dither_node.execute(
+            [gray_seq],
+            {"algorithm": algorithm, "colors": 4, "dither": "扩散", "map": "o8x8", "levels": "6"},
+            backend.for_node("dither"),
+        )
+        for fp in result.frames:
+            rgba = Image.open(fp).convert("RGBA")
+            assert rgba.getpixel((0, 0))[3] == 128, (algorithm, fp)   # 半透明保留
+            assert rgba.getpixel((2, 0))[3] == 255, (algorithm, fp)   # 不透明保留
 
 
 def test_color_depth_noise_dither(tmp_path):
@@ -1151,17 +1226,58 @@ def test_sequence_trim_node_registered_and_panel(qapp):
 
 
 def test_sequence_processing_category_is_separate(qapp):
-    """序列往复(现为序列倒带)/序列相加/序列截取/抽帧从「一般处理」独立为「序列处理」分类。"""
+    """序列往复(现为序列倒带)/序列相加/序列截取/抽帧/分辨率统一/序列长度统一
+    从「一般处理」独立为「序列处理」分类。"""
     from anime_gif_node_studio.node_base import NodeCategory
     from anime_gif_node_studio.nodes import node_definitions
 
-    moved = {"ping_pong", "sequence_add", "sequence_trim", "sampling"}
+    moved = {"ping_pong", "sequence_add", "sequence_trim", "sampling", "resolution_align", "length_align"}
     for definition in node_definitions():
         if definition.kind in moved:
             assert definition.category is NodeCategory.SEQUENCE, definition.kind
             assert definition.category.value == "序列处理"
         else:
             assert definition.category is not NodeCategory.SEQUENCE, definition.kind
+
+
+def test_multi_port_nodes_display_port_names(qapp):
+    """多输入/输出节点显示端口名（PortDefinition.show_name），单进单出节点隐藏保持简洁。"""
+    from anime_gif_node_studio.nodes import node_class_by_kind
+
+    shown = {
+        "sequence_add": ["序列A", "序列B"],
+        "resolution_align": ["序列A", "序列B"],
+        "length_align": ["序列A", "序列B"],
+        "channel_split": ["红通道", "绿通道", "蓝通道", "透明度通道"],
+        "channel_merge": ["红通道", "绿通道", "蓝通道", "透明度通道"],
+        "alpha_merge": ["RGB序列", "透明度通道"],
+    }
+    for kind, names in shown.items():
+        node = node_class_by_kind(kind)()
+        ports = {port.name(): port for port in [*node.input_ports(), *node.output_ports()]}
+        for name in names:
+            port = ports[name]
+            assert port is not None and port.model.display_name is True, (kind, name)
+    # 单进单出节点保持隐藏（如亮度调整/反相/灰度化）。
+    for kind in ("brightness", "invert", "grayscale"):
+        node = node_class_by_kind(kind)()
+        for port in [*node.input_ports(), *node.output_ports()]:
+            assert port.model.display_name is False, (kind, port.name())
+
+
+def test_gif_export_defaults_and_transparent_preview(qapp):
+    """GIF 合成：帧优化/透明优化默认不勾选；新增「透明预览」纯显示勾选（preview_bg_param）。"""
+    from anime_gif_node_studio.nodes import definition_by_kind, node_class_by_kind
+
+    definition = definition_by_kind("gif_export")
+    params = {p.name: p for p in definition.params}
+    assert params["optimize_layers"].default is False
+    assert params["optimize_transparency"].default is False
+    assert params["transparent_preview"].kind == "bool"
+    assert params["transparent_preview"].default is False
+    node = node_class_by_kind("gif_export")()
+    assert node.panel._preview_bg_param == "transparent_preview"
+    assert node.panel.widgets["transparent_preview"] is not None
 
 
 def test_sequence_trim_slices_and_validates(tmp_path):
@@ -1237,6 +1353,43 @@ def test_binarize_grayscale_contrast_nodes(qapp, tmp_path):
     assert len(result.frames) == 3
     with Image.open(result.frames[1]) as im:
         assert im.convert("RGBA").getpixel((1, 1)) != Image.open(artifact.frames[1]).convert("RGBA").getpixel((1, 1))
+
+
+def test_invert_node(qapp, tmp_path):
+    """反相节点：注册/参数正确；RGB 各通道取 255−原值，Alpha 保留；反相两次还原。"""
+    from anime_gif_node_studio.backend import MediaBackend
+    from anime_gif_node_studio.node_base import NodeCategory
+    from anime_gif_node_studio.nodes import definition_by_kind, node_class_by_kind
+
+    definition = definition_by_kind("invert")
+    assert definition.title == "反相"
+    assert definition.category is NodeCategory.PROCESS
+    assert [p.name for p in definition.inputs] == ["序列图片"]
+    assert [p.name for p in definition.outputs] == ["序列图片"]
+    assert [p.name for p in definition.params] == []
+    node = node_class_by_kind("invert")()
+    assert node.panel._scrub_frames is True
+
+    backend = MediaBackend(tmp_path / "workspace")
+    artifact = make_sequence_artifact(tmp_path, frames=3)
+    result = node_class_by_kind("invert").execute([artifact], {}, backend.for_node("inv"))
+    assert len(result.frames) == 3
+    assert (result.width, result.height) == (artifact.width, artifact.height)
+    assert result.has_alpha == artifact.has_alpha
+    for index, fp in enumerate(result.frames):
+        rgba = Image.open(fp).convert("RGBA")
+        source = Image.open(artifact.frames[index]).convert("RGBA")
+        for xy in [(0, 0), (3, 3), (7, 7)]:
+            src = source.getpixel(xy)
+            expected = tuple(255 - channel for channel in src[:3]) + (src[3],)
+            assert rgba.getpixel(xy) == expected, (index, xy)
+
+    # 反相两次应还原为原图（逐像素校验，PNG 压缩参数不同不做字节比较）。
+    double = node_class_by_kind("invert").execute([result], {}, backend.for_node("inv2"))
+    for index, fp in enumerate(double.frames):
+        rgba = Image.open(fp).convert("RGBA")
+        source = Image.open(artifact.frames[index]).convert("RGBA")
+        assert list(rgba.getdata()) == list(source.getdata()), index
 
 
 def test_image_sequence_input_allows_single_image(tmp_path):

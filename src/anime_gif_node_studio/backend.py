@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import io
 import os
+import re
 import shutil
 import threading
 import time
@@ -781,6 +782,45 @@ class MediaBackend:
         canvas.paste(scaled, ((width - new_w) // 2, (height - new_h) // 2), scaled)
         return canvas
 
+    def align_resolution(
+        self,
+        a: SequenceArtifact,
+        b: SequenceArtifact,
+        *,
+        resample: str = "lanczos",
+        strategy: str = "fit",
+    ) -> SequenceArtifact:
+        """分辨率统一（序列A/序列B → 序列B）：以 A 分辨率为基准，把 B 缩放到 A 的尺寸。
+
+        缩放算法/策略与「序列相加」完全一致（``options.RESAMPLE`` /
+        ``options.SCALE_STRATEGY``，语义见 ``concat_sequences``）：stretch 拉伸
+        铺满 / fill 填充（cover，居中裁剪）/ fit 适合（contain，未填满区域
+        全透明黑）。B 的帧数不变，输出分辨率 = A 的分辨率。供通道合并前
+        对齐各通道分辨率使用。
+        """
+        if strategy not in SCALE_STRATEGY.key_set:
+            raise ValueError(f"未知缩放策略：{strategy}")
+        if resample not in RESAMPLE.key_set:
+            raise ValueError(f"未知缩放算法：{resample}")
+        if not a.frames:
+            raise ValueError("序列A为空，无法统一分辨率")
+        if not b.frames:
+            raise ValueError("序列B为空，无法统一分辨率")
+        output = self._job_dir("res_align")
+        target_w, target_h = a.width, a.height
+        resampler = RESAMPLE.value_for_key(resample)
+        paths: list[str] = []
+        total = len(b.frames)
+        for index, source in enumerate(b.frames):
+            with Image.open(source) as image:
+                rgba = image.convert("RGBA")
+            scaled = self._scale_to_canvas(rgba, target_w, target_h, strategy, resampler)
+            target = output / f"frame_{index:06d}.png"
+            scaled.save(target, "PNG", compress_level=PNG_CACHE_COMPRESS_LEVEL)
+            paths.append(str(target))
+            self._progress((index + 1) / total, "分辨率统一")
+        return SequenceArtifact(tuple(paths), target_w, target_h, True, str(output))
+
     def split_channels(self, artifact: SequenceArtifact) -> tuple[SequenceArtifact, SequenceArtifact, SequenceArtifact, SequenceArtifact]:
         """RGBA 通道分离（序列 → 四个序列）。
 
@@ -870,6 +910,75 @@ class MediaBackend:
         paths = self._parallel_pil_export(total, output, "RGBA 通道合并", process)
         return SequenceArtifact(paths, width, height, True, str(output))
 
+    def split_alpha(self, artifact: SequenceArtifact) -> SequenceArtifact:
+        """A通道分离（序列 → 序列）：输出 alpha 通道灰度序列（R==G==B=alpha 值，不透明）。
+
+        与 RGBA 通道分离的「透明度通道」语义一致（灰度值 = 原 alpha），但
+        只物化 1 份缓存（不额外生成 RGB 分量）——避免「只想分离 alpha」时
+        用 RGBA 分离白白占用红/绿/蓝/透明度 4 个通道的缓存。
+        """
+        output = self._job_dir("alpha")
+        total = len(artifact.frames)
+
+        def process(index: int) -> Image.Image:
+            with Image.open(artifact.frames[index]) as image:
+                rgba = image.convert("RGBA")
+                gray = rgba.getchannel("A").convert("L")
+                return Image.merge("RGB", (gray, gray, gray))
+
+        paths = self._parallel_pil_export(total, output, "A通道分离", process)
+        return SequenceArtifact(paths, artifact.width, artifact.height, False, str(output))
+
+    def merge_alpha(
+        self,
+        rgb: SequenceArtifact | None,
+        alpha: SequenceArtifact | None,
+    ) -> SequenceArtifact:
+        """A通道合并（RGB 序列 + alpha 灰度序列 → RGBA 序列，与 split_alpha 互逆）。
+
+        - ``rgb`` 必填：每帧取 RGB 通道（保留颜色，不转灰度）；
+        - ``alpha`` 可空：未连接/为空按不透明处理（alpha=255）；非空时取
+          灰度值（与 split_alpha 输出一致）；
+        - **透明度通道长度自动对齐（用户实测需求，不再报长度不一致）**：
+          短于 RGB → 循环复制延长到 RGB 长度；长于 RGB → 保留前 len(RGB)
+          帧（帧路径引用，不额外复制文件）；
+        - 帧尺寸不一致 → 抛清晰中文错误（与 RGBA 通道合并一致）。
+        """
+        if rgb is None or not rgb.frames:
+            raise ValueError("A通道合并：RGB序列未连接或为空")
+        total = len(rgb.frames)
+        # 透明度通道长度对齐：短 → 循环延长；长 → 截取。空/未连接 → 不透明。
+        alpha_frames: list[str] = []
+        if alpha is not None and alpha.frames:
+            alpha_frames = [
+                alpha.frames[index % len(alpha.frames)]
+                for index in range(total)
+            ]
+        sizes: dict[str, tuple[int, int]] = {}
+        with Image.open(rgb.frames[0]) as image:
+            sizes["RGB序列"] = image.size
+        if alpha is not None:
+            with Image.open(alpha.frames[0]) as image:
+                sizes["透明度通道"] = image.size
+        if len(set(sizes.values())) != 1:
+            detail = "、".join(f"{name}={w}×{h}" for name, (w, h) in sizes.items())
+            raise ValueError(f"A通道合并：RGB序列与透明度通道帧尺寸不一致（{detail}）")
+        width, height = sizes["RGB序列"]
+        output = self._job_dir("alpha_merge")
+
+        def process(index: int) -> Image.Image:
+            with Image.open(rgb.frames[index]) as image:
+                red, green, blue, _alpha = image.convert("RGBA").split()
+            if alpha_frames:
+                with Image.open(alpha_frames[index]) as image:
+                    alpha_band = image.convert("L")
+            else:
+                alpha_band = Image.new("L", (width, height), 255)
+            return Image.merge("RGBA", (red, green, blue, alpha_band))
+
+        paths = self._parallel_pil_export(total, output, "A通道合并", process)
+        return SequenceArtifact(paths, width, height, True, str(output))
+
     def sample_frames(
         self, artifact: SequenceArtifact, in_fps: int, out_fps: int
     ) -> SequenceArtifact:
@@ -936,6 +1045,32 @@ class MediaBackend:
             artifact.width, artifact.height, artifact.has_alpha, str(output),
         )
 
+    def align_length(self, a: SequenceArtifact, b: SequenceArtifact) -> SequenceArtifact:
+        """序列长度统一（序列A/序列B → 序列B）：按 A 的长度统一 B 的帧数。
+
+        - 目标长度 = len(A)；
+        - B 短于 A：把 B 的帧**循环复制**延长到 A 的长度（周期重复，
+          如 B=[f0,f1,f2]、A 长 5 → [f0,f1,f2,f0,f1]）——用户实测需求，
+          不再报错；
+        - B 长于/等于 A：保留前 len(A) 帧（对齐 0 帧截取）；
+        - 分辨率不变（输出尺寸 = B 的尺寸）。供通道合并前对齐各通道长度使用。
+        """
+        if not a.frames:
+            raise ValueError("序列A为空，无法统一长度")
+        if not b.frames:
+            raise ValueError("序列B为空，无法统一长度")
+        target = len(a.frames)
+        total = len(b.frames)
+        output = self._job_dir("len_align")
+        paths: list[str] = []
+        for index in range(target):
+            source = b.frames[index % total]  # 循环延长：短于 A 时重复帧；长于 A 时取前 target 帧
+            target_path = output / f"frame_{index:06d}.png"
+            shutil.copy2(source, target_path)
+            paths.append(str(target_path))
+            self._progress((index + 1) / target, "序列长度统一")
+        return SequenceArtifact(tuple(paths), b.width, b.height, b.has_alpha, str(output))
+
     def binarize_sequence(self, artifact: SequenceArtifact, threshold: int) -> SequenceArtifact:
         """二值化（序列 → 序列）：转灰度后按阈值二值化，输出只有黑/白两色。
 
@@ -993,6 +1128,28 @@ class MediaBackend:
                 return Image.merge("RGBA", (*rgb.split(), alpha))
 
         paths = self._parallel_pil_export(total, output, "对比度调整", process)
+        return SequenceArtifact(paths, artifact.width, artifact.height, artifact.has_alpha, str(output))
+
+    def invert_sequence(self, artifact: SequenceArtifact) -> SequenceArtifact:
+        """反相（序列 → 序列）：RGB 各通道取反（255 - 原值），Alpha 原样保留。
+
+        与灰度化/对比度同一语义：只作用于 RGB（``PIL.ImageOps.invert``），
+        不处理 Alpha 通道（透明像素仍是透明像素，只是颜色反转）。
+        """
+        from PIL import ImageOps
+
+        output = self._job_dir("invert")
+        total = len(artifact.frames)
+
+        def process(index: int) -> Image.Image:
+            with Image.open(artifact.frames[index]) as image:
+                rgba = image.convert("RGBA")
+                alpha = rgba.getchannel("A")
+                rgb = rgba.convert("RGB")
+                rgb = ImageOps.invert(rgb)
+                return Image.merge("RGBA", (*rgb.split(), alpha))
+
+        paths = self._parallel_pil_export(total, output, "反相", process)
         return SequenceArtifact(paths, artifact.width, artifact.height, artifact.has_alpha, str(output))
 
     def export_pngs(self, artifact: SequenceArtifact, directory: str | Path, prefix: str = "frame_") -> tuple[Path, ...]:
@@ -1106,11 +1263,24 @@ class MediaBackend:
         output = self._job_dir("dither")
         paths: list[str] = []
         total = len(artifact.frames)
+        # octree 量化路径的 alpha 掩码（与装入序列的帧一一对应，None=无 alpha）：
+        # MagickQuantizeImages 对 RGB 内容为灰度（R==G==B）或 gray 色彩空间的
+        # 带 alpha 图像会破坏 alpha 通道（实测 alpha 被量化成 0/1 或 0..N 的
+        # 乱值，产出全透明），因此量化前先摘出掩码、量化后再回填（与固定色板
+        # remap 路径同一套手法，见下）。
+        alpha_masks: list = []
         try:
             with WandImage() as sequence:
                 # 1) 逐帧预处理（可选灰度/有序仿色/加噪/固定色板 remap），装入序列。
                 for index, source in enumerate(artifact.frames):
                     with WandImage(filename=source) as frame:
+                        if fixed_palette is None and frame.alpha_channel:
+                            alpha_mask = frame.clone()
+                            alpha_mask.alpha_channel = "extract"
+                            frame.alpha_channel = "off"
+                            alpha_masks.append(alpha_mask)
+                        else:
+                            alpha_masks.append(None)
                         if gray:
                             frame.transform_colorspace("gray")
                         # 灰度帧只有单一通道：仿色/加噪作用于 gray 通道，
@@ -1142,6 +1312,11 @@ class MediaBackend:
                     colorspace = "lab" if algorithm == "perceptual" else "srgb"
                     dither_index = 3 if dither == "diffusion" else 1  # floyd_steinberg / no
                     _wand_quantize_all(sequence.wand, number_colors, dither_index, colorspace=colorspace)
+                    # 量化只作用于 RGB，把预摘出的 alpha 掩码回填到各帧。
+                    for frame, alpha_mask in zip(sequence.sequence, alpha_masks):
+                        if alpha_mask is not None:
+                            frame.composite(alpha_mask, operator="copy_alpha")
+                            alpha_mask.close()
                 self._progress(1.0, "量化调色板")
                 # 3) 逐帧导出 PNG：MagickCloneImage 克隆几乎免费（30 帧 ≈ 2ms），
                 #    PNG 编码才是大头（ImageMagick 默认 quality=75 做自适应滤波，
@@ -1396,3 +1571,77 @@ class MediaBackend:
         if not self.workspace.exists():
             return 0
         return sum(path.stat().st_size for path in self.workspace.rglob("*") if path.is_file())
+
+    # ------------------------------------------------------------------
+    # 缓存总量限制（用户需求：缓存总大小上限，超限自动淘汰最旧中间缓存）
+    # ------------------------------------------------------------------
+
+    # job 目录命名：_job_dir 生成 ``<prefix>_<uuid4().hex[:10]>``，末尾为
+    # 10 位十六进制。固定缓存（preview.gif / preview_frames 等）不含该后缀，
+    # 天然区分「可淘汰的中间产物」与「必须保留的固定缓存」。
+    _JOB_DIR_RE = re.compile(r"^.+_[0-9a-f]{10}$")
+
+    def total_cache_size(self) -> int:
+        """整个缓存根（root_workspace）下所有文件的字节总和。"""
+        if not self.root_workspace.exists():
+            return 0
+        return sum(path.stat().st_size for path in self.root_workspace.rglob("*") if path.is_file())
+
+    def _collect_evictable_jobs(self) -> tuple[list[Path], int]:
+        """收集可淘汰的 job 目录与当前总大小（供 enforce_cache_limit 与测试用）。
+
+        保护规则（不进入淘汰候选）：
+        - 每个节点工作区（``root/nodes/<id>/``）下**最新**（mtime 最大）的
+          job 目录——预览/帧滑条依赖它；
+        - 非 job 条目（名字不含 ``<prefix>_<10位hex>`` 的目录/文件，即
+          导出固定缓存 preview.gif / preview_frames 等）。
+        返回 ``(候选 job 目录列表, 当前总字节数)``；候选按 mtime 从旧到新排序。
+        """
+        total = self.total_cache_size()
+        candidates: list[Path] = []
+        nodes_dir = self.root_workspace / "nodes"
+        if not nodes_dir.is_dir():
+            return candidates, total
+        for node_dir in nodes_dir.iterdir():
+            if not node_dir.is_dir():
+                continue
+            jobs = [
+                path
+                for path in node_dir.iterdir()
+                if path.is_dir() and self._JOB_DIR_RE.match(path.name)
+            ]
+            if not jobs:
+                continue
+            latest = max(jobs, key=lambda path: path.stat().st_mtime)
+            candidates.extend(job for job in jobs if job is not latest)
+        candidates.sort(key=lambda path: path.stat().st_mtime)
+        return candidates, total
+
+    def enforce_cache_limit(self, limit_bytes: int, *, keep_fraction: float = 0.8) -> tuple[int, int]:
+        """缓存总大小超限时淘汰最旧中间缓存，返回 ``(已清理字节, 已清理条目数)``。
+
+        - 只有总量 > ``limit_bytes × keep_fraction`` 才动手（回退系数避免
+          临界抖动）；保留规则见 ``_collect_evictable_jobs``（每节点最新
+          job + 固定缓存不淘汰）；
+        - 逐个按 mtime 从旧到新删除 job 目录，删除尽力而为
+          （``_remove_path`` 容忍 Windows 句柄竞争），失败跳过不中断；
+        - 未超限时零开销（只做一次 rglob 统计，不扫描节点目录）。
+        """
+        limit_bytes = max(0, int(limit_bytes))
+        target = limit_bytes * max(0.0, min(1.0, keep_fraction))
+        candidates, total = self._collect_evictable_jobs()
+        if total <= target or not candidates:
+            return (0, 0)
+        freed = 0
+        removed = 0
+        for job in candidates:
+            if total - freed <= target:
+                break
+            size = sum(path.stat().st_size for path in job.rglob("*") if path.is_file())
+            try:
+                self._remove_path(job)
+            except Exception:
+                continue  # 文件占用等删除失败：跳过该条目，不中断淘汰
+            freed += size
+            removed += 1
+        return (freed, removed)
