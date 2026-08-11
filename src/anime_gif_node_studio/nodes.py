@@ -7,16 +7,8 @@ from typing import Any
 from PIL import Image
 
 from .backend import (
-    ALGORITHM_KEYS,
-    COLOR_REDUCE_ALGORITHMS,
-    DITHER_KEYS,
-    DITHER_KINDS,
-    POSTERIZE_LEVELS,
-    RESAMPLE_CHOICES,
-    RESAMPLE_KEYS,
-    SCALE_STRATEGY_CHOICES,
-    SCALE_STRATEGY_KEYS,
     MediaBackend,
+    POSTERIZE_LEVELS,
     ordered_dither_map_names,
 )
 from .domain import (
@@ -38,6 +30,7 @@ from .node_base import (
     PortType,
     StudioNode,
 )
+from .options import COLOR_REDUCE_ALGORITHM, DITHER, RESAMPLE, SCALE_STRATEGY
 from .sequence import discover_numbered_sequence
 
 
@@ -504,8 +497,10 @@ class SequenceAddNode(SequenceNode):
                 ),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
-                    P("resample", "缩放算法", "choice", "Lanczos", choices=RESAMPLE_CHOICES),
-                    P("strategy", "缩放策略", "choice", "适合", choices=SCALE_STRATEGY_CHOICES),
+                    # 选项唯一源头：options.RESAMPLE / options.SCALE_STRATEGY
+                    # （标签/默认值/机器键派生，修改选项只改 options.py 一处）。
+                    P("resample", "缩放算法", kind="choice", options=RESAMPLE),
+                    P("strategy", "缩放策略", kind="choice", options=SCALE_STRATEGY),
                 ),
             ),
             help=(
@@ -530,8 +525,9 @@ class SequenceAddNode(SequenceNode):
         return backend.concat_sequences(
             a,
             b,
-            resample=RESAMPLE_KEYS[params["resample"]],
-            strategy=SCALE_STRATEGY_KEYS[params["strategy"]],
+            # 标签 → 机器键（后端按机器键分支/查值，稳定不随显示名漂移）。
+            resample=RESAMPLE.key_of(params["resample"]),
+            strategy=SCALE_STRATEGY.key_of(params["strategy"]),
         )
 
 
@@ -576,6 +572,11 @@ class SequenceTrimNode(SequenceNode):
 class GifExportNode(SequenceNode):
     NODE_NAME = "GIF 合成"
 
+    # 导出终端节点的框架契约（ui.py 按类属性派生导出按钮分派与固定缓存保留，
+    # 不再平行维护 kind 字符串集合/缓存文件名常量）：
+    EXPORT_KIND = "gif"                 # 导出类型（ui.export_node 按此分派）
+    CACHE_FILENAME = "preview.gif"      # 运行写入本节点工作区的固定缓存文件
+
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
@@ -605,7 +606,7 @@ class GifExportNode(SequenceNode):
         # 无路径参数：始终写入本节点工作区的固定缓存文件 preview.gif，
         # 导出按钮把该文件复制到用户选择的路径。
         return backend.export_gif(
-            cls.sequence(inputs), backend.workspace / "preview.gif",
+            cls.sequence(inputs), backend.workspace / cls.CACHE_FILENAME,
             fps=float(params["fps"]),
             optimize_layers=bool(params["optimize_layers"]),
             optimize_transparency=bool(params["optimize_transparency"]),
@@ -625,14 +626,17 @@ class DitherNode(SequenceNode):
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
-                    P("algorithm", "降低颜色深度算法", "choice", "可感知(自适应)", choices=COLOR_REDUCE_ALGORITHMS),
+                    # 选项唯一源头：options.COLOR_REDUCE_ALGORITHM / options.DITHER；
+                    # enabled_when 的允许取值同样由选项组派生（labels_of_keys），
+                    # 互斥规则不再手写标签串（防止与选项组漂移）。
+                    P("algorithm", "降低颜色深度算法", kind="choice", options=COLOR_REDUCE_ALGORITHM),
                     P("colors", "颜色数", "int", 256, 2, 256,
-                      enabled_when=("algorithm", ("可感知(自适应)", "随样性(感知)", "灰度"))),
-                    P("dither", "仿色算法", "choice", "扩散", choices=DITHER_KINDS),
+                      enabled_when=("algorithm", COLOR_REDUCE_ALGORITHM.labels_of_keys("adaptive", "perceptual", "grayscale"))),
+                    P("dither", "仿色算法", kind="choice", options=DITHER),
                     P("map", "图案阈值图", "choice", "o8x8", choices=ordered_dither_map_names(),
-                      enabled_when=("dither", ("图案",))),
+                      enabled_when=("dither", DITHER.labels_of_keys("pattern"))),
                     P("levels", "均匀色阶", "choice", "13", choices=POSTERIZE_LEVELS,
-                      enabled_when=("dither", ("图案",))),
+                      enabled_when=("dither", DITHER.labels_of_keys("pattern"))),
                 ),
             ),
             help=(
@@ -659,9 +663,10 @@ class DitherNode(SequenceNode):
     def execute(cls, inputs, params, backend):
         return backend.color_reduce_sequence(
             cls.sequence(inputs),
-            algorithm=ALGORITHM_KEYS[params["algorithm"]],
+            # 标签 → 机器键（后端按机器键分支，稳定不随显示名漂移）。
+            algorithm=COLOR_REDUCE_ALGORITHM.key_of(params["algorithm"]),
             colors=int(params["colors"]),
-            dither=DITHER_KEYS[params["dither"]],
+            dither=DITHER.key_of(params["dither"]),
             map_name=params["map"],
             levels=params["levels"],
         )
@@ -883,6 +888,10 @@ class ResolutionViewNode(StudioNode):
 class PngExportNode(SequenceNode):
     NODE_NAME = "格式化 PNG 输出"
 
+    # 导出终端节点的框架契约（与 GifExportNode 一致，ui.py 据此分派导出）。
+    EXPORT_KIND = "png"                  # 导出类型（ui.export_node 按此分派）
+    CACHE_FILENAME = "preview_frames"    # 运行写入本节点工作区的固定缓存目录
+
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
@@ -901,7 +910,7 @@ class PngExportNode(SequenceNode):
         # 无路径参数：始终写入本节点工作区的固定缓存目录 preview_frames/，
         # 导出按钮把其中的帧复制到用户选择的目录（默认前缀 sequence_）。
         # 重新运行时先清空该固定缓存，避免残留上一轮的旧帧（导出会一并复制）。
-        cache_dir = backend.workspace / "preview_frames"
+        cache_dir = backend.workspace / cls.CACHE_FILENAME
         backend._remove_path(cache_dir)
         return backend.export_pngs(cls.sequence(inputs), cache_dir)
 

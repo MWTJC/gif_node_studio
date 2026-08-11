@@ -13,6 +13,10 @@
 - 运行：`uv run anime-gif-node-studio`（需 ImageMagick 7 运行时：MagickWand/MagickCore DLL + modules + 配置 XML；见 §13 打包清单）。
 - 模块（`src/anime_gif_node_studio/`）：
   - `domain.py` — 领域模型（`MediaManifest` / `SequenceArtifact` / `CropSpec`）。
+  - `options.py` — **参数选项唯一源头**（`ChoiceOption` / `ChoiceGroup`）：把
+    choice 参数的三元组「显示标签 / 机器键 / 实际传参值」绑定为一个对象，
+    派生 `labels` / `keys` / `values` / 默认值；`RESAMPLE`、`SCALE_STRATEGY`、
+    `COLOR_REDUCE_ALGORITHM`、`DITHER` 四个选项组定义于此（详见 §10 第 51 条）。
   - `backend.py` — `MediaBackend`：首帧提取、裁剪预览、**流式**格式化解码（视频 seek+早停+逐帧写盘）、颜色处理、Wand GIF/PNG 导出、**并行逐帧 PNG 导出**（`PNG_EXPORT_WORKERS`，见 §10 第 43 条）、缓存管理；所有长操作经 `progress_callback` 上报进度。
   - `imagemagick.py` — ImageMagick 运行时探测与环境变量注入（仅 Wand：定位 DLL 目录并验证可用性，不派生 CLI）。
   - `media_info.py` — 输出元数据描述（GIF 探测、视频探测、格式化显示）；截取换算用探测（`video_duration_seconds` / `source_frame_count`）。
@@ -21,7 +25,9 @@
   - `ui.py` — 主窗口、节点库、执行计划、预览/元数据绑定、预设存取。
   - `worker.py` — 工作线程执行器（`ExecutionWorker` / `_Runner`），并在每个节点执行处写 loguru 日志（开始/完成/失败，含 kind 与参数）。
   - `paths.py` / `logging_setup.py` — 软件根目录解析（开发=项目根，打包=exe 目录）与 loguru 文件日志初始化（`logs/app.log`，1 MB 覆盖、只保留最新一份）。
-  - `settings_manager.py` — 设置管理器（QSettings，软件根目录 `settings.ini`）、主题/连线/网格应用函数与设置对话框（`SettingsDialog`）。
+  - `settings_manager.py` — 设置管理器（QSettings，软件根目录 `settings.ini`）、主题/连线/网格应用函数与设置对话框（`SettingsDialog`）；
+    设置项以 `SettingGroup`（`SettingOption`：显示标签/存储值/运行时载荷）为**唯一源头**，
+    `THEME` / `ALPHA_BG` 两组定义于此，下拉选项、合法取值、默认值、apply 载荷均由组派生（§10 第 51 条）。
   - `executors.py` — `execute_node(kind, ...)` 兼容边界（当前无调用方，保留给持久化 kind 场景）。
   - `engine.py` — 框架无关的 `ExecutionGraph`/`RuntimeNode`，**当前无任何模块引用**（历史遗留，见 §11）。
   - `sequence.py` — 文件名连续数字序列发现。
@@ -56,6 +62,8 @@
 
 - `NODE_NAME` — NodeGraphQt 注册索引与 Tab 搜索按类级读取（`NodeItem` 注册必需）。
 - `MEDIA_KIND`（输入族）/ `CHANNEL`（颜色族）— 被共享的 `classmethod execute` 读取的每类执行常量。
+- `EXPORT_KIND` / `CACHE_FILENAME`（导出终端节点）— ui.py 按类属性派生导出按钮
+  分派与固定缓存保留，不再平行维护 kind 字符串集合/缓存文件名常量（§10 第 51 条）。
 - `PORT_COLORS` / `__identifier__` — 家族共享常量。
 
 ### 3.3 注册表与目录派生
@@ -893,6 +901,53 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
       尺寸不一致 raise/全链路透明度可空；1:1 透明背景参数与勾选刷新/
       纯显示不触发运行/设置默认与往返/对话框下拉/MainWindow 注入与变更；
       自动模式报错不弹窗且保持开启/手动仍弹窗/报错后修正可恢复）。
+51. **唯一定义源头重构（options.py + 构造期一致性校验）**（2026-08，用户需求）：
+    - **背景**：choice 参数的三元组「显示标签 / 机器键 / 实际传参值」历史上散落在
+      backend 的 `*_CHOICES` / `*_KEYS` / `*_MAP` 三套平行全局与节点内的默认值中，
+      改一处漏一处——「兰索斯→Lanczos」改名后 `RESAMPLE_KEYS` 只改了 backend、
+      测试仍传「兰索斯」导致运行时 KeyError；「1:1 查看透明背景色」同时定义在
+      settings_manager（`#00FF00`）、ui.py 的映射表（`#00ff00`）与 node_base 的
+      面板默认（`#00b140`）三处且三值不一。同类问题还有：导出节点 kind 字符串集合
+      （`GIF_SINK_KINDS` / `PNG_SINK_KIND`）与固定缓存文件名（`preview.gif` /
+      `preview_frames`）在 ui.py / nodes.py 平行维护；裁剪 overlay 接管的参数名
+      （`CROP_OVERLAY_PARAMS`）与 CropNode 声明平行。
+    - **新增 `options.py`**：`ChoiceOption(label, key, value)` + `ChoiceGroup`，
+      把「标签 / 机器键 / 传参值」绑定为一个对象；派生 `labels`（下拉显示与预设
+      持久化值）、`key_of(label)`（传后端）、`value_for_key(key)`（后端查值，
+      如 PIL `Resampling`）、`labels_of_keys(*keys)`（互斥规则允许取值）。
+      `RESAMPLE`（含 PIL Resampling 传参值）、`SCALE_STRATEGY`、`COLOR_REDUCE_ALGORITHM`、
+      `DITHER` 四个选项组定义于此；backend 不再维护平行常量，按机器键分支/校验。
+    - **`ParamDefinition` 新增 `options` 字段**：提供后 kind 恒为 "choice"、
+      choices/default 由选项组派生，节点声明变为
+      `P("resample", "缩放算法", kind="choice", options=RESAMPLE)`；
+      `enabled_when` 的允许取值由 `labels_of_keys` 派生，不再手写标签串。
+    - **构造期一致性校验（漂移即报错）**：`ParamDefinition.__post_init__` 校验
+      choice 默认值 ∈ choices；`NodeDefinition.__post_init__` 校验 enabled_when
+      的被依赖参数存在、允许取值 ⊆ 被依赖参数选项。任何「改了一处漏了另一处」
+      在节点声明/目录构建时立刻抛清晰中文错误，而不是运行期 KeyError。
+    - **透明背景色单一源头**：存储值即 CSS 色值（`ALPHA_BG_GREEN` / `ALPHA_BG_MAGENTA`），
+      ui.py 删除第二份「存储值→色值」映射（直接 `settings.alpha_bg()` 透传）；
+      `ParameterPanel._preview_bg_color` 默认改为 `ALPHA_BG_GREEN`（此前 `#00b140`
+      与设置默认 `#00FF00` 不一致）。
+    - **导出终端节点契约**：`GifExportNode.EXPORT_KIND="gif"` /
+      `PngExportNode.EXPORT_KIND="png"` 与 `CACHE_FILENAME`（`preview.gif` /
+      `preview_frames`）声明在节点类上；ui.py 的导出分派、固定缓存保留按类属性
+      派生，删除 `GIF_SINK_KINDS` / `PNG_SINK_KIND` / 缓存路径字符串常量。
+    - **裁剪 overlay 参数名派生**：`ParameterPanel` 在 `crop_overlay=True` 时
+      从节点定义的 params 派生接管参数名，删除平行常量 `CROP_OVERLAY_PARAMS`。
+    - **设置项单一源头（SettingGroup）**：settings_manager 的「主题/透明背景色」
+      同样由多套平行全局组成（值常量、CHOICES 元组、getter/setter 校验元组、
+      apply 映射字典四处），新增选项需改 5+ 处。新增 `SettingOption(label, value,
+      payload)` + `SettingGroup`：`THEME`（载荷 = Qt ColorScheme 枚举）与
+      `ALPHA_BG`（存储值即 CSS 色值）两组为唯一源头，`choices`（下拉）、
+      `value_set`（校验）、`default`、`payload_of`（apply 映射）全部派生；
+      旧常量（`THEME_LIGHT` 等）保留为**由组派生的兼容别名**（改名即导入期
+      KeyError 暴露漂移）；`apply_color_scheme` 不再维护平行字典；
+      `ParameterPanel` 默认背景色改用 `ALPHA_BG.default`。
+    - 测试：既有断言全部改为引用选项组（`RESAMPLE.labels` / `RESAMPLE.default` 等）；
+      原 4 个失败（兰索斯 KeyError ×3、`#00b140` 注入断言 ×1）随重构修复；
+      新增 `test_setting_groups_are_single_source`（choices/默认值/载荷/别名一致 +
+      漂移构造报错）；全量 159 项通过。
 ---
 
 ## 11. 已知限制与改进方向

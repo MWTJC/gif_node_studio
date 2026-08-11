@@ -16,8 +16,6 @@ from .node_base import NodeDefinition, ParameterPanel, PortType, SliderSpinBox, 
 from .nodes import NODE_CLASSES, NodeCategory, node_class_by_kind, node_definitions, node_help_by_kind
 from .paths import app_root_dir
 from .settings_manager import (
-    ALPHA_BG_GREEN,
-    ALPHA_BG_MAGENTA,
     SettingsDialog,
     SettingsManager,
     apply_color_scheme,
@@ -26,12 +24,12 @@ from .settings_manager import (
 )
 from .worker import ExecutionWorker, TimedResult
 
-# 无输出端点的 GIF 终端节点：运行写入专用缓存 preview.gif，导出按钮才写用户文件。
-GIF_SINK_KINDS = frozenset({"gif_export"})
+# 导出型终端节点（gif 合成 / 格式化 PNG 输出）：导出按钮按节点类上声明的
+# EXPORT_KIND 分派（nodes.GifExportNode.EXPORT_KIND == "gif" 等），
+# 固定缓存文件/目录名按节点类的 CACHE_FILENAME 取——不再平行维护 kind
+# 字符串集合与文件名常量（曾因两处同步遗漏导致导出分派与缓存路径漂移）。
 
-# 无输出端点的 PNG 序列终端节点：运行写入专用缓存 preview_frames/，
-# 导出按钮才把帧复制到用户选择的目录（默认文件名前缀 sequence_）。
-PNG_SINK_KIND = "png_export"
+# PNG 序列导出默认文件名前缀（导出时弹保存框的默认文件名）。
 PNG_EXPORT_DEFAULT_PREFIX = "sequence_"
 
 # 背景框（NodeGraphQt BackdropNode）：不是 StudioNode，不进 NODE_CLASSES/执行链，
@@ -649,11 +647,12 @@ class MainWindow(QtWidgets.QMainWindow):
         dialog.exec()
 
     def _alpha_bg_color(self) -> str:
-        """当前设置的透明背景色（CSS 颜色，1:1 查看节点预览框背景）。"""
-        return {
-            ALPHA_BG_GREEN: "#00ff00",      # 绿幕色
-            ALPHA_BG_MAGENTA: "#ff00ff",    # 品红色
-        }.get(self.settings.alpha_bg(), "#00ff00")
+        """当前设置的透明背景色（CSS 颜色，1:1 查看节点预览框背景）。
+
+        存储值即 CSS 色值（settings_manager.ALPHA_BG_GREEN / ALPHA_BG_MAGENTA），
+        直接透传，不再维护第二份「存储值→色值」映射（曾与设置管理器重复定义）。
+        """
+        return self.settings.alpha_bg()
 
     def _apply_alpha_bg_color(self, _value: str | None = None) -> None:
         """把当前设置的透明背景色应用到所有节点的预览框（1:1 查看节点勾选后使用）。"""
@@ -952,13 +951,12 @@ class MainWindow(QtWidgets.QMainWindow):
         # （新产物的 job 目录均为随机名，不会与旧缓存冲突）。
         snapshot = backend.snapshot_workspace()
         result = node_class.execute(inputs, params, backend)
-        # 保留被本次运行原地覆盖的固定文件（gif_export 的 preview.gif、
-        # png_export 的 preview_frames/ 缓存帧）；
+        # 保留被本次运行原地覆盖的固定文件/目录（导出型节点声明的 CACHE_FILENAME，
+        # 如 gif 合成节点的 preview.gif、PNG 输出节点的 preview_frames/）；
         # 删除失败（如 Windows 上文件被占用）不中断运行，留待下次清理。
-        backend.clear_previous_run(
-            snapshot,
-            {backend.workspace / "preview.gif", backend.workspace / "preview_frames"},
-        )
+        cache_name = getattr(node_class, "CACHE_FILENAME", None)
+        keep = {backend.workspace / cache_name} if cache_name else set()
+        backend.clear_previous_run(snapshot, keep)
         return result
 
     def _active_node(self, request_id, node_id):
@@ -984,7 +982,8 @@ class MainWindow(QtWidgets.QMainWindow):
             else describe_output(result)
         )
         current.dirty = False
-        if current.KIND in GIF_SINK_KINDS: current.preview_output = self.preview_export_path(current)
+        if getattr(type(current), "EXPORT_KIND", None) == "gif":
+            current.preview_output = self.preview_export_path(current)
         current.set_status("clean")
         current.panel.show_preview(self.preview_path_for_node(current))
         self._feed_sequence_frames(current.panel, result)
@@ -1088,7 +1087,9 @@ class MainWindow(QtWidgets.QMainWindow):
             if isinstance(first, SequenceArtifact):
                 panel.set_sequence_frames(first.frames)
 
-    def preview_export_path(self, node): return self.backend.for_node(node.id).workspace / "preview.gif"
+    def preview_export_path(self, node):
+        # 固定缓存文件/目录名由节点类声明（CACHE_FILENAME），唯一源头在节点。
+        return self.backend.for_node(node.id).workspace / type(node).CACHE_FILENAME
 
     def preview_path_for_node(self, node):
         if node.KIND == "crop":
@@ -1135,7 +1136,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def export_gif(self, node):
         """导出缓存 GIF：弹保存框（默认 output.gif），把缓存里计算好的 preview.gif 复制到目标。"""
-        if node.KIND not in GIF_SINK_KINDS:
+        if getattr(type(node), "EXPORT_KIND", None) != "gif":
             return
         if self.worker.busy:
             self.statusBar().showMessage("已有任务运行中")
@@ -1151,18 +1152,19 @@ class MainWindow(QtWidgets.QMainWindow):
         self.statusBar().showMessage(f"已导出：{path}")
 
     def export_node(self, node):
-        """导出按钮统一出口：按节点类型分发（gif 合成 → 复制缓存 GIF；
-        格式化 PNG 输出 → 复制缓存 PNG 序列到用户选择的目录）。"""
-        if node.KIND in GIF_SINK_KINDS:
+        """导出按钮统一出口：按节点类声明的 EXPORT_KIND 分发
+        （gif 合成 → 复制缓存 GIF；格式化 PNG 输出 → 复制缓存 PNG 序列到用户目录）。"""
+        export_kind = getattr(type(node), "EXPORT_KIND", None)
+        if export_kind == "gif":
             self.export_gif(node)
-        elif node.KIND == PNG_SINK_KIND:
+        elif export_kind == "png":
             self.export_png(node)
 
     def export_png(self, node):
         """导出缓存 PNG 序列：弹保存框（默认文件名 sequence_，即导出文件前缀），
         把缓存里计算好的 preview_frames/ 帧复制到用户选择的目录，命名为
         ``<前缀>0001.png``、``<前缀>0002.png``…（与 gif 合成节点同款交互）。"""
-        if node.KIND != PNG_SINK_KIND:
+        if getattr(type(node), "EXPORT_KIND", None) != "png":
             return
         if self.worker.busy:
             self.statusBar().showMessage("已有任务运行中")
@@ -1176,7 +1178,7 @@ class MainWindow(QtWidgets.QMainWindow):
         prefix = target.name
         if prefix.lower().endswith(".png"):
             prefix = prefix[:-4]
-        cache_dir = self.backend.for_node(node.id).workspace / "preview_frames"
+        cache_dir = self.backend.for_node(node.id).workspace / type(node).CACHE_FILENAME
         frames = sorted(cache_dir.glob("*.png")) if cache_dir.is_dir() else []
         if node.dirty or not frames:
             QtWidgets.QMessageBox.information(self, "尚未生成缓存", "请先运行节点生成 PNG 序列缓存，再点击导出。")

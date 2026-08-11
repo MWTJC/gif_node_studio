@@ -16,7 +16,9 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -25,26 +27,99 @@ from .paths import app_root_dir
 # ---------------------------------------------------------------------------
 # 设定项取值
 # ---------------------------------------------------------------------------
+# 一组设置 = 一个 SettingGroup（唯一源头，镜像 options.ChoiceGroup 的思路）：
+# 「显示标签 / 存储值 / 运行时载荷」绑定为一个对象，派生下拉 choices、
+# 合法取值集合 value_set 与默认值。新增/改名设置项只改组定义一处，
+# 校验、对话框、重置、应用函数全部由组派生——不再维护多套平行全局变量
+# （曾出现「主题/透明背景色」的常量、CHOICES 元组、getter/setter 校验元组、
+# apply 映射四处分列，改一处漏一处）。
 
-# 颜色主题（QSettings 中存储的字符串键）
-THEME_LIGHT = "light"
-THEME_DARK = "dark"
-THEME_SYSTEM = "system"
-# 下拉菜单顺序：[浅色, 深色, 跟随系统]（(显示文本, 存储值)）
-THEME_CHOICES = (
-    ("浅色", THEME_LIGHT),
-    ("深色", THEME_DARK),
-    ("跟随系统", THEME_SYSTEM),
+
+@dataclass(frozen=True)
+class SettingOption:
+    """单个设置项：显示标签 + 存储值（QSettings 字符串键）+ 运行时载荷。"""
+
+    label: str
+    value: str
+    payload: Any = None  # 运行时载荷（如 Qt 枚举）；None = 存储值即载荷
+
+
+@dataclass(frozen=True)
+class SettingGroup:
+    """一组设置项（唯一源头），派生下拉选项、合法取值集合与默认值。"""
+
+    name: str
+    options: tuple[SettingOption, ...]
+    default: str | None = None  # 默认存储值；None = 第一个选项的 value
+
+    def __post_init__(self) -> None:
+        if not self.options:
+            raise ValueError(f"设置组 {self.name} 至少需要一个选项")
+        if self.default is None:
+            object.__setattr__(self, "default", self.options[0].value)
+        elif self.default not in self.value_set:
+            raise ValueError(f"设置组 {self.name} 的默认值 {self.default!r} 不在选项内")
+
+    @property
+    def choices(self) -> tuple[tuple[str, str], ...]:
+        """下拉选项 (显示标签, 存储值)，按声明顺序。"""
+        return tuple((option.label, option.value) for option in self.options)
+
+    @property
+    def labels(self) -> tuple[str, ...]:
+        return tuple(option.label for option in self.options)
+
+    @property
+    def value_set(self) -> frozenset[str]:
+        """合法存储值集合（getter/setter 校验用）。"""
+        return frozenset(option.value for option in self.options)
+
+    def value_of(self, label: str) -> str:
+        """显示标签 → 存储值。"""
+        for option in self.options:
+            if option.label == label:
+                return option.value
+        raise KeyError(f"设置组 {self.name} 无标签 {label!r}（可用：{self.labels}）")
+
+    def payload_of(self, value: str) -> Any:
+        """存储值 → 运行时载荷（如 Qt 枚举）；非法值抛 KeyError。"""
+        for option in self.options:
+            if option.value == value:
+                return option.payload if option.payload is not None else option.value
+        raise KeyError(f"设置组 {self.name} 无存储值 {value!r}（可用：{sorted(self.value_set)}）")
+
+
+# 颜色主题（QSettings 中存储的字符串键；载荷 = Qt 颜色方案枚举）
+THEME = SettingGroup(
+    "theme",
+    (
+        SettingOption("浅色", "light", QtGui.Qt.ColorScheme.Light),
+        SettingOption("深色", "dark", QtGui.Qt.ColorScheme.Dark),
+        SettingOption("跟随系统", "system", QtGui.Qt.ColorScheme.Unknown),  # Unknown = 跟随系统
+    ),
+    default="dark",
 )
 
-# 透明背景色（1:1 查看节点的「透明背景」勾选后使用的预览框背景色）
-ALPHA_BG_GREEN = "#00FF00"       # 绿幕色
-ALPHA_BG_MAGENTA = "magenta"   # 品红色
-# 下拉菜单顺序：[绿幕色, 品红色]（(显示文本, 存储值)）
-ALPHA_BG_CHOICES = (
-    ("绿幕色", ALPHA_BG_GREEN),
-    ("品红色", ALPHA_BG_MAGENTA),
+# 透明背景色（1:1 查看节点的「透明背景」勾选后使用的预览框背景色；
+# 存储值即 CSS 色值，直接用于预览框背景样式）
+ALPHA_BG = SettingGroup(
+    "alpha_bg",
+    (
+        SettingOption("绿幕色", "#00FF00"),
+        SettingOption("品红色", "magenta"),
+    ),
+    default="#00FF00",
 )
+
+# 兼容别名：均由选项组派生（非平行定义）——组内改名时这里在导入期抛 KeyError，
+# 立刻暴露漂移而不是静默沿用旧值。
+THEME_LIGHT = THEME.value_of("浅色")
+THEME_DARK = THEME.value_of("深色")
+THEME_SYSTEM = THEME.value_of("跟随系统")
+THEME_CHOICES = THEME.choices
+ALPHA_BG_GREEN = ALPHA_BG.value_of("绿幕色")
+ALPHA_BG_MAGENTA = ALPHA_BG.value_of("品红色")
+ALPHA_BG_CHOICES = ALPHA_BG.choices
 
 
 class SettingsManager:
@@ -52,7 +127,8 @@ class SettingsManager:
 
     # 默认设置（用户约定）：Dark 主题、网格线背景（GRID_DISPLAY_LINES）、
     # 曲线连线样式（PipeLayoutEnum.CURVED）。
-    DEFAULT_THEME = THEME_DARK
+    # 主题默认值由 THEME 选项组派生（唯一源头）。
+    DEFAULT_THEME = THEME.default
     DEFAULT_PIPE_STYLE = 1   # NodeGraphQt PipeLayoutEnum.CURVED.value
     DEFAULT_GRID_MODE = 2    # NodeGraphQt ViewerEnum.GRID_DISPLAY_LINES.value
 
@@ -81,12 +157,12 @@ class SettingsManager:
 
     def theme(self) -> str:
         value = self.get("ui/theme", self.DEFAULT_THEME)
-        if value not in (THEME_LIGHT, THEME_DARK, THEME_SYSTEM):
+        if value not in THEME.value_set:
             return self.DEFAULT_THEME
         return value
 
     def set_theme(self, theme: str) -> None:
-        if theme not in (THEME_LIGHT, THEME_DARK, THEME_SYSTEM):
+        if theme not in THEME.value_set:
             raise ValueError(f"未知颜色主题：{theme}")
         self.set("ui/theme", theme)
 
@@ -107,13 +183,13 @@ class SettingsManager:
     # --- 透明背景色（1:1 查看节点「透明背景」勾选后的预览框背景色） ---
 
     def alpha_bg(self) -> str:
-        value = self.get("view/alpha_bg", ALPHA_BG_GREEN)
-        if value not in (ALPHA_BG_GREEN, ALPHA_BG_MAGENTA):
-            return ALPHA_BG_GREEN
+        value = self.get("view/alpha_bg", ALPHA_BG.default)
+        if value not in ALPHA_BG.value_set:
+            return ALPHA_BG.default
         return value
 
     def set_alpha_bg(self, value: str) -> None:
-        if value not in (ALPHA_BG_GREEN, ALPHA_BG_MAGENTA):
+        if value not in ALPHA_BG.value_set:
             raise ValueError(f"未知透明背景色：{value}")
         self.set("view/alpha_bg", value)
 
@@ -121,10 +197,10 @@ class SettingsManager:
 
     def reset(self) -> None:
         """恢复默认设置：深色主题、网格线背景、曲线连线样式、绿幕透明背景。"""
-        self.set_theme(self.DEFAULT_THEME)
+        self.set_theme(THEME.default)
         self.set_pipe_style(self.DEFAULT_PIPE_STYLE)
         self.set_grid_mode(self.DEFAULT_GRID_MODE)
-        self.set_alpha_bg(ALPHA_BG_GREEN)
+        self.set_alpha_bg(ALPHA_BG.default)
 
 
 # ---------------------------------------------------------------------------
@@ -133,12 +209,12 @@ class SettingsManager:
 
 
 def apply_color_scheme(app, theme: str) -> None:
-    """按主题设置 QApplication 的颜色方案（浅色/深色/跟随系统）。"""
-    scheme = {
-        THEME_LIGHT: QtGui.Qt.ColorScheme.Light,
-        THEME_DARK: QtGui.Qt.ColorScheme.Dark,
-        THEME_SYSTEM: QtGui.Qt.ColorScheme.Unknown,  # Unknown = 跟随系统
-    }.get(theme, QtGui.Qt.ColorScheme.Dark)
+    """按主题设置 QApplication 的颜色方案（浅色/深色/跟随系统）。
+
+    存储值 → Qt 枚举的映射在 THEME 选项组的 payload 里（唯一源头），
+    不再维护平行映射字典；非法值回退默认主题的载荷。
+    """
+    scheme = THEME.payload_of(theme if theme in THEME.value_set else THEME.default)
     app.styleHints().setColorScheme(scheme)
 
 
@@ -208,21 +284,21 @@ class SettingsDialog(QtWidgets.QDialog):
         form.setSpacing(10)
 
         self.theme_combo = QtWidgets.QComboBox()
-        for label, key in THEME_CHOICES:
+        for label, key in THEME.choices:
             self.theme_combo.addItem(label, key)
         index = self.theme_combo.findData(settings.theme())
         if index < 0:
-            index = self.theme_combo.findData(SettingsManager.DEFAULT_THEME)
+            index = self.theme_combo.findData(THEME.default)
         self.theme_combo.setCurrentIndex(index)
         self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
         form.addRow("颜色主题", self.theme_combo)
 
         self.alpha_bg_combo = QtWidgets.QComboBox()
-        for label, key in ALPHA_BG_CHOICES:
+        for label, key in ALPHA_BG.choices:
             self.alpha_bg_combo.addItem(label, key)
         index = self.alpha_bg_combo.findData(settings.alpha_bg())
         if index < 0:
-            index = self.alpha_bg_combo.findData(ALPHA_BG_GREEN)
+            index = self.alpha_bg_combo.findData(ALPHA_BG.default)
         self.alpha_bg_combo.setCurrentIndex(index)
         self.alpha_bg_combo.currentIndexChanged.connect(self._on_alpha_bg_changed)
         alpha_hint = QtWidgets.QLabel("「图片1:1分辨率查看」节点勾选「透明背景」后，预览框使用该颜色（默认绿幕色）。")

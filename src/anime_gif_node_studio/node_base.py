@@ -14,6 +14,8 @@ import qtawesome as qta
 
 from .backend import MediaBackend, _wand_rgba_bytes, configure_imagemagick, require_wand
 from .media_info import format_bytes, gif_playback_info
+from .options import ChoiceGroup
+from .settings_manager import ALPHA_BG
 
 
 class PortType(str, Enum):
@@ -42,8 +44,8 @@ class PortDefinition:
 class ParamDefinition:
     name: str
     label: str
-    kind: str
-    default: Any
+    kind: str | None = None
+    default: Any = None
     minimum: float | None = None
     maximum: float | None = None
     choices: tuple[str, ...] = ()
@@ -52,6 +54,32 @@ class ParamDefinition:
     # 互斥启用规则 (依赖参数名, 允许取值集合)：当依赖参数的值不在集合内时，
     # 该参数对应的控件在面板中置灰（disabled），避免用户调整无效参数
     # （如黑白模式下颜色数、仿色算法非「图案」时的阈值图/均匀色阶）。
+    options: ChoiceGroup | None = None
+    # choice 参数的选项唯一源头（options.py ChoiceGroup）：提供后
+    # kind/choices/default 一律由它派生，无需再手写平行列表与默认值。
+
+    def __post_init__(self) -> None:
+        # 提供 options 时：kind 固定为 "choice"，choices/default 由选项组派生；
+        # 任何标签漂移（默认值不在选项内、enabled_when 引用未知标签）构造即报错。
+        if self.options is not None:
+            if self.kind is not None and self.kind != "choice":
+                raise ValueError(f"参数 {self.name}: 提供 options 时 kind 必须为 'choice'，得到 {self.kind!r}")
+            object.__setattr__(self, "kind", "choice")
+            if not self.choices:
+                object.__setattr__(self, "choices", self.options.labels)
+            elif self.choices != self.options.labels:
+                raise ValueError(f"参数 {self.name}: choices 与 options.labels 不一致（{self.choices} vs {self.options.labels}）")
+            if self.default is None:
+                object.__setattr__(self, "default", self.options.default)
+        elif self.kind is None:
+            raise TypeError(f"参数 {self.name}: 必须提供 kind 或 options")
+        # 通用一致性校验（不依赖 options 的 choice 参数同样受益）：
+        # 默认值必须落在选项内，杜绝「改了一处漏了另一处」的漂移。
+        # （enabled_when 的允许取值属于**被依赖参数**的选项，需在 NodeDefinition
+        #  层校验——那里才有全部参数的上下文。）
+        if self.kind == "choice" and self.choices:
+            if self.default not in self.choices:
+                raise ValueError(f"参数 {self.name}: 默认值 {self.default!r} 不在选项 {self.choices} 内")
 
 
 @dataclass(frozen=True)
@@ -62,6 +90,26 @@ class NodeDefinition:
     inputs: tuple[PortDefinition, ...] = ()
     outputs: tuple[PortDefinition, ...] = ()
     params: tuple[ParamDefinition, ...] = ()
+
+    def __post_init__(self) -> None:
+        # 互斥规则（enabled_when）一致性校验：被依赖参数必须存在，且允许取值
+        # 集合 ⊆ 被依赖参数的选项——这里才有全部参数的上下文。任何漂移
+        # （如选项组改名后互斥规则没跟着改）在节点声明时立刻报错。
+        by_name = {parameter.name: parameter for parameter in self.params}
+        for parameter in self.params:
+            if parameter.enabled_when is None:
+                continue
+            watch, allowed = parameter.enabled_when
+            watched = by_name.get(watch)
+            if watched is None:
+                raise ValueError(f"参数 {parameter.name}: enabled_when 依赖的参数 {watch!r} 不存在")
+            if watched.kind == "choice" and watched.choices:
+                extra = set(allowed) - set(watched.choices)
+                if extra:
+                    raise ValueError(
+                        f"参数 {parameter.name}: enabled_when 引用了依赖参数 {watch!r} "
+                        f"的未知选项 {sorted(extra)}（可用：{watched.choices}）"
+                    )
 
     def default_params(self) -> dict[str, Any]:
         return {parameter.name: deepcopy(parameter.default) for parameter in self.params}
@@ -571,9 +619,10 @@ class ParameterPanel(QtWidgets.QWidget):
     gesture_end = QtCore.Signal()
 
     PREVIEW_SIZE = 200  # 固定预览框边长（1:1），不随预览内容变化
-    # 可视化裁剪模式（crop_overlay=True）下由 CropOverlayWidget 接管的参数名：
+    # 可视化裁剪模式（crop_overlay=True）：被 CropOverlayWidget 接管的参数名
     # 不再生成滑条行，值由 overlay 直接读写（面板侧为百分比、overlay 内为归一化）。
-    CROP_OVERLAY_PARAMS = ("left", "top", "right", "bottom")
+    # 参数名集合由**节点定义的 params 派生**（裁剪节点声明即唯一源头），
+    # 不再维护与节点声明平行的常量表（曾因 CropNode 改参数名需两处同步）。
     RESULT_PREVIEW_SIZE = 96  # 裁剪结果缩略图边长（随拖拽实时更新，不依赖运行）
     # 自定义 GIF 播放器（GifPreviewPlayer）的适用范围：带透明索引的小尺寸 GIF。
     # 估算 RGBA 内存 = 帧数 × 宽 × 高 × 4，超过预算或帧数过多时回退 QMovie
@@ -599,14 +648,19 @@ class ParameterPanel(QtWidgets.QWidget):
         # 透明背景显示选项（如 1:1 查看节点的「透明背景」勾选框）：参数名
         # 对应的 bool 控件变化时只刷新预览框背景色，不触发运行。
         self._preview_bg_param = preview_bg_param
-        self._preview_bg_color = "#00b140"  # 默认绿幕色（由 MainWindow 按设置注入）
+        # 默认绿幕色与设置管理器同源（settings_manager.ALPHA_BG 选项组的默认值）；
+        # 绑定节点时由 MainWindow 按当前设置注入（绿幕/品红）。
+        self._preview_bg_color = ALPHA_BG.default
+        # 可视化裁剪接管的参数名 = 节点定义的全部 params（声明即唯一源头，
+        # 不再维护与 CropNode 声明平行的常量表）。
+        self._crop_overlay_params = tuple(p.name for p in definition.params) if crop_overlay else ()
         self._frames: list[str] = []
         form = QtWidgets.QFormLayout(self)
         form.setContentsMargins(8, 8, 8, 8)
         for parameter in definition.params:
             if parameter.name == export_path_param:
                 continue  # 该参数行延后到“导出到指定路径”按钮上方
-            if crop_overlay and parameter.name in self.CROP_OVERLAY_PARAMS:
+            if crop_overlay and parameter.name in self._crop_overlay_params:
                 continue  # 可视化裁剪：参数由 overlay 控件接管，不生成滑条行
             widget = self.make_parameter_widget(parameter)
             self.widgets[parameter.name] = widget
@@ -773,7 +827,7 @@ class ParameterPanel(QtWidgets.QWidget):
     def values(self) -> dict[str, Any]:
         result = {}
         for parameter in self.definition.params:
-            if self._crop_overlay and parameter.name in self.CROP_OVERLAY_PARAMS:
+            if self._crop_overlay and parameter.name in self._crop_overlay_params:
                 continue  # 由 crop_overlay 的归一化值换算为百分比（下方统一处理）
             widget = self.widgets.get(parameter.name)
             if widget is None:
@@ -793,7 +847,7 @@ class ParameterPanel(QtWidgets.QWidget):
 
     def set_values(self, values: dict[str, Any]) -> None:
         for name, value in values.items():
-            if self._crop_overlay and name in self.CROP_OVERLAY_PARAMS:
+            if self._crop_overlay and name in self._crop_overlay_params:
                 continue  # 由 crop_overlay 接管（下方统一写入）
             widget = self.widgets.get(name)
             if isinstance(widget, FilePathWidget):
@@ -808,7 +862,7 @@ class ParameterPanel(QtWidgets.QWidget):
             overlay_values = {
                 name: float(value) / 100.0
                 for name, value in values.items()
-                if name in self.CROP_OVERLAY_PARAMS
+                if name in self._crop_overlay_params
             }
             if overlay_values:
                 self.crop_overlay.set_values(overlay_values)

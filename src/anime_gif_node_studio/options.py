@@ -1,0 +1,169 @@
+"""参数选项的唯一源头（single source of truth）。
+
+一个 ``choice`` 参数的三元组「显示标签 / 机器键 / 实际传参值」历史上散落在
+backend 的 ``*_CHOICES`` / ``*_KEYS`` / ``*_MAP`` 三套平行全局与节点内的默认值
+中，改一处漏一处（曾发生「兰索斯/Lanczos」标签漂移导致运行时 KeyError）。
+本模块用 ``ChoiceGroup`` 把它们绑定为**一个对象**：
+
+- ``labels``          —— 下拉显示文本（也是预设持久化的值）；
+- ``key_of(label)``   —— 传给后端处理函数的机器键（后端分支/校验用，稳定）；
+- ``value_of(label)`` —— 实际参与处理的传参值（如 PIL ``Resampling`` 枚举）；
+- ``labels_of_keys``  —— 互斥规则（``ParamDefinition.enabled_when``）用的标签集合。
+
+定义选项组后，节点声明与执行都只引用该组；修改选项只需改这里一处。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from PIL import Image
+
+
+@dataclass(frozen=True)
+class ChoiceOption:
+    """单个下拉选项：显示标签 + 机器键 + 实际传参值。"""
+
+    label: str
+    key: str
+    value: Any = None
+
+    def __post_init__(self) -> None:
+        # 未显式给出传参值时，机器键即传参值（后端直接按键分支的选项）。
+        if self.value is None:
+            object.__setattr__(self, "value", self.key)
+
+
+@dataclass(frozen=True)
+class ChoiceGroup:
+    """一个 choice 参数的全部选项（唯一源头），派生标签集/键映射/值映射与默认值。"""
+
+    name: str
+    options: tuple[ChoiceOption, ...]
+    default: str | None = None  # 默认标签；None = 第一个选项
+
+    def __post_init__(self) -> None:
+        if not self.options:
+            raise ValueError(f"选项组 {self.name} 至少需要一个选项")
+        if self.default is None:
+            object.__setattr__(self, "default", self.options[0].label)
+        elif self.default not in self.labels:
+            raise ValueError(f"选项组 {self.name} 的默认标签 {self.default!r} 不在选项内")
+
+    # ------------------------------------------------------------------
+    # 派生属性
+    # ------------------------------------------------------------------
+
+    @property
+    def labels(self) -> tuple[str, ...]:
+        """下拉显示文本（按选项顺序）。"""
+        return tuple(option.label for option in self.options)
+
+    @property
+    def key_set(self) -> frozenset[str]:
+        """全部机器键（后端校验「键是否合法」用）。"""
+        return frozenset(option.key for option in self.options)
+
+    @property
+    def keys(self) -> dict[str, str]:
+        """标签 → 机器键。"""
+        return {option.label: option.key for option in self.options}
+
+    @property
+    def values(self) -> dict[str, Any]:
+        """标签 → 实际传参值。"""
+        return {option.label: option.value for option in self.options}
+
+    # ------------------------------------------------------------------
+    # 查询方法
+    # ------------------------------------------------------------------
+
+    def key_of(self, label: str) -> str:
+        """标签 → 机器键（节点 execute 传给后端）。"""
+        try:
+            return self.keys[label]
+        except KeyError:
+            raise KeyError(f"未知选项标签 {label!r}（{self.name} 可选：{self.labels}）") from None
+
+    def value_of(self, label: str) -> Any:
+        """标签 → 实际传参值（后端处理函数的入参）。"""
+        try:
+            return self.values[label]
+        except KeyError:
+            raise KeyError(f"未知选项标签 {label!r}（{self.name} 可选：{self.labels}）") from None
+
+    def value_for_key(self, key: str) -> Any:
+        """机器键 → 实际传参值（后端校验并取值用）。"""
+        for option in self.options:
+            if option.key == key:
+                return option.value
+        raise KeyError(f"未知选项键 {key!r}（{self.name} 可选键：{sorted(self.key_set)}）")
+
+    def labels_of_keys(self, *keys: str) -> tuple[str, ...]:
+        """机器键集合 → 标签集合（``ParamDefinition.enabled_when`` 的允许取值）。"""
+        result = tuple(option.label for option in self.options if option.key in keys)
+        missing = set(keys) - self.key_set
+        if missing:
+            raise KeyError(f"选项组 {self.name} 无这些键：{sorted(missing)}")
+        return result
+
+
+# ---------------------------------------------------------------------------
+# 具体选项组（唯一源头：改选项只改这里）
+# ---------------------------------------------------------------------------
+
+# 序列相加节点：B 序列缩放算法（标签 → 键 → PIL Resampling）。Lanczos 质量最高，
+# 作为默认（与 PS「存储为 Web 所用格式」的默认双三次同属高质量重采样）。
+RESAMPLE = ChoiceGroup(
+    "resample",
+    (
+        ChoiceOption("最近邻", "nearest", Image.Resampling.NEAREST),
+        ChoiceOption("双线性", "bilinear", Image.Resampling.BILINEAR),
+        ChoiceOption("双三次", "bicubic", Image.Resampling.BICUBIC),
+        ChoiceOption("Lanczos", "lanczos", Image.Resampling.LANCZOS),
+    ),
+    default="Lanczos",
+)
+
+# 序列相加节点：缩放策略。拉伸（不保纵横比，铺满画布）/ 填充（保纵横比放大到铺满，
+# 溢出居中裁剪，保证画面填满）/ 适合（保纵横比缩小到完整容纳，未填满区域用
+# 全透明黑 rgba(0,0,0,0) 填充，保证画面无裁剪）。默认「适合」。
+SCALE_STRATEGY = ChoiceGroup(
+    "strategy",
+    (
+        ChoiceOption("拉伸", "stretch"),
+        ChoiceOption("填充", "fill"),
+        ChoiceOption("适合", "fit"),
+    ),
+    default="适合",
+)
+
+# 颜色深度节点：降低颜色深度算法（PS「存储为 Web 所用格式」同款选项；
+# 「可选择 Selective」为 Adobe 私有算法，ImageMagick 无等价物，不实现）。
+# 后端 color_reduce_sequence 直接按机器键分支。
+COLOR_REDUCE_ALGORITHM = ChoiceGroup(
+    "algorithm",
+    (
+        ChoiceOption("可感知(自适应)", "adaptive"),
+        ChoiceOption("随样性(感知)", "perceptual"),
+        ChoiceOption("受限(Web)", "restrictive_web"),
+        ChoiceOption("灰度", "grayscale"),
+        ChoiceOption("黑白", "bw"),
+        ChoiceOption("Windows", "windows"),
+        ChoiceOption("Mac OS", "macos"),
+    ),
+    default="可感知(自适应)",
+)
+
+# 颜色深度节点：仿色算法。后端 color_reduce_sequence 直接按机器键分支。
+DITHER = ChoiceGroup(
+    "dither",
+    (
+        ChoiceOption("扩散", "diffusion"),
+        ChoiceOption("无仿色", "none"),
+        ChoiceOption("图案", "pattern"),
+        ChoiceOption("杂色", "noise"),
+    ),
+    default="扩散",
+)

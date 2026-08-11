@@ -17,6 +17,7 @@ from PIL import Image, ImageEnhance
 from .domain import CropSpec, MediaKind, MediaManifest, SequenceArtifact
 from .imagemagick import ImageMagickRuntime, configure_imagemagick, require_wand
 from .media_info import gif_native_fps, gif_palette_entries, source_frame_count, video_duration_seconds
+from .options import RESAMPLE, SCALE_STRATEGY
 
 ProgressReporter = Callable[[float | None, str], None]
 
@@ -130,59 +131,10 @@ def _websafe_map_blob() -> bytes:
 
 # ---------------------------------------------------------------------------
 # 降低颜色深度算法 / 仿色算法（PS「存储为 Web 所用格式」同款选项）
-# ---------------------------------------------------------------------------
-# 下拉显示中文标签；execute 经 *_KEYS 映射为机器键传给后端
-# （与 map/levels 直接显示 IM 技术标识不同，这里是 PS 用户语义选项）。
+# 与序列相加节点的缩放算法 / 缩放策略：唯一源头在 options.py（ChoiceGroup），
+# 此处只消费机器键，不再维护平行 CHOICES/KEYS/MAP 常量（防止标签↔键漂移）。
 # 「可选择 Selective」为 Adobe 私有算法，ImageMagick 无等价物，不实现。
-COLOR_REDUCE_ALGORITHMS: tuple[str, ...] = (
-    "可感知(自适应)", "随样性(感知)", "受限(Web)", "灰度", "黑白", "Windows", "Mac OS",
-)
-ALGORITHM_KEYS: dict[str, str] = {
-    "可感知(自适应)": "adaptive",
-    "随样性(感知)": "perceptual",
-    "受限(Web)": "restrictive_web",
-    "灰度": "grayscale",
-    "黑白": "bw",
-    "Windows": "windows",
-    "Mac OS": "macos",
-}
-
-DITHER_KINDS: tuple[str, ...] = ("扩散", "无仿色", "图案", "杂色")
-DITHER_KEYS: dict[str, str] = {
-    "扩散": "diffusion",
-    "无仿色": "none",
-    "图案": "pattern",
-    "杂色": "noise",
-}
-
 # ---------------------------------------------------------------------------
-# 序列相加节点：B 序列缩放算法 / 缩放策略
-# ---------------------------------------------------------------------------
-# 缩放算法下拉（中文标签 → 机器键 → PIL Resampling）。兰索斯质量最高，
-# 作为默认（与 PS「存储为 Web 所用格式」的默认双三次同属高质量重采样）。
-RESAMPLE_CHOICES: tuple[str, ...] = ("最近邻", "双线性", "双三次", "Lanczos")
-RESAMPLE_KEYS: dict[str, str] = {
-    "最近邻": "nearest",
-    "双线性": "bilinear",
-    "双三次": "bicubic",
-    "Lanczos": "lanczos",
-}
-RESAMPLE_MAP: dict[str, Image.Resampling] = {
-    "nearest": Image.Resampling.NEAREST,
-    "bilinear": Image.Resampling.BILINEAR,
-    "bicubic": Image.Resampling.BICUBIC,
-    "lanczos": Image.Resampling.LANCZOS,
-}
-
-# 缩放策略：拉伸（不保纵横比，铺满画布）/ 填充（保纵横比放大到铺满，
-# 溢出部分居中裁剪，保证画面填满）/ 适合（保纵横比缩小到完整容纳，
-# 未填满区域用全透明黑 rgba(0,0,0,0) 填充，保证画面无裁剪）。默认「适合」。
-SCALE_STRATEGY_CHOICES: tuple[str, ...] = ("拉伸", "填充", "适合")
-SCALE_STRATEGY_KEYS: dict[str, str] = {
-    "拉伸": "stretch",
-    "填充": "fill",
-    "适合": "fit",
-}
 
 
 def windows_palette_colors() -> tuple[tuple[int, int, int], ...]:
@@ -755,8 +707,9 @@ class MediaBackend:
     ) -> SequenceArtifact:
         """序列相加（序列 → 序列）：以 A 序列分辨率为基准，缩放 B 后追加到 A 末尾。
 
-        - ``resample``（缩放算法，机器键）：nearest / bilinear / bicubic / lanczos，
-          PIL ``Image.resize`` 的重采样算法；
+        - ``resample``（缩放算法，机器键）：nearest / bilinear / bicubic / lanczos
+          （选项唯一源头 ``options.RESAMPLE``，此处经 ``RESAMPLE.value_for_key``
+          取 PIL ``Image.resize`` 的重采样算法）；
         - ``strategy``（缩放策略，机器键）：
           * ``stretch``（拉伸）：不保纵横比，直接铺满 A 画布；
           * ``fill``（填充）：保纵横比放大到**铺满**画布（cover），溢出部分
@@ -768,9 +721,9 @@ class MediaBackend:
         追加。输出分辨率 = A 的分辨率，``has_alpha`` 恒为 True（适合策略会
         产生透明边缘，B 自身也可能带透明）。
         """
-        if strategy not in SCALE_STRATEGY_KEYS.values():
+        if strategy not in SCALE_STRATEGY.key_set:
             raise ValueError(f"未知缩放策略：{strategy}")
-        if resample not in RESAMPLE_MAP:
+        if resample not in RESAMPLE.key_set:
             raise ValueError(f"未知缩放算法：{resample}")
         if not a.frames:
             raise ValueError("序列A为空，无法相加")
@@ -785,7 +738,7 @@ class MediaBackend:
             shutil.copy2(source, target)
             paths.append(str(target))
         # 2) B 序列帧按策略缩放 + 合成透明画布后追加。
-        resampler = RESAMPLE_MAP[resample]
+        resampler = RESAMPLE.value_for_key(resample)
         for index, source in enumerate(b.frames):
             with Image.open(source) as image:
                 rgba = image.convert("RGBA")
