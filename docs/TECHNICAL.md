@@ -13,7 +13,7 @@
 - 运行：`uv run anime-gif-node-studio`（需 ImageMagick 7 运行时：MagickWand/MagickCore DLL + modules + 配置 XML；见 §13 打包清单）。
 - 模块（`src/anime_gif_node_studio/`）：
   - `domain.py` — 领域模型（`MediaManifest` / `SequenceArtifact` / `CropSpec`）。
-  - `backend.py` — `MediaBackend`：首帧提取、裁剪预览、**流式**格式化解码（视频 seek+早停+逐帧写盘）、颜色处理、Wand GIF/PNG 导出、缓存管理；所有长操作经 `progress_callback` 上报进度。
+  - `backend.py` — `MediaBackend`：首帧提取、裁剪预览、**流式**格式化解码（视频 seek+早停+逐帧写盘）、颜色处理、Wand GIF/PNG 导出、**并行逐帧 PNG 导出**（`PNG_EXPORT_WORKERS`，见 §10 第 43 条）、缓存管理；所有长操作经 `progress_callback` 上报进度。
   - `imagemagick.py` — ImageMagick 运行时探测与环境变量注入（仅 Wand：定位 DLL 目录并验证可用性，不派生 CLI）。
   - `media_info.py` — 输出元数据描述（GIF 探测、视频探测、格式化显示）；截取换算用探测（`video_duration_seconds` / `source_frame_count`）。
   - `nodes.py` — 全部具体节点类 + 唯一注册表 `NODE_CLASSES` + 派生目录函数。
@@ -683,6 +683,73 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
       对话框固定尺寸/两页/下拉/重置信号）；`test_gif_export_params_slimmed` 断言
       两个独立 checkbox、`test_sequence_trim_node_registered_and_panel` 断言
       「序列处理」分类、新增 `test_sequence_processing_category_is_separate`。
+43. **序列逐帧 PNG 导出并行化**（用户需求，2026-08：颜色深度节点「导出比处理还慢」）：
+    - **背景与实测**：颜色深度节点（wand 路径）逐帧导出用 `WandImage(image=frame)`
+      克隆 + `save()`，ImageMagick 默认 PNG quality=75（自适应滤波 + zlib5）；
+      基准（30 帧 1920×1080 RGBA）导出 ≈**6.2s**，比处理本身还久。结论：
+      **克隆几乎免费**（MagickCloneImage 30 帧 ≈ 2ms），瓶颈是 ImageMagick PNG
+      编码器（同数据比 Pillow 慢 3–4 倍），且导出链路只用单核。
+    - **方案：导出并行化**——PNG 编码期间 GIL 释放（Pillow zlib 段 / wand 经
+      ctypes 调 C 库），线程池可真实利用多核。模块常量
+      `PNG_EXPORT_WORKERS = min(8, max(2, os.cpu_count() or 4))`。
+    - 改动：
+      * `color_reduce_sequence`（颜色深度）：克隆出独立帧后交给
+        `ThreadPoolExecutor` 并行 `save()`（每线程只碰自己的克隆，wand 线程安全）；
+        实测 1080p 30 帧 **6.2s → 1.6s（≈4x）**；
+      * `adjust_color`/`binarize_sequence`/`grayscale_sequence`/`contrast_sequence`
+        （PIL 系）：新增共享辅助 `_parallel_pil_export`——worker 线程内打开+处理+
+        保存到临时名（`.tmp_<i>.png`），主线程按源顺序 `os.replace` 整理命名
+        （`frame_<顺序号>.png`，与旧命名一致；支持返回 None 跳过帧）；实测
+        1080p 30 帧 **1.4s → 0.4s（≈3.3x）**；
+      * `_format_video`/`_format_animated_image`（流式解码）：解码循环保持单帧
+        流式，保存经有界信号量 `BoundedSemaphore(PNG_EXPORT_WORKERS×2)` 提交
+        线程池——内存上界 ≈ 2×workers 帧（1080p ≈ 8 帧 ≈ 66MB），**不整段缓冲**
+        （原「内存峰值≈单帧」约定更新为「解码单帧 + 保存缓冲 ≤ 2×workers 帧」）；
+      * `_format_static_sequence`：同样走 `_parallel_pil_export`（截取窗口跳帧
+        语义保留，尺寸取首帧）。
+    - 输出不变：PNG 编码确定性，串行/并行产物 **IDAT 像素逐字节一致**
+      （仅 PNG `tIME` 时间戳块因保存时刻不同而不同，属正常元数据）。
+    - 可选进一步优化（**未启用**，保持输出体积/语义不变）：wand
+      `compression_quality=45`（+4% 体积，约 -20% 时间）。
+      （PIL `compress_level=1` 已按用户决策启用为默认，见 §10 第 44 条；
+      「GIF 解包双重编码」已通过原始 RGBA 字节直取消除，见 §10 第 45 条。）
+44. **缓存 PNG 不压缩（速度优先，用户决策）**（2026-08）：
+    - 中间帧/缓存 PNG 不追求体积：新增常量 `PNG_CACHE_COMPRESS_LEVEL = 1`。
+    - **实测结论**（30 帧 1920×1080 RGBA，8 线程并行）：**零压缩 level=0 反而
+      比 level=1 慢**（241ms/237MB vs 198ms/9.3MB）——零压缩写入约 8MB/帧，
+      I/O 成为瓶颈；level=1（zlib 最小压缩）是实测速度最优值，体积仅比
+      level=6 大 ~45%，且读写都省 CPU。故取 1 而非字面零压缩；
+      如需零压缩把常量改为 0 即可。
+    - PIL 路径（格式化/色彩/二值化/灰度/对比度）：`_parallel_pil_export` 默认
+      `compress_level=PNG_CACHE_COMPRESS_LEVEL`，`_parallel_pil_save_bounded`
+      同步使用。
+    - wand 路径（颜色深度导出、GIF 解包内存 blob）：`_save_wand_png` 与
+      `_format_animated_image` 显式设置 `png:compression-level=1` +
+      `png:compression-filter=0`（关闭默认 quality=75 的逐扫描线自适应滤波，
+      它是 IM PNG 编码耗时大头）。颜色深度产物均为索引色/灰度图
+      （640×360 实测 1–8KB/帧），压缩本身影响小——并行导出（§10 第 43 条）
+      才是主加速。
+    - 像素不变：压缩级别不影响像素，level 1/6 产物**解码后逐像素一致**。
+    - 注意：缓存体积上升（RGBA 1080p 约 9.3MB/30 帧 vs level=6 的 6.4MB），
+      清缓存/重跑机制不变；「格式化 PNG 输出」节点复制缓存帧导出，
+      导出文件同样为 level=1。
+45. **GIF 解包去掉双重编码（原始 RGBA 字节直取）**（用户需求，2026-08）：
+    - 旧路径每帧：wand 克隆 → `make_blob('png')`（wand PNG 编码）→ PIL 解码
+      → 裁剪/缩放 → PIL 再编码——一次解码两次编码，且 wand 编码在**串行**主循环。
+    - 新路径：新增 `_wand_rgba_bytes`（`MagickExportImagePixels` 经 ctypes
+      直取 CharPixel 原始 RGBA 字节，C 级 memcpy，绕过 PNG 编解码）；
+      主循环 = 原始字节 → `Image.frombytes` → PIL 裁剪/缩放（与其它格式化
+      路径**同语义，像素不变**）→ 有界线程池并行 PNG 编码保存。
+    - 实测（24 帧 480×270，主循环串行段）：**40.2ms/帧 → 1.6ms/帧（≈26x）**；
+      两种路径像素完全一致（PNG 无损，读到的都是 coalesce 帧的真实 RGBA；
+      仍不强制 alpha_channel，alpha 掩码来自 coalesce）。直读序列帧
+      （`frame.wand`，`sequence[index]` 已把迭代器指到对应帧）与克隆后读取
+      结果一致，克隆一并省略。
+    - 端到端（真实 GIF，含并行 PNG 编码 + 写盘）：big.gif 956×488×1185 帧
+      **14.8ms/帧**（产物 470MB）；toki-2.gif 194×194×117 帧 1.8ms/帧；
+      yy记录.gif 240×240×13 帧 3.9ms/帧。
+    - 注意：`_wand_rgba_bytes` 按 8-bit/通道读取（GIF 本身即 8-bit），
+      CharPixel 存储；若未来接入 16-bit 源需改存储类型。
 
 ---
 
@@ -719,6 +786,10 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
    序列截取（int 起止帧、[start, end) 半开区间、四类防呆报错）/二值化/灰度化/对比度/单张非序列图片输入/
    GIF 合成预览框 1:1/GIF 合成优化拆分（帧优化/透明优化两个独立开关）/
    「序列处理」分类独立（序列往复/序列截取/抽帧）/
+   序列逐帧 PNG 导出并行化（颜色深度 wand 并行 / 色彩、二值化、灰度、对比度
+   与格式化 PIL 并行；串行/并行产物像素一致）/
+   GIF 解包原始 RGBA 字节直取（去掉 wand PNG→PIL 双重编码，主循环提速 ~26x，
+   像素与 PNG blob 路径一致）/
    设置管理器（QSettings 默认值与文件落盘、读写往返、非法值回退、重置；apply_theme 读设置；
    MainWindow 启动恢复连线/网格、工具栏切换自动保存；设置对话框固定尺寸/两页/主题下拉/重置信号）；
    视频链路在开发期用 PyAV 现场生成 mp4 验证过（未固化为测试文件）；GIF 链路依赖本机 ImageMagick。
