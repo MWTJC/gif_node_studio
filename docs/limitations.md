@@ -20,8 +20,9 @@
 7. **GIF 后端**：仅使用 Wand（不再需要 `magick.exe` CLI）。若部署环境连 ImageMagick 动态库都没有，GIF 解包/导出会报错（视频链路不受影响）；发行时需随程序携带 ImageMagick 运行时（[发行打包](packaging.md)）。
 8. **进度粒度**：移除 `MagickSetImageProgressMonitor` 后（关键 ADR-0012），GIF 的
    coalesce/量化/优化等长操作期间进度条为不确定态（逐帧/逐阶段仍有显式进度）。
-9. **测试现状**：共 202 项（offscreen，`QT_QPA_PLATFORM=offscreen`），覆盖目录/构造/预设
-   往返/预览/合成语义/颜色深度/序列处理/设置/导出并行/通道合并等；详细清单与注意点见
+9. **测试现状**：共 219 项（offscreen，`QT_QPA_PLATFORM=offscreen`），覆盖目录/构造/预设
+   往返/预览/合成语义/颜色深度/序列处理/设置/导出并行/通道合并/右键菜单/空闲暂停等；
+   详细清单与注意点见
    [验证方式](testing.md)。
 10. **可视化裁剪 overlay 为静态首帧**：`CropOverlayWidget` 显示的是输入清单的静态预览图
     （视频/GIF 的首帧），红框作用于全部帧；对 GIF 动画预览可考虑在 overlay 上叠加
@@ -40,3 +41,8 @@
     4K·256 色 >120s 需降采样）、perceptual→Lab 空间 kmeans（自实现或 sklearn）；
     libimagequant 已实测排除（语义系统性偏离）。详见
     [PS 颜色深度对齐研究存档](research/ps-color-reduction.md#4-关键结论可复用)。
+13. **空闲 CPU（已实现，见关键 ADR-0063）**：
+    非前台（最小化/隐藏/失焦）时自动暂停 GIF 预览播放（QMovie/自定义播放器）并冻结
+    画布重绘，恢复前台后继续——实测 800×450 1:1 GIF 播放 ≈10% CPU → 暂停后 0.00%。
+    剩余空转开销：5s 心跳定时器（faulthandler 卡死检测，<0.1%）与 Qt 事件循环
+    本身，无法再降（检测机制的有意取舍）。

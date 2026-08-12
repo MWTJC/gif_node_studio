@@ -3,6 +3,9 @@
 # ------------------------------------------------------------------------------
 # menu command functions
 # ------------------------------------------------------------------------------
+# 画布右键菜单/顶栏共用的 graph 级功能函数（单 action 管理器：命令只在此实现，
+# 菜单与工具栏共用；快捷键见 ui._build_graph_context_menu/_build_context_menus）。
+# 仅保留实际使用的函数；保存/读取/删除/克隆等应用语义在 ui.py（MainWindow 方法）。
 
 
 def zoom_in(graph):
@@ -42,64 +45,6 @@ def layout_v_mode(graph):
     graph.set_layout_direction(1)
 
 
-def open_session(graph):
-    """
-    Prompts a file open dialog to load a session.
-    """
-    current = graph.current_session()
-    file_path = graph.load_dialog(current)
-    if file_path:
-        graph.load_session(file_path)
-
-
-def import_session(graph):
-    """
-    Prompts a file open dialog to load a session.
-    """
-    current = graph.current_session()
-    file_path = graph.load_dialog(current)
-    if file_path:
-        graph.import_session(file_path)
-
-
-def save_session(graph):
-    """
-    Prompts a file save dialog to serialize a session if required.
-    """
-    current = graph.current_session()
-    if current:
-        graph.save_session(current)
-        msg = 'Session layout saved:\n{}'.format(current)
-        viewer = graph.viewer()
-        viewer.message_dialog(msg, title='Session Saved')
-    else:
-        save_session_as(graph)
-
-
-def save_session_as(graph):
-    """
-    Prompts a file save dialog to serialize a session.
-    """
-    current = graph.current_session()
-    file_path = graph.save_dialog(current)
-    if file_path:
-        graph.save_session(file_path)
-
-
-def clear_session(graph):
-    """
-    Prompts a warning dialog to new a node graph session.
-    """
-    if graph.question_dialog('Clear Current Session?', 'Clear Session'):
-        graph.clear_session()
-
-def quit_qt(graph):
-    """
-    Quit the Qt application.
-    """
-    from Qt import QtCore
-    QtCore.QCoreApplication.quit()
-
 def clear_undo(graph):
     """
     Prompts a warning dialog to clear undo.
@@ -108,57 +53,6 @@ def clear_undo(graph):
     msg = 'Clear all undo history, Are you sure?'
     if viewer.question_dialog('Clear Undo History', msg):
         graph.clear_undo_stack()
-
-
-def copy_nodes(graph):
-    """
-    Copy nodes to the clipboard.
-    """
-    graph.copy_nodes()
-
-
-def cut_nodes(graph):
-    """
-    Cut nodes to the clip board.
-    """
-    graph.cut_nodes()
-
-
-def paste_nodes(graph):
-    """
-    Pastes nodes copied from the clipboard.
-    """
-    # by default the graph will inherite the global style
-    # from the graph when pasting nodes.
-    # to disable this behaviour set `adjust_graph_style` to False.
-    graph.paste_nodes(adjust_graph_style=False)
-
-
-def delete_nodes_and_pipes(graph):
-    """
-    Delete selected nodes and connections.
-    """
-    graph.delete_nodes(graph.selected_nodes())
-    for pipe in graph.selected_pipes():
-        pipe[0].disconnect_from(pipe[1])
-
-
-def extract_nodes(graph):
-    """
-    Extract selected nodes.
-    """
-    graph.extract_nodes(graph.selected_nodes())
-
-
-def clear_node_connections(graph):
-    """
-    Clear port connection on selected nodes.
-    """
-    graph.undo_stack().beginMacro('clear selected node connections')
-    for node in graph.selected_nodes():
-        for port in node.input_ports() + node.output_ports():
-            port.clear_connections()
-    graph.undo_stack().endMacro()
 
 
 def select_all_nodes(graph):
@@ -182,31 +76,6 @@ def invert_node_selection(graph):
     graph.invert_selection()
 
 
-def disable_nodes(graph):
-    """
-    Toggle disable on selected nodes.
-    """
-    graph.disable_nodes(graph.selected_nodes())
-
-
-def duplicate_nodes(graph):
-    """
-    Duplicated selected nodes.
-    """
-    graph.duplicate_nodes(graph.selected_nodes())
-
-
-def expand_group_node(graph):
-    """
-    Expand selected group node.
-    """
-    selected_nodes = graph.selected_nodes()
-    if not selected_nodes:
-        graph.message_dialog('Please select a "GroupNode" to expand.')
-        return
-    graph.expand_group_node(selected_nodes[0])
-
-
 def fit_to_selection(graph):
     """
     Sets the zoom level to fit selected nodes.
@@ -219,6 +88,17 @@ def show_undo_view(graph):
     Show the undo list widget.
     """
     graph.undo_view.show()
+
+
+def clear_node_connections(graph):
+    """
+    Clear port connection on selected nodes.
+    """
+    graph.undo_stack().beginMacro('clear selected node connections')
+    for node in graph.selected_nodes():
+        for port in node.input_ports() + node.output_ports():
+            port.clear_connections()
+    graph.undo_stack().endMacro()
 
 
 def curved_pipe(graph):

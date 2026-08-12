@@ -4,7 +4,7 @@
 
 ```bash
 cd "<workspace>/anime-gif-node-studio"
-./.venv/Scripts/python.exe -m pytest -q        # 全量：202 项通过（2026-08）
+./.venv/Scripts/python.exe -m pytest -q        # 全量：219 项通过（2026-08）
 PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
 ```
 
@@ -42,7 +42,8 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
 - 新增 `tests/test_stop_and_preview.py`：1:1 预览框完全按素材原始尺寸显示
   （big.gif 956×488、toki-2.gif 194×194、静态 800×400 PNG 均不缩放）、释放后恢复
   200×200、`ExecutionWorker.cancel()` 中断运行、顶栏「停止」按钮与代码构建的
-  Graph/Nodes/Pipes 菜单。
+  完整右键菜单（文件/编辑/画布/节点/连线五菜单 + 节点操作命令，见
+  `test_mainwindow_stop_action_and_code_menus`）。
 - 新增 `tests/test_toolbar_clone_help_auto.py`：顶栏视图/克隆按钮存在且循环切换
   不崩溃；克隆节点参数一致/面板已绑定/状态为脏；悬停节点库按钮显示说明、离开回退
   到选中节点/默认文案、创建节点后无需点击即显示说明；spinbox 关闭键盘逐键跟踪、
@@ -54,6 +55,20 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
   时按原语义显示并自动清除；未指定持续时间时先亮起 → 3Hz 闪烁 3 下 → 原消息持续
   显示（测试把 `FLASH_HZ`/`HOLD_MS` 压缩到几十毫秒；2026-08 起不再显示
   「持续处理」）→ 自动清除；新消息重置闪烁。
+- 动作定义唯一登记处 `src/anime_gif_node_studio/actions.py`（见[关键 ADR-0065]）：
+  全量动作的 标签/图标/快捷键/处理函数 只定义一次，画布菜单/节点菜单/顶栏/
+  主窗口菜单栏（QMenuBar，见[关键 ADR-0066]）均按 `ACTIONS` 目录 +
+  `GRAPH_MENU`/`NODE_MENU`/`TOOLBAR`/`MENUBAR` 布局表构建；测试断言
+  工具栏按钮与菜单命令为同一 QAction（`window.save_json_action is
+  window._ctx_commands["file.save"].qaction` 等）。⚠ 遍历菜单栏须持有
+  `menuBar().actions()` 的列表引用（PySide6 包装 GC 会删 C++ 动作/菜单）。
+- 新增 `tests/test_context_menu_and_idle_pause.py`：右键菜单命令行为（克隆同步
+  参数并绑定面板、删除/克隆的选中集语义、清空连线入撤销宏、导入方案合并进当前
+  画布、清空方案移除全部节点与面板、Ctrl+Z 按键撤销回归、单 action 管理器——
+  工具栏与菜单同一 QAction）；通常保存/另存为与关闭前保存提示（含清理缓存时
+  保护落在缓存目录内的方案文件）；空闲 CPU 优化（QMovie/自定义 GIF 播放器暂停/
+  恢复、MainWindow `_set_playback_paused` 冻结/解冻画布重绘、最小化时预览暂停）；
+  输入保护（焦点在文本/数值输入组件时全局快捷键被 ShortcutOverride 拦截）。
 - 新增 `tests/test_png_export.py`：PNG 输出节点无路径参数、面板带「导出…」按钮；
   运行写固定缓存 `preview_frames/` 且重新运行清空旧帧；导出按钮弹保存框并把缓存帧
   复制为 `sequence_0001.png`…；未运行/有未运行修改时提示先运行；`export_node` 按

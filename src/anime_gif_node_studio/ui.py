@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import tempfile
 import time
 from pathlib import Path
 
@@ -9,6 +11,7 @@ from NodeGraphQt import NodeGraph, BackdropNode
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtWidgets import QMenuBar, QSpacerItem
 import qtawesome as qta
+from .actions import ACTIONS, GRAPH_MENU, MENUBAR, NODE_MENU, SEP, TOOLBAR
 from .backend import MediaBackend
 from .domain import AnalysisResult, MediaKind, MediaManifest, MultiOutput, SequenceArtifact
 from .logging_setup import add_faulthandler_observer, heartbeat, setup_logging
@@ -235,8 +238,24 @@ class MainWindow(QtWidgets.QMainWindow):
         self._auto_timer = QtCore.QTimer(self)
         self._auto_timer.setSingleShot(True)
         self._auto_timer.timeout.connect(self._flush_auto_run)
-        self.node_context_command_names = []
+        # 画布重绘冻结状态（窗口最小化时 setUpdatesEnabled(False)，恢复时解冻）。
+        self._view_frozen = False
         self.graph = NodeGraph()
+        # 右键菜单命令引用表（单 action 管理器）：_build_graph_context_menu 登记，
+        # _build_toolbar 复用同一 QAction（工具栏不再为同一命令创建独立动作）。
+        self._ctx_commands: dict[str, object] = {}
+        # 方案会话状态：当前保存路径（None = 尚未保存）与未保存更改标记。
+        self._session_path: Path | None = None
+        self._session_dirty = False
+        # 移除 NodeGraphQt 视图自带的撤销/重做菜单项：顶栏撤销/重做为唯一来源，
+        # 否则同一窗口内两个 Ctrl+Z 动作在 Qt 快捷键映射中歧义，两者都不触发。
+        graph_qmenu = self.graph.get_context_menu("graph").qmenu
+        for action in list(graph_qmenu.actions()):
+            if action.text() in ("&Undo", "&Redo"):
+                graph_qmenu.removeAction(action)
+        # 顺带清掉撤销/重做项留下的前导分隔线（viewer 在其后 addSeparator）。
+        while graph_qmenu.actions() and graph_qmenu.actions()[0].isSeparator():
+            graph_qmenu.removeAction(graph_qmenu.actions()[0])
         # 应用启动时恢复上次保存的连线样式/背景网格（设置界面不可见，
         # 由工具栏切换后自动保存；默认：曲线连线 + 网格线背景）。
         apply_pipe_style(self.graph, self.settings.pipe_style())
@@ -259,6 +278,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._build_node_library()
         self._build_toolbar()
         self._build_context_menus()
+        # 主窗口菜单栏（QMenuBar）最后构建：需要全部 QAction 已存在
+        # （画布菜单命令在 _ctx_commands、纯工具栏动作经 alias 挂载）。
+        self._build_menu_bar()
         self.graph.node_created.connect(self._on_node_created)
         self.graph.node_selected.connect(self._on_selected)
         self.graph.node_selection_changed.connect(self._on_selection_changed)
@@ -373,119 +395,269 @@ class MainWindow(QtWidgets.QMainWindow):
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
 
+    # --- 动作构建（单 action 管理器）：定义唯一源头在 actions.py ---
+    # 画布菜单 / 节点菜单 / 顶栏都只消费 actions.ACTIONS 里的定义；
+    # 命令函数统一接受 graph 参数（GraphAction.executed 发出 graph），
+    # MainWindow 方法统一 *_args 兼容工具栏无参 triggered。
+
+    def _resolve_handler(self, adef):
+        """把 ActionDef.handler 解析为可调用对象（str = MainWindow 方法名）。"""
+        if callable(adef.handler):
+            return adef.handler
+        return getattr(self, adef.handler)
+
+    @staticmethod
+    def _set_action_shortcut(action, shortcut) -> None:
+        """设置动作快捷键：支持单个（str/QKeySequence）与多个（list）。"""
+        if isinstance(shortcut, (list, tuple)):
+            action.setShortcuts(shortcut)
+        elif shortcut is not None:
+            action.setShortcut(shortcut)
+
+    def _apply_action_icon(self, action, adef) -> None:
+        """按动作定义设置 qtawesome 图标（图标名/颜色均在 actions.py 一处定义）。"""
+        if adef.icon:
+            kwargs = {"color": adef.icon_color} if adef.icon_color else {}
+            action.setIcon(qta.icon(adef.icon, **kwargs))
+
+    def _build_graph_context_menu(self):
+        """画布右键菜单：按 ``actions.GRAPH_MENU`` 布局构建（纯代码，单 action 管理器）。"""
+        menu = self.graph.get_context_menu("graph")
+        for top_label, items in GRAPH_MENU:
+            self._build_menu_items(menu.add_menu(top_label), items)
+
+    def _build_menu_items(self, parent, items) -> None:
+        """递归构建画布菜单项：动作键 / 子菜单 / 分隔线。"""
+        for item in items:
+            if item is SEP:
+                parent.add_separator()
+                continue
+            if isinstance(item, tuple):
+                sub_label, sub_items = item
+                self._build_menu_items(parent.add_menu(sub_label), sub_items)
+                continue
+            adef = ACTIONS[item]
+            command = parent.add_command(adef.label, self._resolve_handler(adef), shortcut=adef.shortcut)
+            self._apply_action_icon(command.qaction, adef)
+            self._ctx_commands[adef.key] = command
+
+    def _build_context_menus(self):
+        """节点右键菜单：按 ``actions.NODE_MENU`` 布局构建（选中集语义）。
+
+        - 命令登记在指定节点类上一次，NodeGraphQt 的 ``NodesMenu.add_command
+          (node_class=...)`` 会自动把动作附加到全部子类节点的子菜单
+          （``BaseMenu.get_menu`` 按 isinstance 命中）；
+        - 删除/克隆作用于**全部选中节点**（右键节点未选中时仅作用于该节点）；
+        - 快捷键单点登记：清空连线 Ctrl+D、适配选中 F 由节点菜单持有；
+          Ctrl+C（克隆）由画布「克隆」持有——节点级动作的 node_id 仅在
+          右键弹菜单时注入，不能作为全局快捷键。
+        """
+        menu = self.graph.context_nodes_menu()
+        for node_class, groups in NODE_MENU:
+            for group_index, group in enumerate(groups):
+                for key in group:
+                    adef = ACTIONS[key]
+                    command = menu.add_command(
+                        adef.label, self._resolve_handler(adef),
+                        node_class=node_class, shortcut=adef.shortcut)
+                    self._ctx_commands[adef.key] = command
+                if group_index < len(groups) - 1:
+                    sub = menu.qmenu.get_menu(node_class.__name__)
+                    if sub is not None:
+                        sub.addSeparator()
+
     def _build_toolbar(self):
+        """顶栏：按 ``actions.TOOLBAR`` 布局构建（单 action 管理器）。
+
+        菜单+工具栏双挂的动作直接复用画布菜单的同一 QAction（含快捷键与图标），
+        纯工具栏动作在此新建；标签/图标/快捷键/处理函数均来自 actions.ACTIONS。
+        """
         toolbar = self.addToolBar("方案与运行")
         toolbar.setOrientation(QtCore.Qt.Orientation.Horizontal)
         toolbar.setMovable(False)
         self.addToolBar(QtCore.Qt.ToolBarArea.TopToolBarArea, toolbar)
-
-        self.auto_action = toolbar.addAction("自动")
-        self.auto_action.setIcon(qta.icon('msc.run-all', color="green"))
-        self.auto_action.setCheckable(True)
-        self.auto_action.toggled.connect(self._on_auto_toggled)
-        # 立即停止当前节点运行（顶栏按钮；仅运行中可用）。
-        self.stop_action = toolbar.addAction("停止")
-        self.stop_action.setIcon(qta.icon('msc.stop-circle', color="red"))
-        self.stop_action.setEnabled(False)
-        self.stop_action.triggered.connect(self._on_stop_clicked)
-        self.save_json_action = toolbar.addAction("保存", self.save_preset)
-        self.save_json_action.setIcon(qta.icon('msc.save-as'))
-        self.save_json_action.setShortcut(QtGui.QKeySequence.StandardKey.Save)  # Ctrl+S
-        self.read_json_action = toolbar.addAction("读取", self.load_preset)
-        self.read_json_action.setIcon(qta.icon('msc.folder-opened'))
-        # 撤销/重做（NodeGraphQt 内置 QUndoStack）：常规快捷键 Ctrl+Z / Ctrl+Shift+Z，
-        # 可用状态随撤销栈 index 变化更新。
-        self.undo_action = toolbar.addAction("撤销", self.undo)
-        self.undo_action.setIcon(qta.icon('mdi.undo'))
-        self.undo_action.setShortcut(QtGui.QKeySequence.StandardKey.Undo)
-        self.redo_action = toolbar.addAction("重做", self.redo)
-        self.redo_action.setIcon(qta.icon('mdi.redo'))
-        # Windows 常规重做快捷键为 Ctrl+Y（StandardKey.Redo），另附 Ctrl+Shift+Z。
-        self.redo_action.setShortcuts([
-            QtGui.QKeySequence.StandardKey.Redo,
-            QtGui.QKeySequence("Ctrl+Shift+Z"),
-        ])
+        for key in TOOLBAR:
+            if key is SEP:
+                toolbar.addSeparator()
+                continue
+            adef = ACTIONS[key]
+            if key in self._ctx_commands:
+                action = self._ctx_commands[key].qaction  # 复用菜单同一 QAction
+            else:
+                action = QtGui.QAction(adef.label, self)
+                self._apply_action_icon(action, adef)
+                self._set_action_shortcut(action, adef.shortcut)
+                handler = self._resolve_handler(adef)
+                if adef.checkable:
+                    action.setCheckable(True)
+                    action.toggled.connect(handler)
+                else:
+                    action.triggered.connect(handler)
+            toolbar.addAction(action)
+            if adef.alias:
+                setattr(self, adef.alias, action)
+        # 撤销/重做（NodeGraphQt 内置 QUndoStack）：可用状态随撤销栈 index 变化
+        # 更新（视图自带撤销/重做菜单项已在 __init__ 移除，避免同键歧义）。
         undo_stack = self.graph.undo_stack()
         undo_stack.indexChanged.connect(self._update_undo_redo_actions)
         self._update_undo_redo_actions()
-        self.del_node_action = toolbar.addAction("删除", self.delete_selection)
-        self.del_node_action.setIcon(qta.icon('ri.chat-delete-fill'))
-        self.clc_cache_action = toolbar.addAction("清缓存", self.clear_cache)
-        self.clc_cache_action.setIcon(qta.icon('mdi.delete-empty-outline'))
-        toolbar.addSeparator()
-        # 设置：打开设置对话框（颜色主题下拉、关于信息、重置设置）。
-        self.settings_action = toolbar.addAction("设置", self.open_settings)
-        self.settings_action.setIcon(qta.icon('mdi.cog-outline'))
-        toolbar.addSeparator()
-        # 克隆当前选中节点（copy+paste 并重新绑定，见 clone_selection）。
-        self.clone_action = toolbar.addAction("克隆", self.clone_selection)
-        self.clone_action.setIcon(qta.icon('mdi.content-copy'))
-        toolbar.addSeparator()
-        # 视图操作：全选 / 适配选中 / 重置缩放 / 连线样式循环 / 背景网格循环 / 下游布局。
-        self.select_all_action = toolbar.addAction("全选", self.select_all_nodes)
-        self.select_all_action.setIcon(qta.icon('mdi.select-all'))
-        self.fit_to_selection_action = toolbar.addAction("适配选中", self.fit_to_selection)
-        self.fit_to_selection_action.setIcon(qta.icon('mdi.arrow-expand-all'))
-        self.reset_zoom_action = toolbar.addAction("重置缩放", self.reset_zoom)
-        self.reset_zoom_action.setIcon(qta.icon('mdi.magnify'))
-        self.pipe_toggle_action = toolbar.addAction("连线样式", self.toggle_pipe_style)
-        self.pipe_toggle_action.setIcon(qta.icon('mdi.vector-polyline'))
-        self.bg_toggle_action = toolbar.addAction("背景网格", self.toggle_grid_mode)
-        self.bg_toggle_action.setIcon(qta.icon('mdi.grid'))
-        self.layout_down_action = toolbar.addAction("下游布局", self.layout_graph_down)
-        self.layout_down_action.setIcon(qta.icon('mdi.arrow-down-bold'))
-        delete_node_action = QtGui.QAction("删除所选节点/连接", self)
-        delete_node_action.setShortcut(QtGui.QKeySequence.StandardKey.Delete)
-        delete_node_action.triggered.connect(self.delete_selection)
-        self.addAction(delete_node_action)
+        # 停止按钮初始禁用（仅运行中可用）。
+        self.stop_action.setEnabled(False)
 
-    def _build_context_menus(self):
-        menu = self.graph.context_nodes_menu()
-        for node_class in NODE_CLASSES:
-            menu.add_command("删除节点", lambda graph, node: self.delete_nodes([node]), node_class=node_class)
-        self.node_context_command_names.append("删除节点")
+    def _action_for_key(self, key):
+        """按动作键解析到实际 QAction（单 action 管理器）：
 
-    def _build_graph_context_menu(self):
-        """用代码构建画布右键菜单（原 hotkeys.json 的 graph 段），仅保留
-        Graph / Nodes / Pipes 三个菜单；功能函数仍复用 hotkey_functions。"""
-        from .hotkeys.hotkey_functions import (
-            angle_pipe,
-            bg_grid_dots,
-            bg_grid_lines,
-            bg_grid_none,
-            curved_pipe,
-            expand_group_node,
-            layout_graph_down,
-            layout_graph_up,
-            layout_h_mode,
-            layout_v_mode,
-            straight_pipe,
-            toggle_node_search,
-        )
+        画布/节点菜单命令 → ``_ctx_commands[key].qaction``；
+        纯工具栏动作 → 构建时经 alias 挂在 MainWindow 上。
+        """
+        if key in self._ctx_commands:
+            return self._ctx_commands[key].qaction
+        adef = ACTIONS[key]
+        return getattr(self, adef.alias) if adef.alias else None
 
-        menu = self.graph.get_context_menu("graph")
+    def _build_menu_bar(self):
+        """主窗口菜单栏（QMenuBar）：按 ``actions.MENUBAR`` 布局列出全部
+        动作，多级子菜单用嵌套元组表达。
 
-        graph_menu = menu.add_menu("&Graph")
-        background = graph_menu.add_menu("&Background")
-        background.add_command("None", bg_grid_none, shortcut="Alt+1")
-        background.add_command("Lines", bg_grid_lines, shortcut="Alt+2")
-        background.add_command("Dots", bg_grid_dots, shortcut="Alt+3")
-        layout = graph_menu.add_menu("&Layout")
-        layout.add_command("Horizontal", layout_h_mode, shortcut="Shift+1")
-        layout.add_command("Vertical", layout_v_mode, shortcut="Shift+2")
+        菜单项复用与右键菜单/工具栏**同一** QAction（见 _action_for_key），
+        因此快捷键、图标、勾选状态（如「自动」）与别处自动一致；
+        节点级动作依赖右键菜单注入的 node_id，不放入菜单栏。
+        """
+        bar = self.menuBar()
+        for top_label, items in MENUBAR:
+            top_menu = bar.addMenu(top_label)
+            self._populate_menu(top_menu, items)
 
-        nodes_menu = menu.add_menu("&Nodes")
-        nodes_menu.add_command("Node Search", toggle_node_search, shortcut="Tab")
-        nodes_menu.add_separator()
-        nodes_menu.add_command("Auto Layout Up Stream", layout_graph_up, shortcut="L")
-        nodes_menu.add_command("Auto Layout Down Stream", layout_graph_down, shortcut="Ctrl+L")
-        nodes_menu.add_separator()
-        nodes_menu.add_command("Expand Group Node", expand_group_node, shortcut="Alt+Enter")
+    def _populate_menu(self, qmenu, items) -> None:
+        """按布局表填充 QMenu：动作键 / 子菜单 / 分隔线。"""
+        for item in items:
+            if item is SEP:
+                qmenu.addSeparator()
+                continue
+            if isinstance(item, tuple):
+                sub_label, sub_items = item
+                self._populate_menu(qmenu.addMenu(sub_label), sub_items)
+                continue
+            action = self._action_for_key(item)
+            if action is not None:
+                qmenu.addAction(action)
 
-        pipes_menu = menu.add_menu("&Pipes")
-        pipes_menu.add_command("Curved", curved_pipe, shortcut="Ctrl+1")
-        pipes_menu.add_command("Straight", straight_pipe, shortcut="Ctrl+2")
-        pipes_menu.add_command("Angle", angle_pipe, shortcut="Ctrl+3")
+    # --- 右键菜单命令实现（节点级，func(graph, node)） ---
+
+    def _ctx_delete_node(self, graph, node):
+        """删除节点：右键节点在选中集中 → 删除全部选中节点（用户需求）；
+        右键节点未选中 → 仅删除该节点（不牵连既有选中集）。"""
+        if node is not None and node in graph.selected_nodes():
+            self.delete_selection()
+        elif node is not None:
+            self.delete_nodes([node])
+        else:
+            self.delete_selection()
+
+    def _ctx_duplicate_node(self, graph, node):
+        """克隆节点：与删除同款语义——右键节点在选中集中 → 克隆全部选中；
+        右键节点未选中 → 仅克隆该节点。"""
+        if node is not None and node in graph.selected_nodes():
+            self.clone_selection()
+        elif node is not None:
+            self._clone_nodes([node])
+        else:
+            self.clone_selection()
+
+    def _ctx_clear_connections(self, graph, node):
+        if self.worker.busy:
+            self.statusBar().showMessage("节点运行中，暂不能清空连线")
+            return
+        graph.undo_stack().beginMacro(f"清空 {node.NODE_NAME} 连线")
+        try:
+            for port in node.input_ports() + node.output_ports():
+                port.clear_connections()
+        finally:
+            graph.undo_stack().endMacro()
+        self._mark_dirty(node)
+
+    def _ctx_fit_to_selection(self, graph, node):
+        # 右键节点可能未被选中：以该节点为唯一选中对象执行「适配选中」。
+        graph.clear_selection()
+        node.set_selected(True)
+        graph.fit_to_selection()
+
+    def _ctx_rename_backdrop(self, graph, node):
+        self._on_node_double_clicked(node)
+
+    # --- 画布菜单命令实现（graph 级，func(graph)） ---
+
+    def _ctx_quit(self, graph):
+        """文件菜单「退出」：关闭主窗口（走 closeEvent 的未保存提示与清理）。"""
+        self.close()
+
+    def _finalize_pasted(self, pasted) -> list:
+        """粘贴/克隆后的通用收尾：同步模型属性 → self.params → 面板并绑定回调。
+
+        与 load_preset 相同的参数同步（见 ADR-0024），使粘贴产生的节点功能完整
+        （可运行/导出/联动自动模式），参数与源节点一致、状态为脏。
+        """
+        clones = [node for node in pasted if isinstance(node, StudioNode)]
+        for node in clones:
+            node.params = {name: node.get_property(name) for name in node.params}
+            node.panel.set_values(node.params)
+            self._bind_node(node)
+            node.set_status("dirty")
+        return clones
+
+    def import_preset(self, *_args):
+        """导入节点方案：把磁盘方案合并进当前画布（不清空现有节点）。
+
+        预设文件即 NodeGraphQt session JSON（save_session_clean 落盘），
+        ``graph.import_session`` 以 clear_session=False 反序列化合并；导入的
+        新节点不触发 node_created，需手动绑定面板并同步参数（与 load_preset
+        相同，但只处理新增节点——已绑定的节点跳过）。
+        """
+        if self.worker.busy:
+            self.statusBar().showMessage("节点运行中，暂不能导入方案")
+            return
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(None, "导入节点预设", "", "节点方案 (*.json)")
+        if not path:
+            return
+        self.graph.import_session(path)
+        imported = 0
+        for node in self.graph.all_nodes():
+            if not isinstance(node, StudioNode) or node.id in self.panels:
+                continue
+            self._bind_node(node)
+            node.params = {k: node.get_property(k) for k in node.params}
+            node.panel.set_values(node.params)
+            node.output_data = None
+            node.preview_output = None
+            node.output_metadata = {}
+            node.dirty = True
+            node.set_status("dirty")
+            imported += 1
+        self._session_dirty = True  # 导入 = 合并进当前方案，属未保存更改
+        self.statusBar().showMessage(f"已导入 {imported} 个节点")
+
+    def clear_session_prompt(self, *_args):
+        """清空当前方案：确认后移除全部节点并清理面板/缓存。"""
+        if self.worker.busy:
+            self.statusBar().showMessage("节点运行中，暂不能清空方案")
+            return
+        ret = QtWidgets.QMessageBox.question(self, "清空方案", "确定清空当前画布上的全部节点吗？")
+        if ret != QtWidgets.QMessageBox.StandardButton.Yes:
+            return
+        nodes = [node for node in self.graph.all_nodes() if isinstance(node, StudioNode)]
+        self._release_previews(nodes)
+        for node in nodes:
+            self.backend.for_node(node.id).clear_cache()
+            self.panels.pop(node.id, None)
+        self._auto_pending.clear()
+        self._auto_timer.stop()
+        self.graph.clear_session()
+        self._selected_node = None
+        self._refresh_help()
+        # 清空后视为全新的未保存文档。
+        self._session_path = None
+        self._session_dirty = True
+        self.statusBar().showMessage("方案已清空")
 
     def create_node(self, kind):
         viewer = self.graph.viewer()
@@ -536,6 +708,7 @@ class MainWindow(QtWidgets.QMainWindow):
         node.set_property("width", size["width"], push_undo=False)
         node.set_property("height", size["height"], push_undo=False)
         node.set_property("pos", [float(size["pos"][0]), float(size["pos"][1])], push_undo=False)
+        self._session_dirty = True
         message = f"已创建背景框（覆盖 {len(selected)} 个选中节点）" if selected else "已创建背景框"
         self.statusBar().showMessage(message)
         return node
@@ -562,11 +735,13 @@ class MainWindow(QtWidgets.QMainWindow):
         # 手动 update() 让标题栏立即显示新名称（backdrop 的 draw_node() 是空操作）。
         node.set_name(name)
         node.view.update()
+        self._session_dirty = True
         self.statusBar().showMessage(f"背景框已重命名：{name}")
         return True
 
     def _on_node_created(self, node):
         self._bind_node(node)
+        self._session_dirty = True
 
     def _bind_node(self, node):
         """Attach application callbacks to both new and deserialized nodes."""
@@ -618,6 +793,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._selected_node is not None and self._selected_node.id in node_ids:
             self._selected_node = None
             self._refresh_help()
+        self._session_dirty = True
 
     def _params_changed(self, node, values):
         gesture = getattr(self, "_param_gesture", None)
@@ -636,6 +812,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if node.get_property(name) == value:
                 continue
             node.set_property(name, value)
+        self._session_dirty = True
         self._mark_dirty(node)
         if self.auto_mode: self._request_auto_run(node)
 
@@ -657,61 +834,100 @@ class MainWindow(QtWidgets.QMainWindow):
         if stack is not None:
             stack.end_undo()
 
-    # --- 顶栏视图/编辑操作（复用 hotkey_functions 的 graph 级功能函数） ---
+    # --- 顶栏/菜单共用操作（复用 hotkey_functions 的 graph 级功能函数） ---
+    # 方法统一接受 ``*_args``：画布右键菜单的 GraphAction.executed 会发出
+    # graph 参数（见 _build_graph_context_menu），无参调用（工具栏 triggered）
+    # 也兼容。
 
-    def select_all_nodes(self):
+    def select_all_nodes(self, *_args):
         from .hotkeys.hotkey_functions import select_all_nodes as _fn
         _fn(self.graph)
 
-    def fit_to_selection(self):
+    def fit_to_selection(self, *_args):
         from .hotkeys.hotkey_functions import fit_to_selection as _fn
         _fn(self.graph)
 
-    def reset_zoom(self):
+    def reset_zoom(self, *_args):
         from .hotkeys.hotkey_functions import reset_zoom as _fn
         _fn(self.graph)
 
-    def layout_graph_down(self):
+    def layout_graph_down(self, *_args):
         from .hotkeys.hotkey_functions import layout_graph_down as _fn
         _fn(self.graph)
 
-    def toggle_pipe_style(self):
-        """循环切换连线样式：折线(angle) → 直线(straight) → 曲线(curved)；切换后保存到设置。"""
+    def _set_pipe_style_value(self, value: int) -> None:
+        """应用连线样式并持久化（工具栏循环切换与画布菜单直接选择共用）。"""
         from NodeGraphQt.constants import PipeLayoutEnum
         from .hotkeys.hotkey_functions import angle_pipe, curved_pipe, straight_pipe
 
+        labels = {PipeLayoutEnum.ANGLE.value: "折线", PipeLayoutEnum.STRAIGHT.value: "直线", PipeLayoutEnum.CURVED.value: "曲线"}
+        funcs = {PipeLayoutEnum.ANGLE.value: angle_pipe, PipeLayoutEnum.STRAIGHT.value: straight_pipe, PipeLayoutEnum.CURVED.value: curved_pipe}
+        funcs[value](self.graph)
+        self.settings.set_pipe_style(value)
+        self.statusBar().showMessage(f"连线样式：{labels[value]}")
+
+    def _pipe_curved(self, *_args):
+        from NodeGraphQt.constants import PipeLayoutEnum
+        self._set_pipe_style_value(PipeLayoutEnum.CURVED.value)
+
+    def _pipe_straight(self, *_args):
+        from NodeGraphQt.constants import PipeLayoutEnum
+        self._set_pipe_style_value(PipeLayoutEnum.STRAIGHT.value)
+
+    def _pipe_angle(self, *_args):
+        from NodeGraphQt.constants import PipeLayoutEnum
+        self._set_pipe_style_value(PipeLayoutEnum.ANGLE.value)
+
+    def toggle_pipe_style(self, *_args):
+        """循环切换连线样式：折线(angle) → 直线(straight) → 曲线(curved)。"""
+        from NodeGraphQt.constants import PipeLayoutEnum
+
         values = [PipeLayoutEnum.ANGLE.value, PipeLayoutEnum.STRAIGHT.value, PipeLayoutEnum.CURVED.value]
-        labels = {values[0]: "折线", values[1]: "直线", values[2]: "曲线"}
-        funcs = [angle_pipe, straight_pipe, curved_pipe]
         current = self.graph.pipe_style()
         index = values.index(current) if current in values else -1
-        next_index = (index + 1) % len(values)
-        funcs[next_index](self.graph)
-        # 设置界面不可见：连线样式由工具栏切换后自动保存（下次启动恢复）。
-        self.settings.set_pipe_style(values[next_index])
-        self.statusBar().showMessage(f"连线样式：{labels[values[next_index]]}")
+        self._set_pipe_style_value(values[(index + 1) % len(values)])
 
-    def toggle_grid_mode(self):
-        """循环切换背景网格：无 → 圆点 → 网格线；切换后保存到设置。"""
+    def _set_grid_mode_value(self, value: int) -> None:
+        """应用背景网格并持久化（工具栏循环切换与画布菜单直接选择共用）。"""
         from NodeGraphQt.constants import ViewerEnum
         from .hotkeys.hotkey_functions import bg_grid_dots, bg_grid_lines, bg_grid_none
+
+        labels = {ViewerEnum.GRID_DISPLAY_NONE.value: "无", ViewerEnum.GRID_DISPLAY_DOTS.value: "圆点", ViewerEnum.GRID_DISPLAY_LINES.value: "网格线"}
+        funcs = {ViewerEnum.GRID_DISPLAY_NONE.value: bg_grid_none, ViewerEnum.GRID_DISPLAY_DOTS.value: bg_grid_dots, ViewerEnum.GRID_DISPLAY_LINES.value: bg_grid_lines}
+        funcs[value](self.graph)
+        self.settings.set_grid_mode(value)
+        self.statusBar().showMessage(f"背景网格：{labels[value]}")
+
+    def _grid_none(self, *_args):
+        from NodeGraphQt.constants import ViewerEnum
+        self._set_grid_mode_value(ViewerEnum.GRID_DISPLAY_NONE.value)
+
+    def _grid_lines(self, *_args):
+        from NodeGraphQt.constants import ViewerEnum
+        self._set_grid_mode_value(ViewerEnum.GRID_DISPLAY_LINES.value)
+
+    def _grid_dots(self, *_args):
+        from NodeGraphQt.constants import ViewerEnum
+        self._set_grid_mode_value(ViewerEnum.GRID_DISPLAY_DOTS.value)
+
+    def toggle_grid_mode(self, *_args):
+        """循环切换背景网格：无 → 圆点 → 网格线。"""
+        from NodeGraphQt.constants import ViewerEnum
 
         values = [
             ViewerEnum.GRID_DISPLAY_NONE.value,
             ViewerEnum.GRID_DISPLAY_DOTS.value,
             ViewerEnum.GRID_DISPLAY_LINES.value,
         ]
-        labels = {values[0]: "无", values[1]: "圆点", values[2]: "网格线"}
-        funcs = [bg_grid_none, bg_grid_dots, bg_grid_lines]
         current = self.graph.scene().grid_mode
         index = values.index(current) if current in values else -1
-        next_index = (index + 1) % len(values)
-        funcs[next_index](self.graph)
-        # 设置界面不可见：背景网格由工具栏切换后自动保存（下次启动恢复）。
-        self.settings.set_grid_mode(values[next_index])
-        self.statusBar().showMessage(f"背景网格：{labels[values[next_index]]}")
+        self._set_grid_mode_value(values[(index + 1) % len(values)])
 
-    def open_settings(self):
+    def clear_selection(self, *_args):
+        """取消全选（画布菜单「取消全选」；graph 参数兼容）。"""
+        self.graph.clear_selection()
+
+    def open_settings(self, *_args):
         """打开设置对话框（固定尺寸；QTabWidget 切换「设置」/「关于」）。"""
         dialog = SettingsDialog(
             self.settings,
@@ -746,10 +962,11 @@ class MainWindow(QtWidgets.QMainWindow):
         apply_pipe_style(self.graph, self.settings.pipe_style())
         apply_grid_mode(self.graph, self.settings.grid_mode())
 
-    def clone_selection(self):
-        """克隆当前选中的节点（copy+paste）：NodeGraphQt 的 paste 走 add_node 创建，
-        不触发 node_created，且序列化只写入模型属性（面板/self.params 仍是默认值），
-        因此这里手动同步参数并重新绑定面板回调，使克隆节点功能完整。"""
+    def clone_selection(self, *_args):
+        """克隆当前选中的节点（Ctrl+C/顶栏/右键菜单共用）：copy+paste 并同步参数
+        绑定面板——NodeGraphQt 的 paste 走 add_node 创建，不触发 node_created，
+        且序列化只写入模型属性（面板/self.params 仍是默认值），因此这里手动同步
+        参数并重新绑定面板回调，使克隆节点功能完整。"""
         if self.worker.busy:
             self.statusBar().showMessage("节点运行中，暂不能克隆")
             return
@@ -757,23 +974,27 @@ class MainWindow(QtWidgets.QMainWindow):
         if not selected:
             self.statusBar().showMessage("请先选择要克隆的节点")
             return
-        self.graph.copy_nodes(selected)
+        self._clone_nodes(selected)
+
+    def _clone_nodes(self, nodes) -> list:
+        """克隆指定节点：copy+paste 并同步参数/绑定面板（clone_selection 与
+        节点右键「克隆」共用）。"""
+        if self.worker.busy:
+            self.statusBar().showMessage("节点运行中，暂不能克隆")
+            return []
+        self.graph.copy_nodes(nodes)
         pasted = list(self.graph.paste_nodes(adjust_graph_style=False) or ())
-        clones = [node for node in pasted if isinstance(node, StudioNode)]
-        for node in clones:
-            # 与 load_preset 相同的参数同步：模型属性 → self.params → 面板。
-            node.params = {name: node.get_property(name) for name in node.params}
-            node.panel.set_values(node.params)
-            self._bind_node(node)
-            node.set_status("dirty")
+        clones = self._finalize_pasted(pasted)
         if clones:
             self._selected_node = clones[-1]
             self._refresh_help()
+        self._session_dirty = True
         self.statusBar().showMessage(f"已克隆 {len(clones)} 个节点")
+        return clones
 
     # --- 撤销/重做（NodeGraphQt QUndoStack） ---
 
-    def undo(self):
+    def undo(self, *_args):
         if self.worker.busy:
             self.statusBar().showMessage("节点运行中，暂不能撤销")
             return
@@ -781,14 +1002,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self._auto_pending.clear()
         self._auto_timer.stop()
         self.graph.undo_stack().undo()
+        self._session_dirty = True
 
-    def redo(self):
+    def redo(self, *_args):
         if self.worker.busy:
             self.statusBar().showMessage("节点运行中，暂不能重做")
             return
         self._auto_pending.clear()
         self._auto_timer.stop()
         self.graph.undo_stack().redo()
+        self._session_dirty = True
 
     def _update_undo_redo_actions(self, *_args):
         try:
@@ -799,11 +1022,78 @@ class MainWindow(QtWidgets.QMainWindow):
             # 窗口/撤销栈销毁过程中（C++ 侧对象已删除）忽略，避免退出时异常。
             pass
 
+    # --- 窗口可见性/激活变化 → 暂停预览动画与画布重绘（空闲 CPU 优化） ---
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() in (
+            QtCore.QEvent.Type.WindowStateChange,
+            QtCore.QEvent.Type.ActivationChange,
+            QtCore.QEvent.Type.Hide,
+            QtCore.QEvent.Type.Show,
+        ):
+            self._apply_visibility_pause()
+
+    def _apply_visibility_pause(self) -> None:
+        """根据窗口可见性/激活状态决定是否暂停预览播放与画布重绘。
+
+        - 最小化/隐藏：暂停全部 GIF 预览播放，并冻结画布重绘（窗口不可见，
+          冻结无视觉副作用，恢复时统一重绘）；
+        - 可见但失焦（被其他窗口遮挡/后台运行）：仅暂停预览播放，不冻结画布
+          （窗口仍可见，避免遮挡解除时出现陈旧画面）。
+
+        预览播放是空闲 CPU 的主要来源（QMovie / 自定义 GIF 播放器的帧定时器
+        持续解码 + 重绘，最小化/后台也不停），非前台暂停可显著降低空转占用。
+        """
+        try:
+            minimized = bool(self.windowState() & QtCore.Qt.WindowState.WindowMinimized)
+            visible = self.isVisible() and not minimized
+            if not visible:
+                paused, freeze = True, True
+            else:
+                paused, freeze = (not self.isActiveWindow()), False
+            self._set_playback_paused(paused, freeze_view=freeze)
+        except RuntimeError:
+            # 窗口销毁过程中（C++ 侧对象已删除）忽略。
+            pass
+
+    def _set_playback_paused(self, paused: bool, *, freeze_view: bool = False) -> None:
+        """暂停/恢复所有节点的预览动画播放；freeze_view 时同时冻结/解冻画布重绘。"""
+        for node in self.graph.all_nodes():
+            if not isinstance(node, StudioNode):
+                continue
+            try:
+                node.panel.set_preview_playing(not paused)
+            except RuntimeError:
+                continue
+        if freeze_view != self._view_frozen:
+            viewer = self.graph.viewer()
+            viewer.setUpdatesEnabled(not freeze_view)
+            if not freeze_view:
+                # 解冻后补一次重绘，确保冻结期间累积的脏区域一次性刷出。
+                viewer.viewport().update()
+            self._view_frozen = freeze_view
+
     # --- 空格键 = 切换自动模式 ---
 
     def eventFilter(self, obj, event):
         """全局空格键绑定：切换「自动」开关。焦点在数值/文本输入组件时放行给输入框
         （避免打断键入）；菜单/下拉等弹出层或模态对话框打开时同样放行。"""
+        if event.type() == QtCore.QEvent.Type.ShortcutOverride:
+            # 全局快捷键（右键菜单动作：Ctrl+C/X/V、Ctrl+A、D/F/L/H 等）在
+            # 文本/数值输入组件聚焦时被拦截：接受 override 让按键落到输入框，
+            # 而不是触发节点编辑操作（与空格键放行逻辑同一原则）。
+            if QtWidgets.QApplication.activeModalWidget() is not None:
+                return super().eventFilter(obj, event)
+            if QtWidgets.QApplication.activePopupWidget() is not None:
+                return super().eventFilter(obj, event)
+            focus = QtWidgets.QApplication.focusWidget()
+            if isinstance(
+                focus,
+                (QtWidgets.QAbstractSpinBox, QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit),
+            ):
+                event.accept()
+                return True
         if event.type() == QtCore.QEvent.Type.KeyPress and event.key() == QtCore.Qt.Key.Key_Space:
             if QtWidgets.QApplication.activeModalWidget() is not None:
                 return super().eventFilter(obj, event)
@@ -847,6 +1137,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_connection_changed(self, input_port, _output_port):
         target = input_port.node(); self._mark_dirty(target)
+        self._session_dirty = True
         if self.auto_mode: self._request_auto_run(target)
 
     def _on_auto_toggled(self, enabled: bool) -> None:
@@ -1295,7 +1586,7 @@ class MainWindow(QtWidgets.QMainWindow):
             written.append(dest)
         self.statusBar().showMessage(f"已导出 {len(written)} 个 PNG：{out_dir}")
 
-    def delete_selection(self):
+    def delete_selection(self, *_args):
         if self.worker.busy: self.statusBar().showMessage("节点运行中，暂不能删除"); return
         pipes = list(self.graph.selected_pipes())
         for pipe in pipes:
@@ -1304,7 +1595,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 try: pipe.port_from.disconnect_from(pipe.port_to)
                 except AttributeError: pass
         nodes = self.graph.selected_nodes()
-        if nodes: self.delete_nodes(nodes)
+        if nodes:
+            self.delete_nodes(nodes)
+            self._session_dirty = True
 
     def delete_nodes(self, nodes):
         if self.worker.busy: self.statusBar().showMessage("节点运行中，暂不能删除"); return
@@ -1325,14 +1618,42 @@ class MainWindow(QtWidgets.QMainWindow):
             QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
             app.processEvents()
 
-    def save_preset(self):
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(None, "保存节点预设", "", "节点方案 (*.json)")
-        if path:
-            save_session_clean(self.graph, path)
-            # 已保存 = 用户完成数据保全，隐藏不稳定警告。
-            self._unstable_warning.hide()
+    # --- 方案保存/读取：通常保存（有路径静默覆盖）+ 另存为 ---
 
-    def load_preset(self):
+    def save_preset(self, *_args) -> bool:
+        """保存方案：已有会话路径则静默覆盖保存，否则走另存为（弹保存框）。
+
+        Returns:
+            bool: 是否真正写入（另存为被取消时返回 False，供关闭提示判断）。
+        """
+        if self._session_path is not None:
+            self._write_session(self._session_path)
+            return True
+        return self.save_preset_as()
+
+    def save_preset_as(self, *_args) -> bool:
+        """另存为：总是弹出保存框；返回是否真正写入。"""
+        if self.worker.busy:
+            self.statusBar().showMessage("节点运行中，暂不能保存")
+            return False
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            None, "保存节点预设", str(self._session_path or ""), "节点方案 (*.json)"
+        )
+        if not path:
+            return False
+        self._write_session(Path(path))
+        return True
+
+    def _write_session(self, path: Path) -> None:
+        """落盘当前方案并更新会话状态（路径 + 干净标记）。"""
+        save_session_clean(self.graph, path)
+        self._session_path = Path(path)
+        self._session_dirty = False
+        # 已保存 = 用户完成数据保全，隐藏不稳定警告。
+        self._unstable_warning.hide()
+        self.statusBar().showMessage(f"已保存：{path}")
+
+    def load_preset(self, *_args):
         if self.worker.busy: self.statusBar().showMessage("节点运行中，暂不能读取预设"); return
         path, _ = QtWidgets.QFileDialog.getOpenFileName(None, "读取节点预设", "", "节点方案 (*.json)")
         if not path: return
@@ -1352,8 +1673,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 node.output_metadata = {}
                 node.dirty = True
                 node.set_status("dirty")
+        self._session_path = Path(path)
+        self._session_dirty = False
 
-    def clear_cache(self):
+    def clear_cache(self, *_args):
         if self.worker.busy: self.statusBar().showMessage("运行中不能清理缓存"); return
         nodes = [node for node in self.graph.all_nodes() if isinstance(node, StudioNode)]
         self._release_previews(nodes)
@@ -1369,9 +1692,55 @@ class MainWindow(QtWidgets.QMainWindow):
         self.statusBar().showMessage("临时缓存已清理")
 
     def closeEvent(self, event):
-        self.worker.shutdown()
-        self._release_previews(self.graph.all_nodes())
-        self.backend.clear_workspace()
+        # 关闭前保存提示：有未保存更改时询问 保存/不保存/取消。
+        if self._session_dirty:
+            ret = QtWidgets.QMessageBox.question(
+                self,
+                "未保存的更改",
+                "当前方案有未保存的更改，要保存后再关闭吗？",
+                QtWidgets.QMessageBox.StandardButton.Save
+                | QtWidgets.QMessageBox.StandardButton.Discard
+                | QtWidgets.QMessageBox.StandardButton.Cancel,
+                QtWidgets.QMessageBox.StandardButton.Save,
+            )
+            if ret == QtWidgets.QMessageBox.StandardButton.Save:
+                if not self.save_preset():
+                    event.ignore()  # 另存为被取消：中止关闭
+                    return
+            elif ret == QtWidgets.QMessageBox.StandardButton.Cancel:
+                event.ignore()
+                return
+            # Discard：继续关闭，不保存。
+        session_path = self._session_path
+        # 若方案文件恰好落在缓存工作目录内，清理前先暂挪到系统临时目录、
+        # 清理后还原——避免 clear_workspace 把用户刚保存的方案当缓存删掉。
+        relocated: Path | None = None
+        try:
+            if session_path is not None and session_path.exists():
+                resolved = session_path.resolve()
+                if resolved.parent == self.backend.workspace.resolve():
+                    fd, tmp_name = tempfile.mkstemp(prefix="agif_preset_", suffix=".json")
+                    os.close(fd)
+                    relocated = Path(tmp_name)
+                    relocated.write_bytes(resolved.read_bytes())
+        except OSError:
+            relocated = None
+        try:
+            self.worker.shutdown()
+            self._release_previews(self.graph.all_nodes())
+            self.backend.clear_workspace()
+        finally:
+            if relocated is not None and session_path is not None:
+                try:
+                    session_path.parent.mkdir(parents=True, exist_ok=True)
+                    session_path.write_bytes(relocated.read_bytes())
+                except OSError:
+                    pass
+                finally:
+                    try:
+                        relocated.unlink(missing_ok=True)
+                    except OSError:
+                        pass
         # 断开撤销栈的 indexChanged，避免销毁顺序不定时槽访问已删除的 QAction。
         try:
             self.graph.undo_stack().indexChanged.disconnect(self._update_undo_redo_actions)

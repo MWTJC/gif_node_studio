@@ -599,6 +599,18 @@ class GifPreviewPlayer(QtCore.QObject):
         self._show(self._index)
         self._schedule()
 
+    def pause(self) -> None:
+        """暂停播放：停止帧定时器（当前帧保持显示）。
+
+        窗口最小化/非前台时由面板调用，消除空闲时的换帧解码与重绘开销。
+        """
+        self._timer.stop()
+
+    def resume(self) -> None:
+        """恢复播放：按当前帧延迟重新启动帧定时器。"""
+        if self._wand is not None:
+            self._schedule()
+
     def stop(self) -> None:
         self._timer.stop()
         if self._wand is not None:
@@ -1130,6 +1142,23 @@ class ParameterPanel(QtWidgets.QWidget):
         self.preview.setPixmap(QtGui.QPixmap())
         self.preview.clear()
         self.preview.setText("无预览")
+
+    def set_preview_playing(self, playing: bool) -> None:
+        """暂停/恢复预览动画播放（窗口最小化/非前台时由 MainWindow 调用）。
+
+        - 自定义 GIF 播放器（``GifPreviewPlayer``）→ 停止/重启帧定时器；
+        - QMovie 回退播放 → ``setPaused``；
+        - 静态图片/无预览 → 空操作。暂停时当前帧保持显示，恢复后继续播放。
+        """
+        player = getattr(self, "_gif_player", None)
+        if player is not None:
+            if playing:
+                player.resume()
+            else:
+                player.pause()
+        movie = getattr(self, "_movie", None)
+        if movie is not None:
+            movie.setPaused(not playing)
 
     # --- 可视化裁剪（crop_overlay）：拖拽回调 / 缩略图 / 数值只读 ---
 

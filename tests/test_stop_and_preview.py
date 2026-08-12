@@ -232,8 +232,105 @@ def test_worker_cancel_interrupts_running_step():
         worker.shutdown()
 
 
-def test_mainwindow_stop_action_and_code_menus(qapp):
-    """顶栏有「停止」按钮（默认禁用）；画布右键菜单由代码构建，仅 Graph/Nodes/Pipes。"""
+def test_mainwindow_menubar_lists_all_actions(qapp, tmp_path):
+    """主窗口菜单栏（QMenuBar）：常规软件式多级菜单列出全部动作；
+    菜单项与工具栏/右键菜单共享同一 QAction（单 action 管理器）。"""
+    from pathlib import Path
+
+    from anime_gif_node_studio.actions import ACTIONS, NODE_MENU
+    from anime_gif_node_studio.settings_manager import SettingsManager
+    from anime_gif_node_studio.ui import MainWindow
+
+    window = MainWindow(
+        workspace=tempfile.mkdtemp(prefix="agif_menubar_"),
+        settings=SettingsManager(Path(tempfile.mkdtemp(prefix="agif_menubar_s_")) / "settings.ini"),
+    )
+    try:
+        bar = window.menuBar()
+        tops = [a.text() for a in bar.actions()]
+        assert tops == ["文件(&F)", "编辑(&E)", "画布(&G)", "节点(&N)", "运行(&R)", "工具(&T)"], tops
+
+        def walk(qm):
+            for a in qm.actions():
+                if a.menu():
+                    yield from walk(a.menu())
+                elif not a.isSeparator():
+                    yield a
+
+        top_actions = list(bar.actions())  # 持有引用：避免 GC 删除 C++ 动作/菜单
+        items = []
+        for action in top_actions:
+            if action.menu():
+                items.extend(walk(action.menu()))
+        by_text = {a.text(): a for a in items}
+        # 常规快捷键显示在菜单项上（与单点登记的快捷键一致）。
+        assert by_text["保存方案…"].shortcut().toString() == "Ctrl+S"
+        assert by_text["撤销"].shortcut().toString() == "Ctrl+Z"
+        assert by_text["自动"].isCheckable()
+        # 单 action 管理器：菜单栏项与工具栏/右键菜单是同一 QAction。
+        assert by_text["保存方案…"] is window.save_json_action
+        assert by_text["克隆"] is window.clone_action
+        assert by_text["删除"] is window.del_node_action
+        assert by_text["撤销"] is window.undo_action
+        assert by_text["重做"] is window.redo_action
+        assert by_text["自动"] is window.auto_action
+        assert by_text["设置"] is window.settings_action
+        # 全部非节点级动作都列在菜单栏里（节点级动作依赖右键注入的 node_id）。
+        node_keys = {key for _, groups in NODE_MENU for group in groups for key in group}
+        bar_keys = set()
+        for action in items:
+            for key, adef in ACTIONS.items():
+                if key in node_keys:
+                    continue
+                target = (
+                    window._ctx_commands[key].qaction
+                    if key in window._ctx_commands
+                    else getattr(window, adef.alias) if adef.alias else None
+                )
+                if target is action:
+                    bar_keys.add(key)
+                    break
+        missing = set(ACTIONS) - node_keys - bar_keys
+        assert not missing, f"未列入菜单栏的动作: {missing}"
+    finally:
+        window.worker.shutdown()
+
+
+def test_mainwindow_menubar_actions_trigger(qapp, tmp_path):
+    """菜单栏命令触发：文件菜单「退出」经菜单栏点击走 closeEvent，窗口关闭。
+
+    注：PySide6/shiboken 中 ``menuBar().actions()`` 返回的 QAction 包装在
+    Python 侧 GC 后会把 C++ 动作及其菜单一并删除（包装即所有权），因此必须
+    持有动作列表引用再访问其 menu()（见 ADR-0066）。
+    """
+    from pathlib import Path
+
+    from anime_gif_node_studio.settings_manager import SettingsManager
+    from anime_gif_node_studio.ui import MainWindow
+
+    window = MainWindow(
+        workspace=tempfile.mkdtemp(prefix="agif_menubar_t_"),
+        settings=SettingsManager(Path(tempfile.mkdtemp(prefix="agif_menubar_ts_")) / "settings.ini"),
+    )
+    try:
+        window._session_dirty = False  # 不弹「未保存更改」提示
+        window.show()
+        pump(qapp)
+        assert window.isVisible() is True
+        bar = window.menuBar()
+        top_actions = list(bar.actions())  # 持有引用：避免 GC 删除 C++ 动作/菜单
+        file_menu = next(a.menu() for a in top_actions if a.text() == "文件(&F)")
+        quit_action = next(a for a in file_menu.actions() if a.text() == "退出")
+        quit_action.trigger()
+        pump(qapp)
+        assert window.isVisible() is False, "「退出」应关闭主窗口"
+    finally:
+        window.worker.shutdown()
+
+
+def test_mainwindow_stop_action_and_code_menus(qapp, tmp_path):
+    """顶栏有「停止」按钮（默认禁用）；画布右键菜单由代码构建，完整移植
+    hotkeys 名录（文件/编辑/画布/节点/连线），节点右键菜单含完整操作命令。"""
     from pathlib import Path
 
     from anime_gif_node_studio.settings_manager import SettingsManager
@@ -248,12 +345,52 @@ def test_mainwindow_stop_action_and_code_menus(qapp):
         assert window.stop_action.isEnabled() is False
         menu = window.graph.get_context_menu("graph")
         names = [item.name() for item in menu.get_items() if item is not None]
-        assert names == ["&Graph", "&Nodes", "&Pipes"], names
-        # Graph 下有 Background/Layout 子菜单，Pipes 下有三种连线样式。
-        graph_menu = next(item for item in menu.get_items() if item is not None and item.name() == "&Graph")
-        assert [item.name() for item in graph_menu.get_items()] == ["&Background", "&Layout"]
-        pipes_menu = next(item for item in menu.get_items() if item is not None and item.name() == "&Pipes")
-        assert [item.name() for item in pipes_menu.get_items()] == ["Curved", "Straight", "Angle"]
+        assert names == ["&文件", "&编辑", "&画布", "&节点", "&连线"], names
+
+        # 文件菜单：打开/导入/清空/保存/另存/退出（应用语义的保存与读取）。
+        file_menu = next(item for item in menu.get_items() if item is not None and item.name() == "&文件")
+        assert [item.name() for item in file_menu.get_items() if item is not None] == [
+            "打开方案…", "导入方案…", "清空方案…", "保存方案…", "另存方案…", "退出",
+        ]
+        # 编辑菜单：撤销历史/删除/选择/克隆/缩放命令齐全（复制/剪切/粘贴/
+        # 提取/启用禁用已按交互直觉移除，克隆取代剪贴板操作）。
+        edit_menu = next(item for item in menu.get_items() if item is not None and item.name() == "&编辑")
+        edit_names = [item.name() for item in edit_menu.get_items() if item is not None]
+        for expected in ("清空撤销历史", "删除", "全选", "反选", "克隆", "适配选中", "放大", "缩小", "重置缩放"):
+            assert expected in edit_names, edit_names
+        for removed in ("复制", "剪切", "粘贴", "提取", "启用/禁用"):
+            assert removed not in edit_names, edit_names
+
+        # 画布下有背景/布局子菜单，连线下有三种样式；节点菜单无「展开分组节点」。
+        graph_menu = next(item for item in menu.get_items() if item is not None and item.name() == "&画布")
+        assert [item.name() for item in graph_menu.get_items()] == ["&背景", "&布局"]
+        pipes_menu = next(item for item in menu.get_items() if item is not None and item.name() == "&连线")
+        assert [item.name() for item in pipes_menu.get_items()] == ["曲线", "直线", "折线"]
+        nodes_menu_items = next(item for item in menu.get_items() if item is not None and item.name() == "&节点")
+        node_names = [item.name() for item in nodes_menu_items.get_items() if item is not None]
+        assert "展开分组节点" not in node_names, node_names
+
+        # 节点右键菜单：StudioNode 共享 删除/克隆/清空连线/适配选中；
+        # 背景框有重命名/删除。
+        nodes_menu = window.graph.context_nodes_menu()
+        node = window.create_node("video_input")
+        sub = nodes_menu.qmenu.get_menu(node.type_, node.id)
+        assert sub is not None and sub.title() == "StudioNode"
+        assert [a.text() for a in sub.actions() if not a.isSeparator()] == [
+            "删除节点", "克隆", "清空连线", "适配选中",
+        ]
+        backdrop = window.create_backdrop()
+        bd_sub = nodes_menu.qmenu.get_menu(backdrop.type_, backdrop.id)
+        assert bd_sub is not None and bd_sub.title() == "BackdropNode"
+        assert [a.text() for a in bd_sub.actions() if not a.isSeparator()] == ["重命名背景框", "删除节点"]
+
+        # 单 action 管理器：工具栏按钮与画布菜单命令是同一 QAction（不再有
+        # 独立动作与重复快捷键）；Ctrl+Z 由顶栏撤销动作独占（视图自带项已移除）。
+        assert window.save_json_action is window._ctx_commands["file.save"].qaction
+        assert window.clone_action is window._ctx_commands["edit.clone"].qaction
+        assert window.del_node_action is window._ctx_commands["edit.delete"].qaction
+        assert window.select_all_action is window._ctx_commands["edit.select_all"].qaction
+        assert window.del_node_action.shortcut().toString() == "Del"
     finally:
         window.worker.shutdown()
 
