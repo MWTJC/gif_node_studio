@@ -631,7 +631,8 @@ class CheckerPreviewLabel(QtWidgets.QLabel):
     """
 
     CHECKER_CELL_PX = 8   # 单格边长（像素）；图样固定像素尺寸
-    CHECKER_COLORS = ("#FFFFFF", "#C8C8C8")  # PS 默认白/浅灰
+    CHECKER_COLORS = ("#232323", "#181818")  # 暗黑棋盘格
+    # CHECKER_COLORS = ("#FFFFFF", "#C8C8C8")  # PS 默认白/浅灰
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
