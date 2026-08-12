@@ -1,9 +1,9 @@
 """ImageMagick 运行时探测与定位（Wand 专用，不依赖 magick.exe CLI）。
 
 Wand 通过 ctypes 直接绑定 ImageMagick 动态库（MagickWand/MagickCore DLL），
-因此本模块只负责：定位安装目录、注入环境变量、验证 Wand 可用性。
+因此本模块只负责：定位随包运行时目录、注入环境变量、验证 Wand 可用性。
 发行打包时需随程序携带 ImageMagick 运行时文件（DLL + modules + 配置 XML），
-具体清单见 docs/TECHNICAL.md 的打包章节。
+具体清单见 docs/packaging.md。
 """
 
 from __future__ import annotations
@@ -14,11 +14,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from .paths import app_root_dir
 
-DEFAULT_INSTALLS = (
-    Path(r"<programs-dir>\ImageMagick-7.1.1-Q16-HDRI"),
-    Path(r"<programs-dir>\ImageMagick-7.1.2-Q16"),
-)
+
+def _runtime_dir() -> Path:
+    """ImageMagick 运行时根目录（**唯一来源**）：随包 runtime/imagemagick/。
+
+    开发、CI、发行三态统一：开发时 = 项目根 runtime/imagemagick/（由
+    scripts/prepare_imagemagick_runtime.bat 生成），打包后 = exe 旁
+    runtime/imagemagick/。不探测 MAGICK_HOME / PATH / 注册表，
+    保证任何环境下行为一致（提高发行版在其他机器的可靠性）。
+    """
+    return app_root_dir() / "runtime" / "imagemagick"
 
 
 @dataclass(frozen=True)
@@ -37,11 +44,13 @@ def _has_magick_library(directory: Path) -> bool:
     )
 
 
-def configure_imagemagick(candidates: Iterable[Path] = DEFAULT_INSTALLS) -> ImageMagickRuntime:
+def configure_imagemagick(candidates: Iterable[Path] | None = None) -> ImageMagickRuntime:
     """定位 ImageMagick 并验证 Wand 可用；仅使用 Wand（不再需要 magick.exe）。
 
-    找到安装目录后注入环境变量，使 Wand 的 ctypes 加载器与 MagickCore 的
-    配置/模块查找都指向该目录；未找到时交由系统路径解析（仍可能可用）。
+    运行时来源唯一：``runtime/imagemagick/``（显式传入 candidates 供测试覆盖）。
+    找到后注入环境变量，使 Wand 的 ctypes 加载器与 MagickCore 的配置/模块
+    查找都指向该目录；未找到时交由 wand 的系统解析（注册表/PATH，仍可能
+    可用，但不作为设计依赖）。
     返回的 runtime 恒不抛错——Wand 不可用时由调用方（backend）在真正需要
     GIF 能力时给出明确报错。
 
@@ -57,13 +66,14 @@ def configure_imagemagick(candidates: Iterable[Path] = DEFAULT_INSTALLS) -> Imag
     global _RUNTIME_CACHE
     if _RUNTIME_CACHE is not None:
         return _RUNTIME_CACHE
+    if candidates is None:
+        candidates = (_runtime_dir(),)
     home = next((Path(path) for path in candidates if _has_magick_library(Path(path))), None)
     # 应用自带配置目录：自定义 thresholds.xml（diag5x5 阈值图）。
     data_dir = Path(__file__).resolve().parent / "data"
     configure_path = str(data_dir)
     if home is not None:
         os.environ["MAGICK_HOME"] = str(home)
-        os.environ["WAND_MAGICK_LIBRARY_PATH"] = str(home)
         os.environ["MAGICK_MODULE_PATH"] = str(home / "modules")
         os.environ["PATH"] = str(home) + os.pathsep + os.environ.get("PATH", "")
         configure_path += os.pathsep + str(home)
@@ -94,6 +104,7 @@ def require_wand(runtime: ImageMagickRuntime, operation: str) -> None:
     if not runtime.wand_available:
         raise RuntimeError(
             f"{operation}需要 Wand 与 ImageMagick 动态库（当前不可用）。"
-            "请安装 ImageMagick 7 或将安装目录加入 "
-            "imagemagick.DEFAULT_INSTALLS；发行包需随程序携带 ImageMagick 运行时。"
+            "运行时目录 runtime/imagemagick/ 缺失或损坏：开发时请运行 "
+            "scripts/prepare_imagemagick_runtime.bat 生成；发行包需随程序携带"
+            " runtime/imagemagick/（见 docs/packaging.md）。"
         )

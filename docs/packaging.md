@@ -2,7 +2,7 @@
 
 > 原文档章节：`TECHNICAL.md` §13。
 
-Wand 通过 ctypes 绑定 MagickWand/MagickCore 动态库，因此**发行包必须包含 ImageMagick 运行时文件**（`magick.exe` CLI 不需要）。以本机 `<programs-dir>\ImageMagick-7.1.1-Q16-HDRI`（约 59 MB）为例，拷贝以下内容到程序目录，并在启动时经 `configure_imagemagick()` 注入环境变量：
+Wand 通过 ctypes 绑定 MagickWand/MagickCore 动态库，因此**发行包必须包含 ImageMagick 运行时文件**（`magick.exe` CLI 不需要）。运行时目录约定为程序根目录下 `runtime/imagemagick/`：开发时 = 项目根 `runtime/imagemagick/`，打包后 = exe 所在目录的 `runtime/imagemagick/`。以本机 `<programs-dir>\ImageMagick-7.1.1-Q16-HDRI`（约 59 MB）为例，拷贝以下内容到该目录；启动时 `configure_imagemagick()` 按 `MAGICK_HOME` → `runtime/imagemagick/` → PATH 的顺序自动发现：
 
 | 类别 | 文件 | 说明 |
 |---|---|---|
@@ -15,7 +15,21 @@ Wand 通过 ctypes 绑定 MagickWand/MagickCore 动态库，因此**发行包必
 
 最小可用集合（只做 PNG/GIF 读写）≈ 核心 DLL + zlib/png 依赖 + `IM_MOD_RL_png_`/`IM_MOD_RL_gif_` + 配置 XML + VC 运行库；建议直接整目录拷贝（剔除 `magick.exe`、`uninstall*`、`ChangeLog*`、`index.html`、`images/` 等非运行文件）。
 
-启动时 `configure_imagemagick()` 会设置：`MAGICK_HOME`、`WAND_MAGICK_LIBRARY_PATH`（Wand 的 ctypes 加载器）、`MAGICK_CONFIGURE_PATH`（配置 XML）、`MAGICK_MODULE_PATH`（modules/）、`PATH`（VC 运行库与依赖 DLL 解析）。
+启动时 `configure_imagemagick()` 会设置：`MAGICK_HOME`、`MAGICK_CONFIGURE_PATH`（配置 XML）、`MAGICK_MODULE_PATH`（modules/）、`PATH`（VC 运行库与依赖 DLL 解析）。wand 0.7 的 ctypes 加载器只认 `MAGICK_HOME`（和 `WAND_MAGICK_LIBRARY_SUFFIX`）；旧文档提到的 `WAND_MAGICK_LIBRARY_PATH` 为无效变量，已移除。
+
+## CI（GitHub Actions）获取 portable 运行时
+
+官方 Windows portable 包发布在 GitHub Releases（`.7z` 格式；旧的 `imagemagick.org/archive/binaries/` 已下线）。Windows runner 预装 7-Zip，钉版本下载解压到 `runtime/imagemagick/` 并设 `MAGICK_HOME`：
+
+```bash
+curl -sL -o im.7z https://github.com/ImageMagick/ImageMagick/releases/download/7.1.2-29/ImageMagick-7.1.2-29-portable-Q16-HDRI-x64.7z
+7z x -y -oruntime im.7z    # 解压出 runtime/ImageMagick-*/ 版本目录
+IM_DIR=$(find runtime -maxdepth 2 -name 'CORE_RL_MagickWand*.dll' -printf '%h\n' | head -1)
+echo "MAGICK_HOME=$IM_DIR" >> "$GITHUB_ENV"
+```
+
+> 判据与 `imagemagick._has_magick_library` 一致（找到含 `CORE_RL_MagickWand*.dll` 的目录）。
+> Nuitka 打包时用 `--include-data-files` 把 `runtime/imagemagick/` 一并放入发行目录，使 exe 旁即为运行时目录。
 
 ## Nuitka standalone 打包（2026-08 修正：exe 启动报错排查）
 
