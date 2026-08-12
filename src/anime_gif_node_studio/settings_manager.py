@@ -138,6 +138,26 @@ ALPHA_BG_CHECKER = ALPHA_BG.value_of("棋盘格")
 ALPHA_BG_CHOICES = ALPHA_BG.choices
 
 
+def _format_bytes(size: int) -> str:
+    """字节数人类可读格式（与 media_info.format_bytes 同规则；此处内联避免
+    引入 av/PIL 导入链——settings_manager 是轻量模块，被测试广泛导入）。"""
+    value = float(max(0, size))
+    units = ("B", "KiB", "MiB", "GiB", "TiB")
+    for unit in units:
+        if value < 1024 or unit == units[-1]:
+            return f"{int(value)} B" if unit == "B" else f"{value:.2f} {unit}"
+        value /= 1024
+    return f"{value:.2f} TiB"
+
+
+def default_cache_usage_bytes(settings: "SettingsManager") -> int:
+    """默认缓存用量回调：统计设置中的缓存目录下全部文件字节总和。"""
+    root = Path(settings.cache_dir())
+    if not root.is_dir():
+        return 0
+    return sum(path.stat().st_size for path in root.rglob("*") if path.is_file())
+
+
 class SettingsManager:
     """QSettings 驱动的设置管理器；设置文件为软件根目录 settings.ini。"""
 
@@ -320,11 +340,19 @@ class SettingsDialog(QtWidgets.QDialog):
     alpha_bg_changed = QtCore.Signal(str)
 
     DIALOG_WIDTH = 440
-    DIALOG_HEIGHT = 470
+    DIALOG_HEIGHT = 500
 
-    def __init__(self, settings: SettingsManager, parent=None):
+    def __init__(
+        self,
+        settings: SettingsManager,
+        parent=None,
+        cache_usage_cb=None,
+    ):
         super().__init__(parent)
         self.settings = settings
+        # 缓存实时用量回调：返回当前缓存字节数；None = 默认统计设置里的缓存目录。
+        # 主窗口传入 backend.total_cache_size() 以显示实际在用的缓存。
+        self._cache_usage_cb = cache_usage_cb or (lambda: default_cache_usage_bytes(settings))
         self.setWindowTitle("设置")
         self.setFixedSize(self.DIALOG_WIDTH, self.DIALOG_HEIGHT)
         self.setModal(True)
@@ -387,6 +415,15 @@ class SettingsDialog(QtWidgets.QDialog):
         limit_hint.setWordWrap(True)
         limit_hint.setStyleSheet("color:#909090;")
         form.addRow(limit_hint)
+
+        # 缓存实时用量：对话框打开期间每秒刷新一次（后台运行节点时缓存会增长）。
+        self.cache_usage_label = QtWidgets.QLabel()
+        self.cache_usage_label.setStyleSheet("color:#909090;")
+        form.addRow("当前缓存用量", self.cache_usage_label)
+        self._cache_usage_timer = QtCore.QTimer(self)
+        self._cache_usage_timer.setInterval(1000)
+        self._cache_usage_timer.timeout.connect(self._refresh_cache_usage)
+        self._refresh_cache_usage()
 
         hint = QtWidgets.QLabel("「连线样式」「背景网格」由工具栏按钮切换，变更后自动保存到设置。")
         hint.setWordWrap(True)
@@ -490,6 +527,31 @@ class SettingsDialog(QtWidgets.QDialog):
     def _on_cache_limit_changed(self, mb: int) -> None:
         """缓存大小上限变更：立即保存（钳制到合法范围后落盘）。"""
         self.settings.set_cache_limit_mb(mb)
+        self._refresh_cache_usage()
+
+    def _refresh_cache_usage(self) -> None:
+        """刷新「当前缓存用量」标签：用量 / 上限（MB），附带占用百分比。"""
+        limit_mb = self.settings.cache_limit_mb()
+        try:
+            used = max(0, int(self._cache_usage_cb()))
+        except Exception:
+            self.cache_usage_label.setText("（无法读取缓存目录）")
+            return
+        limit_bytes = limit_mb * 1024 * 1024
+        percent = used / limit_bytes * 100 if limit_bytes else 0.0
+        self.cache_usage_label.setText(
+            f"{_format_bytes(used)} / {limit_mb} MB（占用 {percent:.1f}%）"
+        )
+
+    def showEvent(self, event) -> None:
+        """对话框显示期间每秒刷新缓存用量（exec() 的事件循环驱动 QTimer）。"""
+        super().showEvent(event)
+        self._refresh_cache_usage()
+        self._cache_usage_timer.start()
+
+    def hideEvent(self, event) -> None:
+        self._cache_usage_timer.stop()
+        super().hideEvent(event)
 
     def _on_reset(self) -> None:
         self.settings.reset()

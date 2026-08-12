@@ -1042,11 +1042,14 @@ class ParameterPanel(QtWidgets.QWidget):
             return
         if self._preview_1to1:
             # 1:1 分辨率查看：完全不缩放、不裁剪，预览框 = 图片原始像素尺寸。
+            # 尺寸未变化时跳过 setFixedSize/adjustSize/geometry_changed
+            # （同一结果反复 show_preview 不应触发节点重排，见 _on_gif_frame）。
             size = pixmap.size()
-            self.preview.setFixedSize(size)
+            if self.preview.size() != size:
+                self.preview.setFixedSize(size)
+                self.adjustSize()
+                self.geometry_changed.emit()
             self.preview.setPixmap(pixmap)
-            self.adjustSize()
-            self.geometry_changed.emit()
         else:
             self.preview.setPixmap(pixmap.scaled(
                 self._fit_preview_size(pixmap.size()),
@@ -1085,10 +1088,16 @@ class ParameterPanel(QtWidgets.QWidget):
         pixmap = QtGui.QPixmap.fromImage(image)
         if self._preview_1to1:
             # 1:1：预览框 = 帧原始像素尺寸，不缩放不裁剪。
-            self.preview.setFixedSize(width, height)
+            # 仅当尺寸变化时才 setFixedSize/adjustSize/geometry_changed——
+            # GIF 帧尺寸恒定，逐帧触发会把每帧变成一次完整的节点重排
+            # （sync_geometry → draw_node → align_widgets），空转数分钟后
+            # 有几率在 Qt/shiboken 侧触发原生访问违例（0xC0000005）。
+            size = QtCore.QSize(width, height)
+            if self.preview.size() != size:
+                self.preview.setFixedSize(size)
+                self.adjustSize()
+                self.geometry_changed.emit()
             self.preview.setPixmap(pixmap)
-            self.adjustSize()
-            self.geometry_changed.emit()
         else:
             self.preview.setPixmap(pixmap.scaled(
                 self._fit_preview_size(QtCore.QSize(width, height)),
@@ -1321,9 +1330,8 @@ class StudioNode(BaseNode, ABC):
         self.embedded = EmbeddedPanelWidget(self.panel)
         self.add_custom_widget(self.embedded)
         self.embedded.setParentItem(self.view)
-        self.panel.geometry_changed.connect(
-            lambda: QtCore.QTimer.singleShot(0, self.embedded.sync_geometry)
-        )
+        self._sync_pending = False
+        self.panel.geometry_changed.connect(self._schedule_sync_geometry)
         self.embedded.sync_geometry()
         self.output_data = None
         self.dirty = True
@@ -1336,6 +1344,23 @@ class StudioNode(BaseNode, ABC):
     @property
     def KIND(self) -> str:
         return self.definition.kind
+
+    def _schedule_sync_geometry(self) -> None:
+        """合并几何变更：同一事件循环批次内多次 geometry_changed 只触发一次
+        sync_geometry。
+
+        GIF 播放逐帧 emit geometry_changed（尺寸恒定但信号每帧都发），若每帧
+        都 singleShot 一次，事件循环处理不过来时会堆积大量待执行的重排回调；
+        合并后同一批次的多次变更只重排一次，消除布局风暴。
+        """
+        if self._sync_pending:
+            return
+        self._sync_pending = True
+        QtCore.QTimer.singleShot(0, self._flush_sync_geometry)
+
+    def _flush_sync_geometry(self) -> None:
+        self._sync_pending = False
+        self.embedded.sync_geometry()
 
     def create_panel(self) -> ParameterPanel:
         """Override in a concrete node when its controls need a custom layout."""

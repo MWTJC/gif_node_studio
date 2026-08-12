@@ -78,3 +78,35 @@ def test_show_message_without_timeout_restarts_sequence(qapp):
     bar.showMessage("第二次")
     assert bar.currentMessage() == "第二次"  # 新消息立即显示
     assert bar._flash_ticks == 0             # 闪烁计数已重置
+
+
+def test_unstable_warning_label_toggles_on_signal(qapp, tmp_path):
+    """faulthandler 不稳定信号 → 常驻红色警告显示；运行成功/保存后隐藏。"""
+    from anime_gif_node_studio.settings_manager import SettingsManager
+
+    window = MainWindow(
+        workspace=str(tmp_path),
+        settings=SettingsManager(str(tmp_path / "settings.ini")),
+    )
+    try:
+        assert window._unstable_warning.isHidden()
+
+        # 模拟 faulthandler 定时器线程发出不稳定通知（信号自动排队到 GUI 线程）。
+        window.unstable_detected.emit("!!! 疑似卡死/不稳定：主线程超过 30s 未响应 !!!")
+        qapp.processEvents()
+        assert not window._unstable_warning.isHidden()
+        assert window._unstable_warning.text() == "⚠ 软体不稳定！请注意保存！"
+        assert "不稳定" in window.statusBar().currentMessage()
+
+        # 再次通知不重复叠加（幂等显示）。
+        window.unstable_detected.emit("again")
+        qapp.processEvents()
+        assert not window._unstable_warning.isHidden()
+
+        # 隐藏后再次通知可重新显示（如后续又发生一次卡死）。
+        window._unstable_warning.hide()
+        window.unstable_detected.emit("x")
+        qapp.processEvents()
+        assert not window._unstable_warning.isHidden()
+    finally:
+        window.worker.shutdown()

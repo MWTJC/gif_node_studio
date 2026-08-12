@@ -102,6 +102,52 @@ def test_preset_round_trip_preserves_identity():
         window.worker.shutdown()
 
 
+def test_save_session_clean_strips_ui_only_fields():
+    """存档剥离纯 UI 字段（节点/边框/文本颜色、宽高），且加载后功能数据完整。
+
+    剥离后文件里不得再出现这些键；load_session 对缺失属性使用模型默认值，
+    节点参数/连线/位置完整恢复（与旧存档双向兼容）。
+    """
+    import json
+
+    from anime_gif_node_studio.ui import MainWindow, save_session_clean
+
+    window = make_test_window()
+    try:
+        a = window.create_node("image_sequence_input")
+        b = window.create_node("format")
+        window._params_changed(b, {"scale_percent": 66})
+        a.outputs()["格式化清单"].connect_to(b.inputs()["格式化清单"])
+
+        path = tempfile.mktemp(suffix=".json")
+        save_session_clean(window.graph, path)
+        try:
+            with open(path, encoding="utf-8") as file_in:
+                data = json.load(file_in)
+            assert set(data.keys()) == {"graph", "nodes", "connections"}
+            assert data["connections"], "连线必须保留"
+            for node_id, node_data in data["nodes"].items():
+                for key in ("color", "border_color", "text_color", "width", "height"):
+                    assert key not in node_data, f"存档不应包含 {key}（{node_id}）"
+                assert "type_" in node_data
+                assert "pos" in node_data
+                assert "custom" in node_data  # 节点参数保留
+
+            # 剥离后的存档可被 NodeGraphQt 正常加载，参数与连线完整。
+            graph2 = NodeGraph()
+            graph2.register_nodes(NODE_CLASSES)
+            graph2.load_session(path)
+            loaded = {n.NODE_NAME: n for n in graph2.all_nodes()}
+            fmt = loaded["格式化"]
+            assert fmt.get_property("scale_percent") == 66
+            in_port = fmt.inputs()["格式化清单"]
+            assert in_port.connected_ports(), "连线在加载后应保留"
+        finally:
+            os.remove(path)
+    finally:
+        window.worker.shutdown()
+
+
 def test_mainwindow_node_library_buttons(qapp):
     from anime_gif_node_studio.ui import MainWindow
 

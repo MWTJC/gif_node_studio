@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 import time
 from pathlib import Path
@@ -10,7 +11,7 @@ from PySide6.QtWidgets import QMenuBar, QSpacerItem
 import qtawesome as qta
 from .backend import MediaBackend
 from .domain import AnalysisResult, MediaKind, MediaManifest, MultiOutput, SequenceArtifact
-from .logging_setup import setup_logging
+from .logging_setup import add_faulthandler_observer, heartbeat, setup_logging
 from .media_info import describe_output, display_metadata, format_bytes
 from .node_base import NodeDefinition, ParameterPanel, PortType, SliderSpinBox, StudioNode
 from .nodes import NODE_CLASSES, NodeCategory, node_class_by_kind, node_definitions, node_help_by_kind
@@ -44,6 +45,32 @@ BACKDROP_HELP = (
     "创建时若已有节点处于选中状态，背景框尺寸自动覆盖选中节点范围；"
     "双击背景框可重命名标题；右下角拖拽手柄可调整大小，双击该手柄自动贴合内部节点。"
 )
+
+
+# ---------------------------------------------------------------------------
+# 节点方案存档：剥离纯 UI 字段
+# ---------------------------------------------------------------------------
+# NodeGraphQt 的 save_session 会写入每个节点的 color/border_color/text_color/
+# width/height——这些只影响画布外观（节点颜色、文字颜色、节点尺寸），与项目
+# 功能（节点类型、参数、连线、位置）无关，还会随主题/布局变化产生无意义 diff。
+# 保存时统一剥离；加载时 NodeGraphQt._deserialize 对缺失属性使用模型默认值
+# （节点尺寸由内容重新计算），因此旧存档（含这些字段）与新存档都可正常读取。
+SESSION_UI_ONLY_KEYS = ("color", "border_color", "text_color", "width", "height")
+
+
+def save_session_clean(graph, path) -> None:
+    """保存节点方案，但剥离与项目功能无关的纯 UI 字段（节点/边框/文本颜色、宽高）。
+
+    - 序列化仍走 ``graph.serialize_session()``（节点参数、连线、位置、图样式完整保留）；
+    - 逐节点移除 ``SESSION_UI_ONLY_KEYS`` 后按 NodeGraphQt 相同的 JSON 风格落盘
+      （ensure_ascii=True，文件纯 ASCII，任何区域设置下都可被 load_session 读取）。
+    """
+    data = graph.serialize_session()
+    for node_data in data.get("nodes", {}).values():
+        for key in SESSION_UI_ONLY_KEYS:
+            node_data.pop(key, None)
+    with open(path, "w", encoding="utf-8") as file_out:
+        json.dump(data, file_out, indent=2, separators=(",", ":"))
 
 
 class HelpWidget(QtWidgets.QWidget):
@@ -166,6 +193,10 @@ class MainWindow(QtWidgets.QMainWindow):
     # 自动模式全局执行限频：每秒最多 3 次（防止拖动参数时频繁重算）。
     AUTO_MIN_INTERVAL = 1.0 / 3.0
 
+    # faulthandler 检测到疑似卡死（主线程心跳过期）时发出；观察者在
+    # faulthandler 定时器线程调用 emit → 自动排队到 GUI 线程执行槽。
+    unstable_detected = QtCore.Signal(str)
+
     def __init__(self, workspace=None, settings: SettingsManager | None = None):
         super().__init__()
         # 设置管理器（QSettings，软件根目录 settings.ini）：应用启动时恢复
@@ -174,6 +205,20 @@ class MainWindow(QtWidgets.QMainWindow):
         # 底部状态栏使用继承重写的 StatusBar：未指定持续时间时统一
         # 3Hz 闪烁 3 下 → 原消息持续 5 秒（见 StatusBar 类说明）。
         self.setStatusBar(StatusBar(self))
+        # 不稳定警告：faulthandler 检测到疑似卡死时常驻状态栏右侧（红色），
+        # 运行成功/保存方案后自动隐藏（软件已恢复响应）。
+        self._unstable_warning = QtWidgets.QLabel("⚠ 软体不稳定！请注意保存！")
+        self._unstable_warning.setStyleSheet("color:#ff6b6b;font-weight:bold;")
+        self._unstable_warning.hide()
+        self.statusBar().addPermanentWidget(self._unstable_warning)
+        self.unstable_detected.connect(self._on_unstable_detected)
+        add_faulthandler_observer(self.unstable_detected.emit)
+        # GUI 心跳：5 秒一次；faulthandler 转储时据此判断主线程是否已卡死
+        # （心跳过期 = 超过 30s 未泵动事件循环 → 通知不稳定）。
+        self._heartbeat_timer = QtCore.QTimer(self)
+        self._heartbeat_timer.setInterval(5000)
+        self._heartbeat_timer.timeout.connect(heartbeat)
+        self._heartbeat_timer.start()
         # 日志初始化（进程内幂等）：节点执行日志写入软件根目录 logs/app.log。
         setup_logging()
         self.setWindowTitle("GIF Node Studio")
@@ -286,6 +331,17 @@ class MainWindow(QtWidgets.QMainWindow):
         outer_layout.addWidget(self.progress_bar)
         self.node_library_dock.setWidget(outer)
         self.addDockWidget(QtCore.Qt.DockWidgetArea.LeftDockWidgetArea, self.node_library_dock)
+
+    # --- 不稳定警告（faulthandler 心跳检测，GUI 线程执行） ---
+
+    def _on_unstable_detected(self, marker: str) -> None:
+        """faulthandler 检测到疑似卡死（GUI 线程，经信号排队执行）。
+
+        显示常驻红色警告并提示立即保存；软件恢复响应（下次运行成功/保存
+        方案）后自动隐藏。
+        """
+        self._unstable_warning.show()
+        self.statusBar().showMessage("检测到软件不稳定，请立即保存节点方案！")
 
     # --- 执行进度（左侧节点库底部共用进度条） ---
 
@@ -657,7 +713,12 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def open_settings(self):
         """打开设置对话框（固定尺寸；QTabWidget 切换「设置」/「关于」）。"""
-        dialog = SettingsDialog(self.settings, parent=self)
+        dialog = SettingsDialog(
+            self.settings,
+            parent=self,
+            # 缓存实时用量显示实际在用的缓存（backend.root_workspace = 缓存目录）。
+            cache_usage_cb=lambda: self.backend.total_cache_size(),
+        )
         # 「重置设置」后重新应用连线/网格样式（主题已由对话框即时应用）。
         dialog.reset_requested.connect(self._apply_view_settings)
         # 透明背景色变更 → 应用到所有 1:1 查看节点面板（刷新预览框背景）。
@@ -1043,6 +1104,8 @@ class MainWindow(QtWidgets.QMainWindow):
             order[0].panel.show_runtime_info(order[0].last_elapsed_seconds, self.backend.for_node(order[0].id).cache_size())
             if order[0] in self.graph.selected_nodes(): self._refresh_help()
         self.active_request = None; self.active_revisions = {}; self.statusBar().showMessage("节点运行完成")
+        # 运行成功 = 软件恢复响应：隐藏不稳定警告（若此前 faulthandler 触发过）。
+        self._unstable_warning.hide()
         # 本次运行发生过缓存超限淘汰：附带提示（读完即清空，避免残留到下轮）。
         note = getattr(self, "_cache_eviction_note", None)
         if note:
@@ -1264,7 +1327,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def save_preset(self):
         path, _ = QtWidgets.QFileDialog.getSaveFileName(None, "保存节点预设", "", "节点方案 (*.json)")
-        if path: self.graph.save_session(path)
+        if path:
+            save_session_clean(self.graph, path)
+            # 已保存 = 用户完成数据保全，隐藏不稳定警告。
+            self._unstable_warning.hide()
 
     def load_preset(self):
         if self.worker.busy: self.statusBar().showMessage("节点运行中，暂不能读取预设"); return

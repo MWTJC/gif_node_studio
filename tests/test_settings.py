@@ -326,6 +326,47 @@ def test_settings_dialog_reset(qapp, tmp_path):
         dialog.close()
 
 
+def test_settings_dialog_shows_live_cache_usage(qapp, tmp_path):
+    """设置对话框「当前缓存用量」显示回调值；回调变化后刷新反映新值。
+
+    注入固定回调（替代真实目录统计）验证：标签显示 用量/上限 MB（占用 %）；
+    直接调 _refresh_cache_usage 或走计时器路径都能反映最新用量；回调异常时
+    显示占位文本而非崩溃。
+    """
+    from anime_gif_node_studio.settings_manager import SettingsDialog, SettingsManager
+
+    settings = SettingsManager(str(tmp_path / "settings.ini"))
+    state = {"used": 5 * 1024 * 1024}  # 5 MiB
+
+    dialog = SettingsDialog(settings, cache_usage_cb=lambda: state["used"])
+    try:
+        label = dialog.cache_usage_label
+        limit_mb = settings.cache_limit_mb()
+        assert "5.00 MiB" in label.text()
+        assert f"{limit_mb} MB" in label.text()
+        assert "占用" in label.text()
+        assert label.isVisible() or not dialog.isVisible()  # 未显示时也要有内容
+
+        # 回调值变化 → 刷新后标签更新（模拟后台运行节点缓存增长）。
+        state["used"] = 20 * 1024 * 1024
+        dialog._refresh_cache_usage()
+        assert "20.00 MiB" in label.text()
+
+        # 回调异常 → 占位文本，不崩溃。
+        dialog._cache_usage_cb = lambda: (_ for _ in ()).throw(OSError("denied"))
+        dialog._refresh_cache_usage()
+        assert "无法读取" in label.text()
+
+        # 上限变更立即刷新用量文本（百分比同步）。
+        dialog._cache_usage_cb = lambda: 10 * 1024 * 1024
+        settings.set_cache_limit_mb(64)
+        dialog._refresh_cache_usage()
+        assert "10.00 MiB" in label.text()
+        assert "64 MB" in label.text()
+    finally:
+        dialog.close()
+
+
 # ---------------------------------------------------------------------------
 # 缓存管理设置（缓存目录 / 缓存大小上限）
 # ---------------------------------------------------------------------------

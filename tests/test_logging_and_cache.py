@@ -67,6 +67,116 @@ def test_default_cache_dir_under_app_root():
     assert Path(DEFAULT_CACHE_DIR) == Path(app_root_dir()) / "cache"
 
 
+# ---------------------------------------------------------------------------
+# faulthandler 诊断：时间戳写入 / 心跳 / 不稳定观察者
+# ---------------------------------------------------------------------------
+
+
+def test_dump_thread_stacks_prefixes_each_line():
+    """线程栈转储每行前加 loguru 风格时间戳（YYYY-MM-DD HH:MM:SS.mmm | …）。"""
+    import io
+
+    from anime_gif_node_studio.logging_setup import _dump_thread_stacks
+
+    sink = io.StringIO()
+    _dump_thread_stacks(sink)
+    content = sink.getvalue()
+    lines = content.splitlines()
+    assert any("Thread 0x" in line for line in lines), "应包含各线程栈标题"
+    assert any('File "' in line or " in " in line for line in lines), "应包含 Python 帧行"
+    for line in lines:
+        if not line:
+            continue  # 线程之间的空行分隔（无时间戳）
+        assert line.startswith("20"), f"每行应有时间戳：{line!r}"
+        assert " | " in line
+
+
+def test_heartbeat_stale_detection():
+    """heartbeat() 刷新心跳；心跳过期判定随阈值变化。"""
+    from anime_gif_node_studio import logging_setup
+
+    logging_setup.heartbeat()
+    assert logging_setup.heartbeat_stale(threshold=0.001) is False
+
+    # 把心跳拨回过去 → 超过阈值即视为疑似卡死。
+    old = logging_setup._last_heartbeat
+    logging_setup._last_heartbeat = old - 60.0
+    try:
+        assert logging_setup.heartbeat_stale(threshold=30.0) is True
+        assert logging_setup.heartbeat_stale(threshold=120.0) is False
+    finally:
+        logging_setup._last_heartbeat = old
+
+
+def test_watchdog_tick_notifies_observer_on_stale_heartbeat(tmp_path):
+    """疑似卡死（转储 + 心跳过期）→ 写标记行并通知观察者；心跳正常时不通知。"""
+    from anime_gif_node_studio import logging_setup
+
+    sink = tmp_path / "fh.log"
+    raw = sink.open("a", encoding="utf-8")
+    notified = []
+    logging_setup.add_faulthandler_observer(notified.append)
+    old_file = logging_setup._fh_file
+    logging_setup._fh_file = raw
+    try:
+        # 心跳正常：转储写入不通知。
+        logging_setup.heartbeat()
+        logging_setup._watchdog_tick()
+        assert notified == []
+
+        # 心跳过期：写标记行 + 通知观察者。
+        old = logging_setup._last_heartbeat
+        logging_setup._last_heartbeat = old - 120.0
+        try:
+            logging_setup._watchdog_tick()
+        finally:
+            logging_setup._last_heartbeat = old
+        assert len(notified) == 1
+        content = sink.read_text(encoding="utf-8")
+        assert "疑似卡死" in content, "转储文件应含不稳定标记行"
+        assert "疑似卡死" in notified[0]
+    finally:
+        logging_setup._fh_file = old_file
+        raw.close()
+
+
+def test_faulthandler_log_rotates_at_size_cap(tmp_path, monkeypatch):
+    """转储文件超上限 → 轮转为 faulthandler.log.1 并重开新文件（只留最新）。"""
+    from anime_gif_node_studio import logging_setup
+
+    monkeypatch.setattr(logging_setup, "FAULTHANDLER_ROTATE_BYTES", 200)
+    monkeypatch.setattr(logging_setup, "logs_dir", lambda: tmp_path)
+
+    path = tmp_path / "faulthandler.log"
+    old_file = logging_setup._fh_file
+    raw = path.open("a", encoding="utf-8")
+    raw.write("x" * 300)  # 已超上限
+    raw.flush()
+    logging_setup._fh_file = raw
+    try:
+        logging_setup._rotate_if_needed()
+
+        assert (tmp_path / "faulthandler.log.1").exists(), "旧内容应轮转为 .1"
+        assert "x" * 300 in (tmp_path / "faulthandler.log.1").read_text(encoding="utf-8")[:400]
+        new_file = logging_setup._fh_file
+        assert new_file is not raw, "应重开新文件句柄"
+        assert path.stat().st_size < 300  # 新文件不再是 300 字节旧内容
+        new_file.close()
+
+        # 未超限不轮转
+        raw2 = path.open("a", encoding="utf-8")
+        raw2.write("abc")
+        raw2.flush()
+        old_raw2 = raw2
+        logging_setup._fh_file = raw2
+        logging_setup._rotate_if_needed()
+        assert logging_setup._fh_file is old_raw2, "未超限不应轮转"
+        raw2.close()
+    finally:
+        logging_setup._fh_file = old_file
+        raw.close()
+
+
 def test_mainwindow_uses_settings_cache_dir(tmp_path):
     """MainWindow 无 workspace 参数时，backend 工作区 = 设置的缓存目录（下次启动生效）。"""
     from anime_gif_node_studio.settings_manager import SettingsManager
