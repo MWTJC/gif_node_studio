@@ -22,6 +22,7 @@ from typing import Any
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from .imagemagick import configure_imagemagick
 from .paths import app_root_dir
 
 # ---------------------------------------------------------------------------
@@ -464,6 +465,17 @@ class SettingsDialog(QtWidgets.QDialog):
         stack.setWordWrap(True)
         about_layout.addWidget(stack)
 
+        about_layout.addSpacing(6)
+        im_title = QtWidgets.QLabel("ImageMagick（Wand 后端）")
+        im_title.setStyleSheet("font-weight:bold")
+        about_layout.addWidget(im_title)
+        im_runtime = QtWidgets.QLabel(self._im_runtime_text())
+        im_runtime.setWordWrap(True)
+        im_runtime.setTextInteractionFlags(
+            QtCore.Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        about_layout.addWidget(im_runtime)
+
         settings_location = QtWidgets.QLabel(f"设置文件：{self.settings.path}")
         settings_location.setWordWrap(True)
         settings_location.setTextInteractionFlags(
@@ -492,6 +504,29 @@ class SettingsDialog(QtWidgets.QDialog):
             return version("anime-gif-node-studio")
         except Exception:
             return "0.1.0"
+
+    @staticmethod
+    def _im_runtime_text() -> str:
+        """关于页的 ImageMagick 运行时摘要：当前 Wand 实际加载的依赖文件与版本。
+
+        通过 ``configure_imagemagick()``（幂等，进程内只探测一次）拿到实际加载的
+        MagickWand 动态库路径与版本；随包运行时 runtime/imagemagick/ 缺失时，
+        Wand 会回退到系统解析（PATH/注册表），此时附带说明，避免用户误以为
+        应用仍在使用自带的运行时。
+        """
+        runtime = configure_imagemagick()
+        if not runtime.wand_available:
+            return (
+                "依赖文件：未找到（Wand 不可用）\n"
+                "版本：—\n"
+            )
+        lines = [
+            f"依赖文件：{runtime.library_path or '（未知）'}",
+            f"版本：{runtime.version or '（未知）'}",
+        ]
+        if runtime.home is None:
+            lines.append("随包运行时 runtime/imagemagick/ 未找到，当前由系统解析。")
+        return "\n".join(lines)
 
     # --- 事件 ---
 

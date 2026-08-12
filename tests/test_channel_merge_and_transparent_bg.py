@@ -3,7 +3,7 @@
 - RGBA 通道合并（channel_merge）：红/绿/蓝/透明度四路序列 → 一个 RGBA 序列；
   透明度通道可空（按不透明处理）；各通道序列长度不等 → raise。
 - 图片1:1分辨率查看（res1to1_view）「透明背景」勾选框：勾选后预览框背景
-  使用绿幕/品红色（设置管理器 view/alpha_bg 定义，默认绿幕色），便于观察
+  使用绿幕/品红色/棋盘格（设置管理器 view/alpha_bg 定义，默认棋盘格），便于观察
   透明通道；纯显示选项不触发运行。
 - 自动模式报错处理：自动模式下节点报错不再弹窗警告、不再关闭自动模式，
   报错由底部状态栏显示（手动运行仍弹窗）。
@@ -311,25 +311,25 @@ def test_res1to1_transparent_bg_does_not_trigger_run(qapp, tmp_path):
 
 
 def test_settings_alpha_bg_default_and_round_trip(qapp, tmp_path):
-    """设置管理器：view/alpha_bg 默认绿幕色，可切换品红并落盘，非法值回退默认。"""
+    """设置管理器：view/alpha_bg 默认棋盘格，可切换品红并落盘，非法值回退默认。"""
     from anime_gif_node_studio.settings_manager import (
-        ALPHA_BG_GREEN,
+        ALPHA_BG_CHECKER,
         ALPHA_BG_MAGENTA,
         SettingsManager,
     )
 
     settings = SettingsManager(str(tmp_path / "settings.ini"))
-    assert settings.alpha_bg() == ALPHA_BG_GREEN
+    assert settings.alpha_bg() == ALPHA_BG_CHECKER
     settings.set_alpha_bg(ALPHA_BG_MAGENTA)
     assert settings.alpha_bg() == ALPHA_BG_MAGENTA
     reloaded = SettingsManager(str(tmp_path / "settings.ini"))
     assert reloaded.alpha_bg() == ALPHA_BG_MAGENTA  # 落盘往返
     settings.set("view/alpha_bg", "neon")
-    assert settings.alpha_bg() == ALPHA_BG_GREEN    # 非法值回退默认
+    assert settings.alpha_bg() == ALPHA_BG_CHECKER    # 非法值回退默认
     with pytest.raises(ValueError):
         settings.set_alpha_bg("neon")
     settings.reset()
-    assert settings.alpha_bg() == ALPHA_BG_GREEN    # 重置恢复绿幕
+    assert settings.alpha_bg() == ALPHA_BG_CHECKER    # 重置恢复棋盘格
 
 
 def test_settings_dialog_alpha_bg_combo(qapp, tmp_path):
@@ -354,7 +354,7 @@ def test_settings_dialog_alpha_bg_combo(qapp, tmp_path):
             ALPHA_BG_MAGENTA,
             ALPHA_BG_CHECKER,
         ]
-        assert combo.currentData() == ALPHA_BG_GREEN  # 默认绿幕
+        assert combo.currentData() == ALPHA_BG_CHECKER  # 默认棋盘格
         combo.setCurrentText("品红色")
         assert settings.alpha_bg() == ALPHA_BG_MAGENTA
         assert emitted == [ALPHA_BG_MAGENTA]
@@ -364,13 +364,13 @@ def test_settings_dialog_alpha_bg_combo(qapp, tmp_path):
 
 def test_mainwindow_alpha_bg_color_injection(qapp, tmp_path):
     """MainWindow：绑定节点时注入透明背景色；设置变更后应用到所有节点。"""
-    from anime_gif_node_studio.settings_manager import ALPHA_BG_GREEN, ALPHA_BG_MAGENTA
+    from anime_gif_node_studio.settings_manager import ALPHA_BG_CHECKER, ALPHA_BG_MAGENTA
 
     window = make_window(tmp_path)
     try:
         rv = window.create_node("res1to1_view")
-        # 默认绿幕注入：与设置管理器同源（存储值即 CSS 色值，不再有第二份映射）。
-        assert rv.panel._preview_bg_color == ALPHA_BG_GREEN
+        # 默认棋盘格注入：与设置管理器同源（存储值即 CSS 色值或 checker，不再有第二份映射）。
+        assert rv.panel._preview_bg_color == ALPHA_BG_CHECKER
         window.settings.set_alpha_bg(ALPHA_BG_MAGENTA)
         window._apply_alpha_bg_color()
         assert rv.panel._preview_bg_color == ALPHA_BG_MAGENTA

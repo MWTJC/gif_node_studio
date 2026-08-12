@@ -113,7 +113,7 @@ def test_setting_groups_are_single_source():
     )
     # 默认值落在合法取值集合内。
     assert sm.THEME.default == "dark" and sm.THEME.default in sm.THEME.value_set
-    assert sm.ALPHA_BG.default == "#00FF00" and sm.ALPHA_BG.default in sm.ALPHA_BG.value_set
+    assert sm.ALPHA_BG.default == "checker" and sm.ALPHA_BG.default in sm.ALPHA_BG.value_set
     # 存储值 → Qt 载荷映射在组内（apply_color_scheme 不再维护平行字典）。
     assert sm.THEME.payload_of("light") is QtGui.Qt.ColorScheme.Light
     assert sm.THEME.payload_of("system") is QtGui.Qt.ColorScheme.Unknown
@@ -273,6 +273,37 @@ def test_settings_dialog_layout(qapp, tmp_path):
         assert "GIF Node Studio" in about.findChild(QtWidgets.QLabel).text()
         texts = " ".join(label.text() for label in about.findChildren(QtWidgets.QLabel))
         assert "settings.ini" in texts
+    finally:
+        dialog.close()
+
+
+def test_about_page_shows_imagemagick_runtime(qapp, tmp_path):
+    """关于页显示当前 Wand 使用的 ImageMagick 依赖文件位置与版本。
+
+    ``_im_runtime_text()`` 由 configure_imagemagick()（幂等）驱动：无论本机 Wand
+    是否可用，都应给出「依赖文件/版本」摘要；Wand 可用时还须包含实际加载的
+    动态库文件路径。
+    """
+    from anime_gif_node_studio.settings_manager import SettingsDialog, SettingsManager
+
+    settings = SettingsManager(str(tmp_path / "settings.ini"))
+    dialog = SettingsDialog(settings)
+    try:
+        about = dialog.findChild(QtWidgets.QTabWidget).widget(1)
+        texts = "\n".join(label.text() for label in about.findChildren(QtWidgets.QLabel))
+        assert "ImageMagick（Wand 后端）" in texts
+        assert "依赖文件：" in texts
+        assert "版本：" in texts
+
+        text = SettingsDialog._im_runtime_text()
+        assert text.startswith("依赖文件：")
+        from anime_gif_node_studio.imagemagick import configure_imagemagick
+
+        runtime = configure_imagemagick()
+        if runtime.wand_available:
+            assert "版本：" in text
+            # Wand 可用时必然给出实际文件位置（随包目录或系统解析出的 DLL）。
+            assert not text.startswith("依赖文件：（未知）")
     finally:
         dialog.close()
 

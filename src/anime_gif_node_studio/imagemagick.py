@@ -33,6 +33,35 @@ class ImageMagickRuntime:
     home: Path | None  # 找到的 ImageMagick 根目录（含 DLL 与配置）；None 表示由系统解析
     wand_available: bool  # Wand 是否可实际创建图像
     version: str | None  # ImageMagick 版本字符串
+    library_path: str | None  # 实际加载的 MagickWand 动态库文件路径（关于页/诊断用）
+
+
+def _loaded_library_path() -> str | None:
+    """反查当前 Wand 实际加载的 MagickWand 动态库文件路径。
+
+    Wand 通过 ctypes 按 DLL 名加载（Windows 上通常是 ``CORE_RL_MagickWand_.dll``），
+    这里用 GetModuleFileNameW 从已加载句柄取得真实文件路径——它才是 ImageMagick
+    依赖的**实际来源**（随包 runtime/imagemagick/ 或系统安装目录，两者可能不同）。
+    非 Windows 平台或查询失败时返回 None。
+    """
+    try:
+        import ctypes
+        import wand.api as wand_api
+
+        handle = getattr(wand_api.library, "_handle", None)
+        if not handle:
+            return None
+        if not hasattr(ctypes, "windll"):  # GetModuleFileNameW 仅 Windows
+            return None
+        buffer = ctypes.create_unicode_buffer(4096)
+        size = ctypes.windll.kernel32.GetModuleFileNameW(
+            ctypes.c_void_p(handle), buffer, len(buffer)
+        )
+        if size == 0 or size >= len(buffer):
+            return None
+        return buffer.value or None
+    except Exception:
+        return None
 
 
 def _has_magick_library(directory: Path) -> bool:
@@ -90,9 +119,11 @@ def configure_imagemagick(candidates: Iterable[Path] | None = None) -> ImageMagi
             version = getattr(wand_version, "MAGICK_VERSION", None)
         except Exception:
             pass
-        _RUNTIME_CACHE = ImageMagickRuntime(home, True, version)
+        _RUNTIME_CACHE = ImageMagickRuntime(
+            home, True, version, _loaded_library_path()
+        )
     except (ImportError, OSError):
-        _RUNTIME_CACHE = ImageMagickRuntime(home, False, None)
+        _RUNTIME_CACHE = ImageMagickRuntime(home, False, None, None)
     return _RUNTIME_CACHE
 
 
