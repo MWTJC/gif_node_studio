@@ -176,14 +176,12 @@ NODE_MENU: list[tuple[type, list[list[str]]]] = [
 # ---------------------------------------------------------------------------
 
 TOOLBAR: list = [
+    "file.save", "file.open",SEP,
     "auto", "stop",
-    "file.save", "file.open",
-    "undo", "redo",
-    "edit.delete", "cache.clear", SEP,
-    "settings", SEP,
-    "edit.clone", SEP,
-    "edit.select_all", "edit.fit", "edit.reset_zoom",
-    "pipe.toggle", "bg.toggle", "node.layout.down",
+    "undo", "redo", SEP,
+    "edit.fit", "edit.reset_zoom",
+    "pipe.toggle", "bg.toggle", SEP,
+    "settings",
 ]
 
 # ---------------------------------------------------------------------------
