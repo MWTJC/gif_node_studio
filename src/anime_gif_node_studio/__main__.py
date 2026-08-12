@@ -4,6 +4,7 @@
 # nuitka-project: --enable-plugin=pyside6,upx
 # nuitka-project: --include-module=PySide6.QtSvg
 # nuitka-project: --include-data-dir={MAIN_DIRECTORY}/data/=./data/
+# nuitka-project: --include-data-dir={MAIN_DIRECTORY}/runtime/=./runtime/
 
 from anime_gif_node_studio import main
 
