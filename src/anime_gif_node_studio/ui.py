@@ -270,10 +270,19 @@ class MainWindow(QtWidgets.QMainWindow):
         self.progress_bar.setTextVisible(True)
         self.progress_bar.setFormat("%p%")
         self.progress_bar.setVisible(False)
+        # 进度文本独立于进度条承载：QProgressBar 在不确定模式（range 0,0，
+        # 即 fraction=None 的「忙」状态）下 ``text()`` 恒返回空字符串（Qt
+        # 行为），format 里的 label 永远不会被绘制——因此把文本移到独立的
+        # QLabel，进度条本体只负责百分比（确定模式）或忙动画（不确定模式）。
+        self.progress_label = QtWidgets.QLabel()
+        self.progress_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.progress_label.setStyleSheet("color:#9aa0aa;")
+        self.progress_label.setVisible(False)
         outer = QtWidgets.QWidget()
         outer_layout = QtWidgets.QVBoxLayout(outer)
         outer_layout.setContentsMargins(0, 0, 0, 0)
         outer_layout.addWidget(scroll, 1)
+        outer_layout.addWidget(self.progress_label)
         outer_layout.addWidget(self.progress_bar)
         self.node_library_dock.setWidget(outer)
         self.addDockWidget(QtCore.Qt.DockWidgetArea.LeftDockWidgetArea, self.node_library_dock)
@@ -281,23 +290,30 @@ class MainWindow(QtWidgets.QMainWindow):
     # --- 执行进度（左侧节点库底部共用进度条） ---
 
     def _on_progress(self, request_id, fraction, label):
-        """fraction 为 None 时显示不确定进度（仅文本）。"""
+        """进度回调：fraction 为 None 时进度条走不确定动画、文本进独立标签。
+
+        （QProgressBar 在 range(0,0) 忙模式下 text() 恒为空，label 无法
+        显示，故文本统一由 progress_label 承载，进度条只负责百分比/动画。）
+        """
+        text = label or "处理中"
         if fraction is None:
             self.progress_bar.setRange(0, 0)
-            self.progress_bar.setFormat(label or "处理中…")
         else:
             self.progress_bar.setRange(0, 100)
             self.progress_bar.setValue(round(max(0.0, min(1.0, fraction)) * 100))
-            self.progress_bar.setFormat(f"{label or '处理中'} %p%")
+        self.progress_label.setText(text)
         self.progress_bar.setVisible(True)
+        self.progress_label.setVisible(True)
 
     def _show_progress_indeterminate(self, label="运行中…"):
         self.progress_bar.setRange(0, 0)
-        self.progress_bar.setFormat(label)
+        self.progress_label.setText(label)
         self.progress_bar.setVisible(True)
+        self.progress_label.setVisible(True)
 
     def _hide_progress(self):
         self.progress_bar.setVisible(False)
+        self.progress_label.setVisible(False)
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
 
@@ -649,10 +665,11 @@ class MainWindow(QtWidgets.QMainWindow):
         dialog.exec()
 
     def _alpha_bg_color(self) -> str:
-        """当前设置的透明背景色（CSS 颜色，1:1 查看节点预览框背景）。
+        """当前设置的透明背景显示选项（存储值；1:1 查看节点预览框底纹）。
 
-        存储值即 CSS 色值（settings_manager.ALPHA_BG_GREEN / ALPHA_BG_MAGENTA），
-        直接透传，不再维护第二份「存储值→色值」映射（曾与设置管理器重复定义）。
+        绿幕/品红的存储值即 CSS 色值（settings_manager.ALPHA_BG_GREEN /
+        ALPHA_BG_MAGENTA），直接透传；「棋盘格」（ALPHA_BG_CHECKER）为
+        特殊值，由面板按棋盘格绘制（见 CheckerPreviewLabel）。
         """
         return self.settings.alpha_bg()
 
@@ -1092,7 +1109,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
         - ``SequenceArtifact`` → 全部帧；
         - ``AnalysisResult`` 携带 ``frames``（图片1:1分辨率查看的序列输入）→ 全部帧；
-        - ``MultiOutput``（RGBA 通道分离）→ 首个通道的帧（红通道）。
+        - ``MultiOutput``（RGBA 通道分离）→ 首个通道的帧（红通道）；
+        - 其余结果（1:1 查看节点的 GIF/视频清单项等）→ **清空滑条帧状态**，
+          否则旧序列帧残留导致「串台」：先预览序列、再浏览清单项时，
+          拖动滑条会混入上一轮的帧（见 test_scrub_and_progress）。
         """
         if isinstance(result, SequenceArtifact):
             panel.set_sequence_frames(result.frames)
@@ -1102,6 +1122,10 @@ class MainWindow(QtWidgets.QMainWindow):
             first = next(iter(result.ports.values()), None)
             if isinstance(first, SequenceArtifact):
                 panel.set_sequence_frames(first.frames)
+            else:
+                panel.set_sequence_frames([])
+        else:
+            panel.set_sequence_frames([])
 
     def preview_export_path(self, node):
         # 固定缓存文件/目录名由节点类声明（CACHE_FILENAME），唯一源头在节点。

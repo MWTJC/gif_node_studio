@@ -100,13 +100,16 @@ THEME = SettingGroup(
     default="dark",
 )
 
-# 透明背景色（1:1 查看节点的「透明背景」勾选后使用的预览框背景色；
-# 存储值即 CSS 色值，直接用于预览框背景样式）
+# 透明背景显示选项（1:1 查看节点的「透明背景」勾选后使用的预览框背景；
+# 绿幕/品红的存储值即 CSS 色值，直接用于预览框背景样式；「棋盘格」为
+# PS 式透明底纹，由面板绘制（CheckerPreviewLabel），存储值 "checker" 仅作
+# 选项标识，不是 CSS 色值）
 ALPHA_BG = SettingGroup(
     "alpha_bg",
     (
         SettingOption("绿幕色", "#00FF00"),
         SettingOption("品红色", "magenta"),
+        SettingOption("棋盘格", "checker"),
     ),
     default="#00FF00",
 )
@@ -131,6 +134,7 @@ THEME_SYSTEM = THEME.value_of("跟随系统")
 THEME_CHOICES = THEME.choices
 ALPHA_BG_GREEN = ALPHA_BG.value_of("绿幕色")
 ALPHA_BG_MAGENTA = ALPHA_BG.value_of("品红色")
+ALPHA_BG_CHECKER = ALPHA_BG.value_of("棋盘格")
 ALPHA_BG_CHOICES = ALPHA_BG.choices
 
 
@@ -197,7 +201,8 @@ class SettingsManager:
     def set_grid_mode(self, mode: int) -> None:
         self.set("view/grid_mode", int(mode))
 
-    # --- 透明背景色（1:1 查看节点「透明背景」勾选后的预览框背景色） ---
+    # --- 透明背景显示选项（1:1 查看节点「透明背景」勾选后的预览框底色：
+    # 绿幕/品红纯色（存储值即 CSS 色值）或 PS 式棋盘格（"checker"）） ---
 
     def alpha_bg(self) -> str:
         value = self.get("view/alpha_bg", ALPHA_BG.default)
@@ -350,7 +355,7 @@ class SettingsDialog(QtWidgets.QDialog):
             index = self.alpha_bg_combo.findData(ALPHA_BG.default)
         self.alpha_bg_combo.setCurrentIndex(index)
         self.alpha_bg_combo.currentIndexChanged.connect(self._on_alpha_bg_changed)
-        alpha_hint = QtWidgets.QLabel("「图片1:1分辨率查看」节点勾选「透明背景」后，预览框使用该颜色（默认绿幕色）。")
+        alpha_hint = QtWidgets.QLabel("「图片1:1分辨率查看」节点勾选「透明背景」后，预览框使用该底色（绿幕/品红为纯色，棋盘格为 PS 式透明底纹，默认绿幕色）。")
         alpha_hint.setWordWrap(True)
         alpha_hint.setStyleSheet("color:#909090;")
         form.addRow("透明背景色", self.alpha_bg_combo)

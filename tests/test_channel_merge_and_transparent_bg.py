@@ -333,8 +333,9 @@ def test_settings_alpha_bg_default_and_round_trip(qapp, tmp_path):
 
 
 def test_settings_dialog_alpha_bg_combo(qapp, tmp_path):
-    """设置对话框：透明背景色下拉 [绿幕色, 品红色]，变更即时保存并发信号。"""
+    """设置对话框：透明背景色下拉 [绿幕色, 品红色, 棋盘格]，变更即时保存并发信号。"""
     from anime_gif_node_studio.settings_manager import (
+        ALPHA_BG_CHECKER,
         ALPHA_BG_GREEN,
         ALPHA_BG_MAGENTA,
         SettingsDialog,
@@ -347,8 +348,12 @@ def test_settings_dialog_alpha_bg_combo(qapp, tmp_path):
     dialog.alpha_bg_changed.connect(emitted.append)
     try:
         combo = dialog.alpha_bg_combo
-        assert [combo.itemText(i) for i in range(combo.count())] == ["绿幕色", "品红色"]
-        assert [combo.itemData(i) for i in range(combo.count())] == [ALPHA_BG_GREEN, ALPHA_BG_MAGENTA]
+        assert [combo.itemText(i) for i in range(combo.count())] == ["绿幕色", "品红色", "棋盘格"]
+        assert [combo.itemData(i) for i in range(combo.count())] == [
+            ALPHA_BG_GREEN,
+            ALPHA_BG_MAGENTA,
+            ALPHA_BG_CHECKER,
+        ]
         assert combo.currentData() == ALPHA_BG_GREEN  # 默认绿幕
         combo.setCurrentText("品红色")
         assert settings.alpha_bg() == ALPHA_BG_MAGENTA

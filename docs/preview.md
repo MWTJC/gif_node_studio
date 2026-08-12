@@ -47,6 +47,22 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
   两个例外：**图片1:1分辨率查看**（`res1to1_view`）与 **GIF 合成节点**（`gif_export`）通过
   `ParameterPanel(..., preview_1to1=True)` 按素材原始像素尺寸显示（GIF 合成产物
   `preview.gif` 的预览框 = 动画画布尺寸，不缩放；见关键 ADR-0040）。
+- **滑条帧状态与预览内容强一致**（关键 ADR-0057）：
+  `ui._feed_sequence_frames` 对不携带帧的结果（1:1 查看节点改显 GIF/视频清单项等）
+  统一 `panel.set_sequence_frames([])` 清空滑条——先预览序列、再浏览清单项时
+  不再「串台」（旧序列帧残留、拖动滑条混入上一轮帧）。
+
+## 透明背景底纹（绿幕 / 品红 / 棋盘格）
+
+- 「透明背景」/「透明预览」勾选（1:1 查看节点与 GIF 合成节点的纯显示选项）后，
+  预览框底纹由设置管理器「透明背景色」决定（`view/alpha_bg`，见
+  关键 ADR-0050）：
+  - **绿幕 / 品红**：样式表纯色背景（存储值即 CSS 色值）；
+  - **棋盘格**（2026-08 新增，关键 ADR-0057）：
+    `CheckerPreviewLabel` 以**固定 8px 格子**平铺（白/浅灰 `#FFFFFF`/`#C8C8C8`），
+    图样尺寸**不受预览框尺寸与长宽比影响**（200×200 固定框与 1:1 大画布格子一致）。
+- 透明像素直接透出底纹：静态图（QLabel pixmap）、GIF 动画（QMovie）与自定义
+  播放器（`GifPreviewPlayer` RGBA 帧）路径均生效。
 
 ## 截取节点：起始帧预览
 

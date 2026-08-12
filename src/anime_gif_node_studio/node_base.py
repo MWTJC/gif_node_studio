@@ -15,7 +15,7 @@ import qtawesome as qta
 from .backend import MediaBackend, _wand_rgba_bytes, configure_imagemagick, require_wand
 from .media_info import format_bytes, gif_playback_info
 from .options import ChoiceGroup
-from .settings_manager import ALPHA_BG
+from .settings_manager import ALPHA_BG, ALPHA_BG_CHECKER
 
 
 class PortType(str, Enum):
@@ -609,6 +609,58 @@ class GifPreviewPlayer(QtCore.QObject):
             self._wand = None
 
 
+class CheckerPreviewLabel(QtWidgets.QLabel):
+    """预览框：可绘制 PS 式棋盘格底纹（透明区域透出棋盘格）。
+
+    棋盘格以**固定像素格子**平铺（``drawTiledPixmap``），图样尺寸只由
+    ``CHECKER_CELL_PX`` 决定，**不受预览框尺寸/长宽比影响**（200×200 与
+    1:1 大画布下格子大小一致）。开启时 paintEvent 先铺棋盘，再交回
+    QLabel 绘制内容（图片/动画），透明像素直接透出棋盘格。
+    """
+
+    CHECKER_CELL_PX = 8   # 单格边长（像素）；图样固定像素尺寸
+    CHECKER_COLORS = ("#FFFFFF", "#C8C8C8")  # PS 默认白/浅灰
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._checker_enabled = False
+        self._checker_tile: QtGui.QPixmap | None = None
+
+    # ------------------------------------------------------------------
+    # 棋盘格开关与瓦片
+    # ------------------------------------------------------------------
+
+    def set_checker_enabled(self, enabled: bool) -> None:
+        """开启/关闭棋盘格底纹（只触发重绘，不触碰样式表/内容）。"""
+        enabled = bool(enabled)
+        if enabled != self._checker_enabled:
+            self._checker_enabled = enabled
+            self.update()
+
+    def checker_enabled(self) -> bool:
+        return self._checker_enabled
+
+    def _tile(self) -> QtGui.QPixmap:
+        """棋盘格瓦片（2×2 格，惰性生成一次）。"""
+        if self._checker_tile is None:
+            cell = self.CHECKER_CELL_PX
+            tile = QtGui.QPixmap(cell * 2, cell * 2)
+            tile.fill(QtGui.QColor(self.CHECKER_COLORS[0]))
+            painter = QtGui.QPainter(tile)
+            painter.fillRect(0, 0, cell, cell, QtGui.QColor(self.CHECKER_COLORS[1]))
+            painter.fillRect(cell, cell, cell, cell, QtGui.QColor(self.CHECKER_COLORS[1]))
+            painter.end()
+            self._checker_tile = tile
+        return self._checker_tile
+
+    def paintEvent(self, event) -> None:
+        if self._checker_enabled:
+            painter = QtGui.QPainter(self)
+            painter.drawTiledPixmap(self.rect(), self._tile())
+            painter.end()
+        super().paintEvent(event)
+
+
 class ParameterPanel(QtWidgets.QWidget):
     changed = QtCore.Signal(dict)
     run_requested = QtCore.Signal()
@@ -680,7 +732,7 @@ class ParameterPanel(QtWidgets.QWidget):
             self.crop_readout.setWordWrap(True)
             self.crop_readout.setStyleSheet("color:#ff8a8a;")
         else:
-            self.preview = QtWidgets.QLabel("无预览")
+            self.preview = CheckerPreviewLabel("无预览")
             self.preview.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
             self.preview.setFixedSize(self.PREVIEW_SIZE, self.PREVIEW_SIZE)
             # self.preview.setStyleSheet("background:#969696;padding:5px;border-radius:3px;")
@@ -876,21 +928,30 @@ class ParameterPanel(QtWidgets.QWidget):
         self._refresh_preview_bg()
 
     def _refresh_preview_bg(self) -> None:
-        """按透明背景勾选状态刷新预览框背景色（纯显示选项，不触发运行）。
+        """按透明背景勾选状态刷新预览框底纹（纯显示选项，不触发运行）。
 
-        - 勾选：预览框背景使用注入的透明背景色（绿幕/品红，默认绿幕色），
-          便于观察序列的透明通道（透明像素直接透出背景色）；
-        - 未勾选：恢复默认深色背景。
+        - 未勾选：默认深色背景；
+        - 勾选 + 纯色（绿幕/品红）：预览框背景使用注入的透明背景色，
+          透明像素直接透出背景色；
+        - 勾选 + 棋盘格（设置中可选）：预览框绘制 PS 式棋盘格底纹
+          （固定格子像素尺寸，不受预览框尺寸/长宽比影响）。
         """
         if not self._preview_bg_param or self._crop_overlay:
             return
         enabled = bool(self.values().get(self._preview_bg_param))
-        if enabled:
-            self.preview.setStyleSheet(
-                f"background:{self._preview_bg_color};border:1px solid #444"
-            )
+        if enabled and self._preview_bg_color == ALPHA_BG_CHECKER:
+            # 棋盘格由 paintEvent 绘制：样式表只保留边框，不设背景色
+            # （否则不透明背景会盖住棋盘格）。
+            self.preview.set_checker_enabled(True)
+            self.preview.setStyleSheet("border:1px solid #444")
         else:
-            self.preview.setStyleSheet("background:#14161a;border:1px solid #444")
+            self.preview.set_checker_enabled(False)
+            if enabled:
+                self.preview.setStyleSheet(
+                    f"background:{self._preview_bg_color};border:1px solid #444"
+                )
+            else:
+                self.preview.setStyleSheet("background:#14161a;border:1px solid #444")
 
     def set_status(self, state: str, detail: str = "") -> None:
         text, color, _ = self.STATUS_STYLE[state]
@@ -910,12 +971,19 @@ class ParameterPanel(QtWidgets.QWidget):
             self.run_button.setToolTip("运行节点")
 
     def set_sequence_frames(self, frames: list[str]) -> None:
-        """Feed decoded sequence frames to the preview scrubber (if enabled)."""
+        """Feed decoded sequence frames to the preview scrubber (if enabled).
+
+        传入空列表 = 清空滑条状态（禁用滑条、复位范围与标签）：结果不携带
+        帧时（如 1:1 查看节点改显 GIF/视频清单项）必须清空，否则旧序列帧
+        残留会导致「串台」（拖动滑条显示上一轮的帧，见 ui._feed_sequence_frames）。
+        """
         if not self._scrub_frames:
             return
         self._frames = list(frames or [])
         if not self._frames:
             self.frame_slider.setEnabled(False)
+            self.frame_slider.setRange(0, 0)
+            self.frame_slider.setValue(0)
             self.frame_label.setText("—")
             return
         self.frame_slider.setEnabled(True)

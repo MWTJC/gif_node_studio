@@ -108,7 +108,9 @@ def test_setting_groups_are_single_source():
     assert sm.THEME.choices == (
         ("浅色", "light"), ("深色", "dark"), ("跟随系统", "system"),
     )
-    assert sm.ALPHA_BG.choices == (("绿幕色", "#00FF00"), ("品红色", "magenta"))
+    assert sm.ALPHA_BG.choices == (
+        ("绿幕色", "#00FF00"), ("品红色", "magenta"), ("棋盘格", "checker"),
+    )
     # 默认值落在合法取值集合内。
     assert sm.THEME.default == "dark" and sm.THEME.default in sm.THEME.value_set
     assert sm.ALPHA_BG.default == "#00FF00" and sm.ALPHA_BG.default in sm.ALPHA_BG.value_set
@@ -121,6 +123,7 @@ def test_setting_groups_are_single_source():
     assert sm.THEME_SYSTEM == sm.THEME.value_of("跟随系统")
     assert sm.ALPHA_BG_GREEN == sm.ALPHA_BG.value_of("绿幕色")
     assert sm.ALPHA_BG_MAGENTA == sm.ALPHA_BG.value_of("品红色")
+    assert sm.ALPHA_BG_CHECKER == sm.ALPHA_BG.value_of("棋盘格")
     # 漂移保护：默认值不在选项内 → 构造即报错。
     with pytest.raises(ValueError):
         sm.SettingGroup("bogus", (sm.SettingOption("甲", "a"),), default="不存在的值")
