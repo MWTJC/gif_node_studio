@@ -34,7 +34,9 @@ def make_window(tmp_path):
     )
 
 
-PURE_TOOLBAR_KEYS_IN_MENUBAR = ["cache.clear", "settings", "bg.toggle"]
+# cache.clear 已移出 TOOLBAR（仅 MENUBAR「工具」引用），不再是「纯工具栏动作」，
+# 该场景由仍在 TOOLBAR 的 settings/bg.toggle 覆盖。
+PURE_TOOLBAR_KEYS_IN_MENUBAR = ["settings", "bg.toggle"]
 
 
 @pytest.mark.parametrize("removed_key", PURE_TOOLBAR_KEYS_IN_MENUBAR)

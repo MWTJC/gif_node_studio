@@ -96,7 +96,7 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m pytest -q
   主题下拉 [浅色, 深色, 跟随系统]（变更即时保存并应用）、「重置设置」恢复默认并
   发出 `reset_requested`。测试注入临时 settings.ini（`SettingsManager(tmp_path/...)`），
   不污染项目根。
-- 手动冒烟：`uv run anime-gif-node-studio`（真实窗口）。
+- 手动冒烟：`PYTHONPATH=src uv run python -m anime_gif_node_studio`（真实窗口；项目为 virtual project，无 `anime-gif-node-studio` 命令）。
 - 临时验证脚本模式：写一次性脚本 → 运行 → 删除（不进入工作区）。
 
 ## 注意事项

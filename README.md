@@ -21,14 +21,13 @@ GIF 合成节点仅保留帧速、尺寸百分比与**帧优化/透明优化两�
 ```bash
 cd "<workspace>/anime-gif-node-studio"
 uv sync
-uv run anime-gif-node-studio
+PYTHONPATH=src uv run python -m anime_gif_node_studio
 ```
 
-也可运行：
-
-```bash
-uv run python -m anime_gif_node_studio
-```
+> 项目是 **virtual project（非包）**：`pyproject.toml` 中 `[tool.uv] package = false` 且无
+> `[build-system]`，uv 只同步依赖、不把本项目构建/安装为 wheel，因此没有
+> `anime-gif-node-studio` 命令，`python -m` 前必须加 `PYTHONPATH=src`（src 布局）。
+> PowerShell 写法：`$env:PYTHONPATH="src"; uv run python -m anime_gif_node_studio`。
 
 ## 基本操作
 

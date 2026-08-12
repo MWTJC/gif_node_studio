@@ -441,6 +441,10 @@ class MainWindow(QtWidgets.QMainWindow):
             command = parent.add_command(adef.label, self._resolve_handler(adef), shortcut=adef.shortcut)
             self._apply_action_icon(command.qaction, adef)
             self._ctx_commands[adef.key] = command
+            if adef.alias:
+                # 与 _build_toolbar 复用路径一致：菜单命令的别名也挂到 MainWindow，
+                # 别名存在性不依赖 TOOLBAR 成员资格（edit.clone→clone_action 等）。
+                setattr(self, adef.alias, command.qaction)
 
     def _build_context_menus(self):
         """节点右键菜单：按 ``actions.NODE_MENU`` 布局构建（选中集语义）。
@@ -462,6 +466,8 @@ class MainWindow(QtWidgets.QMainWindow):
                         adef.label, self._resolve_handler(adef),
                         node_class=node_class, shortcut=adef.shortcut)
                     self._ctx_commands[adef.key] = command
+                    if adef.alias:
+                        setattr(self, adef.alias, command.qaction)
                 if group_index < len(groups) - 1:
                     sub = menu.qmenu.get_menu(node_class.__name__)
                     if sub is not None:

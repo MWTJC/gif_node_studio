@@ -1,6 +1,6 @@
 [project]
 name = "anime-gif-node-studio"
-version = "0.1.0"
+version = "0.0.0"
 description = "PySide6/NodeGraphQt node-based anime GIF editor"
 authors = [
     { name = "mwtjc", email = "mwtjc@outlook.com" }
@@ -19,16 +19,15 @@ dependencies = [
     "wand>=0.7.2",
 ]
 
-[project.scripts]
-anime-gif-node-studio = "anime_gif_node_studio:main"
+# 非包项目（virtual project）：uv 只同步依赖，不把本项目构建/安装为 wheel。
+# 因此没有 console script，运行需 PYTHONPATH=src（见 README「运行」）。
+[tool.uv]
+package = false
 
+# pytest 需要它来找 src 布局下的包（与打包无关，勿删）
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
-
-[build-system]
-requires = ["uv_build>=0.12.1,<0.13.0"]
-build-backend = "uv_build"
 
 [dependency-groups]
 dev = [

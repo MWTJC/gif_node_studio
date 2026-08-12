@@ -4,8 +4,8 @@ requires-python = ">=3.11"
 
 [[package]]
 name = "anime-gif-node-studio"
-version = "0.1.0"
-source = { editable = "." }
+version = "0.0.0"
+source = { virtual = "." }
 dependencies = [
     { name = "av" },
     { name = "loguru" },

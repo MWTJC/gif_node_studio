@@ -5,7 +5,7 @@
 - 用途：面向动漫/视频片段的节点式 GIF 制作器。
 - 技术栈：PySide6 + NodeGraphQt 0.6.44 + PyAV + Pillow + Wand（ImageMagick 动态库，不再依赖 `magick.exe` CLI）。
 - 中间帧始终为 RGBA PNG；GIF 只在最终导出时量化（避免把 GIF 当中间格式导致反复量化与透明度损失）。
-- 运行：`uv run anime-gif-node-studio`（需 ImageMagick 7 运行时：MagickWand/MagickCore DLL + modules + 配置 XML；见[发行打包](packaging.md)清单）。
+- 运行：`PYTHONPATH=src uv run python -m anime_gif_node_studio`（需 ImageMagick 7 运行时：MagickWand/MagickCore DLL + modules + 配置 XML；见[发行打包](packaging.md)清单）。项目为 virtual project（`[tool.uv] package = false`、无 `[build-system]`），uv 只同步依赖不构建 wheel，故无 `anime-gif-node-studio` 命令、须加 `PYTHONPATH=src`。
 - 模块（`src/anime_gif_node_studio/`）：
   - `domain.py` — 领域模型（`MediaManifest` / `SequenceArtifact` / `CropSpec`）。
   - `options.py` — **参数选项唯一源头**（`ChoiceOption` / `ChoiceGroup`）：把
