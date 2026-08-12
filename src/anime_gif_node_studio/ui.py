@@ -1493,7 +1493,7 @@ class MainWindow(QtWidgets.QMainWindow):
         - ``MultiOutput``（RGBA 通道分离）→ 首个通道的帧（红通道）；
         - 其余结果（1:1 查看节点的 GIF/视频清单项等）→ **清空滑条帧状态**，
           否则旧序列帧残留导致「串台」：先预览序列、再浏览清单项时，
-          拖动滑条会混入上一轮的帧（见 test_scrub_and_progress）。
+          拖动滑条会混入上一轮的帧（历史回归点，见 docs/testing.md「历史验证清单」）。
         """
         if isinstance(result, SequenceArtifact):
             panel.set_sequence_frames(result.frames)

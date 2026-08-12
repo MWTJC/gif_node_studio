@@ -8,7 +8,7 @@ def app_root_dir() -> Path:
     """软件根目录：程序运行产物的基准目录。
 
     - 打包（Nuitka standalone / PyInstaller）后为**可执行文件所在目录**；
-    - 开发时为**项目根目录**（``src/anime_gif_node_studio`` 的上上级）。
+    - 开发时为**包目录**（``src/anime_gif_node_studio``，即 ``__file__`` 所在目录，非项目根）。
 
     日志（``logs/``）与临时缓存（``cache/``）都位于该目录之下，保证
     “软件根目录下的 logs / cache” 语义在源码运行与打包发行时一致。

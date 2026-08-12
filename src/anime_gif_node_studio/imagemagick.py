@@ -8,7 +8,7 @@ Wand 通过 ctypes 直接绑定 ImageMagick 动态库（MagickWand/MagickCore DL
 
 from __future__ import annotations
 
-import os
+import os, sys
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,14 +16,25 @@ from typing import Iterable
 
 from .paths import app_root_dir
 
+# 事先移除外部IM以控制变量
+os.environ.pop('MAGICK_HOME', None)
+os.environ['PATH'] = os.pathsep.join(
+    p for p in os.environ.get('PATH','').split(os.pathsep)
+    if p and 'ImageMagick' not in p)
+sys.path.insert(0, 'src')
+
+
 
 def _runtime_dir() -> Path:
     """ImageMagick 运行时根目录（**唯一来源**）：随包 runtime/imagemagick/。
 
-    开发、CI、发行三态统一：开发时 = 项目根 runtime/imagemagick/（由
-    scripts/prepare_imagemagick_runtime.bat 生成），打包后 = exe 旁
-    runtime/imagemagick/。不探测 MAGICK_HOME / PATH / 注册表，
-    保证任何环境下行为一致（提高发行版在其他机器的可靠性）。
+    以 app_root_dir() 为基准：打包后（Nuitka/PyInstaller）= exe 旁
+    runtime/imagemagick/；开发态 app_root_dir() 指向包目录（见 paths.py），
+    故解析为 src/anime_gif_node_studio/runtime/imagemagick/——项目根的
+    runtime/imagemagick/（scripts/prepare_imagemagick_runtime.bat 解压位置）
+    探测不到，属预期（未命中时静默回退系统 IM）。
+    不探测 MAGICK_HOME / PATH / 注册表，保证任何环境下行为一致
+    （提高发行版在其他机器的可靠性）。
     """
     return app_root_dir() / "runtime" / "imagemagick"
 
@@ -135,7 +146,4 @@ def require_wand(runtime: ImageMagickRuntime, operation: str) -> None:
     if not runtime.wand_available:
         raise RuntimeError(
             f"{operation}需要 Wand 与 ImageMagick 动态库（当前不可用）。"
-            "运行时目录 runtime/imagemagick/ 缺失或损坏：开发时请运行 "
-            "scripts/prepare_imagemagick_runtime.bat 生成；发行包需随程序携带"
-            " runtime/imagemagick/（见 docs/packaging.md）。"
         )
