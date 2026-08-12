@@ -48,8 +48,9 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen uv run python -m anime_gif_node_studio 
 沉淀；测试代码本身在 git 历史可查（tests/ 已入库）。
 
 - `test_logging_and_cache.py`：loguru 日志写入软件根目录 `logs/app.log` 且内容可见；
-  开发模式 `app_root_dir()` = 项目根；`MainWindow` 默认工作区 = `app_root_dir()/cache`
-  （monkeypatch 临时目录，不污染项目根）。
+  开发模式 `app_root_dir()` = 包目录 `src/anime_gif_node_studio`（非项目根，见
+  `paths.py`）；`MainWindow` 默认工作区 = `app_root_dir()/cache`（monkeypatch
+  临时目录，不污染项目根）。
 - 跨模式截取回归：`test_cross_mode_trims_compose_on_video`（时间截取 → 帧位截取，
   帧窗 [11,13)、格式化产物恰 2 帧）、`test_cross_mode_trims_reverse_order_composes`
   （反向顺序同样串行合成）、`test_trim_chain_uses_relative_percent`（百分比相对

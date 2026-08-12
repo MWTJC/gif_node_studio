@@ -16,7 +16,7 @@ GIF 合成节点仅保留帧速、尺寸百分比与**帧优化/透明优化两�
 
 ## 运行
 
-前提：已安装 ImageMagick 7 运行时（Wand 通过动态库绑定，**不需要** `magick.exe` CLI）。程序会探测 `<programs-dir>\ImageMagick-7.1.1-Q16-HDRI` 等默认安装目录并注入环境变量。
+前提：已安装 ImageMagick 7 运行时（Wand 通过动态库绑定，**不需要** `magick.exe` CLI）。程序优先使用 `app_root_dir()/runtime/imagemagick/` 目录；未配置时静默回退系统安装的 ImageMagick（wand 沿 PATH / 注册表发现，本机命中 `<programs-dir>\ImageMagick-7.1.2-Q16-HDRI`）。
 
 ```bash
 cd "<workspace>/anime-gif-node-studio"
@@ -57,7 +57,7 @@ PYTHONPATH=src uv run python -m anime_gif_node_studio
 
 新增节点时，继承 `StudioNode`（或 `InputNode`、`ManifestNode`、`SequenceNode` 等族基类），在同一个 class 中声明 `DEFINITION`（含输入/输出端口与参数）、`HELP` 与 `execute()`；只有布局确实特殊时才覆写 `create_panel()`。最后将 class 加入 `NODE_CLASSES`，其余目录与按 `kind` 查找会自动派生。
 
-程序仅使用 Wand 绑定 ImageMagick 动态库完成 GIF 解码与导出（不再派生 `magick.exe` 子进程）。运行时探测 `<programs-dir>\ImageMagick-7.1.1-Q16-HDRI` 等安装目录，设置 `MAGICK_HOME` / `WAND_MAGICK_LIBRARY_PATH` / `MAGICK_CONFIGURE_PATH` / `MAGICK_MODULE_PATH` 后验证 Wand 可用性；视频链路不依赖 ImageMagick。发行打包时需要随程序携带 ImageMagick 运行时文件，清单见 [docs/packaging.md](docs/packaging.md)。
+程序仅使用 Wand 绑定 ImageMagick 动态库完成 GIF 解码与导出（不再派生 `magick.exe` 子进程）。`configure_imagemagick()` 只探测 `app_root_dir()/runtime/imagemagick/`（命中后设置 `MAGICK_HOME` / `MAGICK_MODULE_PATH` / `PATH` 前置，并恒设置 `MAGICK_CONFIGURE_PATH`），未命中时静默回退系统 ImageMagick（wand 沿 PATH / 注册表发现）并验证 Wand 可用性；视频链路不依赖 ImageMagick。发行打包时需要随程序携带 ImageMagick 运行时文件，清单见 [docs/packaging.md](docs/packaging.md)。
 
 ## 文档
 

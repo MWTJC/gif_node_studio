@@ -2,7 +2,7 @@
 
 > 原文档章节：`TECHNICAL.md` §13。
 
-Wand 通过 ctypes 绑定 MagickWand/MagickCore 动态库，因此**发行包必须包含 ImageMagick 运行时文件**（`magick.exe` CLI 不需要）。运行时目录约定为程序根目录下 `runtime/imagemagick/`：开发时 = 项目根 `runtime/imagemagick/`，打包后 = exe 所在目录的 `runtime/imagemagick/`。以本机 `<programs-dir>\ImageMagick-7.1.1-Q16-HDRI`（约 59 MB）为例，拷贝以下内容到该目录；启动时 `configure_imagemagick()` 按 `MAGICK_HOME` → `runtime/imagemagick/` → PATH 的顺序自动发现：
+Wand 通过 ctypes 绑定 MagickWand/MagickCore 动态库，因此**发行包必须包含 ImageMagick 运行时文件**（`magick.exe` CLI 不需要）。运行时目录唯一约定为 `app_root_dir()/runtime/imagemagick/`：打包后（Nuitka standalone / PyInstaller）`app_root_dir()` = exe 所在目录，即 exe 旁 `runtime/imagemagick/`；开发态 `app_root_dir()` 返回**包目录** `src/anime_gif_node_studio`（见 `paths.py`），项目根 `runtime/imagemagick/` 不会被探测（见下「运行时发现与回退」）。以本机 `<programs-dir>\ImageMagick-7.1.2-Q16-HDRI`（约 59 MB）为例，拷贝以下内容到该目录：
 
 | 类别 | 文件 | 说明 |
 |---|---|---|
@@ -15,7 +15,13 @@ Wand 通过 ctypes 绑定 MagickWand/MagickCore 动态库，因此**发行包必
 
 最小可用集合（只做 PNG/GIF 读写）≈ 核心 DLL + zlib/png 依赖 + `IM_MOD_RL_png_`/`IM_MOD_RL_gif_` + 配置 XML + VC 运行库；建议直接整目录拷贝（剔除 `magick.exe`、`uninstall*`、`ChangeLog*`、`index.html`、`images/` 等非运行文件）。
 
-启动时 `configure_imagemagick()` 会设置：`MAGICK_HOME`、`MAGICK_CONFIGURE_PATH`（配置 XML）、`MAGICK_MODULE_PATH`（modules/）、`PATH`（VC 运行库与依赖 DLL 解析）。wand 0.7 的 ctypes 加载器只认 `MAGICK_HOME`（和 `WAND_MAGICK_LIBRARY_SUFFIX`）；旧文档提到的 `WAND_MAGICK_LIBRARY_PATH` 为无效变量，已移除。
+## 运行时发现与回退（实测语义，勿信旧文档「MAGICK_HOME → runtime → PATH」顺序）
+
+- `configure_imagemagick()` 探测来源**唯一**：`app_root_dir()/runtime/imagemagick/`（glob `CORE_RL_MagickWand*.dll`，判据与 `imagemagick._has_magick_library` 一致）。**不读任何环境变量**——MAGICK_HOME / PATH / 注册表都不参与本项目探测。
+- 命中时设置：`MAGICK_HOME`、`MAGICK_MODULE_PATH`（modules/）、把运行时目录前置到 `PATH`（VC 运行库与依赖 DLL 解析）；`MAGICK_CONFIGURE_PATH` **恒设置**（应用自带 `data/` 目录置于最前，含自定义 `thresholds.xml`）。
+- 未命中 → **静默回退** wand 的系统解析（`wand_available=True` 但 `home=None`）。wand 0.7.2 在 Windows 的解析顺序：① `MAGICK_HOME`（以此为根穷举 `CORE_RL_wand_*` / `CORE_RL_MagickWand_*` / `libMagickWand*` DLL）；② 仅当 ① 未设时读注册表 `HKLM\SOFTWARE\ImageMagick\Current` 的 `LibPath`（并追加到 PATH）；③ 无条件 `ctypes.util.find_library`（Windows 实现 = 纯遍历 PATH）。本机无注册表键、未设 `MAGICK_HOME` → 实际靠 PATH 命中 `<programs-dir>\ImageMagick-7.1.2-Q16-HDRI`。
+- ⚠ 开发态 `app_root_dir()` = 包目录（不是项目根）→ `scripts/prepare_imagemagick_runtime.bat` 解压到的项目根 `runtime/imagemagick/` 开发态**探测不到**，静默回退系统 IM；打包流程（Nuitka `--include-data-files` 把 `runtime/imagemagick/` 放入 exe 旁）才会命中随包运行时。判断 app 实际用了哪个 IM，以「关于」页 `ImageMagickRuntime.library_path` 为准（`GetModuleFileNameW` 反查实际加载的 DLL）。
+- wand 加载器相关变量：只认 `MAGICK_HOME` 与 `WAND_MAGICK_LIBRARY_SUFFIX`；`WAND_MAGICK_LIBRARY_PATH` 为无效变量。⚠ **删/错设 `MAGICK_HOME` 模拟不了后端缺失**——wand 仍会回退 find_library 沿 PATH 加载成功；要模拟缺失须把 ImageMagick 目录从 PATH 剔除（新进程、`import wand` 之前）。
 
 ## CI（GitHub Actions）获取 portable 运行时
 
@@ -29,7 +35,8 @@ echo "MAGICK_HOME=$IM_DIR" >> "$GITHUB_ENV"
 ```
 
 > 判据与 `imagemagick._has_magick_library` 一致（找到含 `CORE_RL_MagickWand*.dll` 的目录）。
-> Nuitka 打包时用 `--include-data-files` 把 `runtime/imagemagick/` 一并放入发行目录，使 exe 旁即为运行时目录。
+> `MAGICK_HOME` 只影响 CI 环境里 wand 的直接解析（`configure_imagemagick()` 本身不读它）；
+> 发行版探测的是 exe 旁 `runtime/imagemagick/`——Nuitka 打包用 `--include-data-files` 把该目录一并放入发行目录，使 exe 旁即为运行时目录。
 
 ## Nuitka standalone 打包（2026-08 修正：exe 启动报错排查）
 
