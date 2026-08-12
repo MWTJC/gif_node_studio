@@ -69,4 +69,6 @@ PYTHONPATH=src uv run python -m anime_gif_node_studio
 uv run pytest -q
 ```
 
-测试包含真实生成的视频、带透明 GIF、静态图片序列、裁剪/缩放、颜色处理、往复、ImageMagick GIF 导出、预设往返和 Qt 窗口/全部节点构造。
+测试只验证「程序可运行」：`--test` 自检模式走与生产完全相同的初始化路径（节点注册、
+全部 UI 构建、设置恢复、ImageMagick 运行时探测），初始化完毕后自动退出并返回 pass。
+各功能与 UI 细节设计见 [docs/testing.md](docs/testing.md) 与源码注释。
