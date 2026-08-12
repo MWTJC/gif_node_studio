@@ -636,7 +636,7 @@ class CheckerPreviewLabel(QtWidgets.QLabel):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self._checker_enabled = False
+        self._checker_enabled = True
         self._checker_tile: QtGui.QPixmap | None = None
 
     # ------------------------------------------------------------------

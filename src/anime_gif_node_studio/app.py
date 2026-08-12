@@ -15,8 +15,8 @@ def main() -> int:
     # Python 栈转储到 logs/faulthandler.log，用于定位节点运行莫名卡死。
     install_hang_diagnostics()
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
-    app.setApplicationName("Anime GIF Node Studio")
-    app.setOrganizationName("AnimeGifNodeStudio")
+    app.setApplicationName("GIF Node Studio")
+    app.setOrganizationName("Ghooost")
     apply_theme(app)
     window = MainWindow()
     window.show()

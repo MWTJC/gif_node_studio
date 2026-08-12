@@ -383,11 +383,7 @@ class SettingsDialog(QtWidgets.QDialog):
             index = self.alpha_bg_combo.findData(ALPHA_BG.default)
         self.alpha_bg_combo.setCurrentIndex(index)
         self.alpha_bg_combo.currentIndexChanged.connect(self._on_alpha_bg_changed)
-        alpha_hint = QtWidgets.QLabel("「图片1:1分辨率查看」节点勾选「透明背景」后，预览框使用该底色（绿幕/品红为纯色，棋盘格为 PS 式透明底纹，默认棋盘格）。")
-        alpha_hint.setWordWrap(True)
-        alpha_hint.setStyleSheet("color:#909090;")
         form.addRow("透明背景色", self.alpha_bg_combo)
-        form.addRow(alpha_hint)
 
         # ---- 缓存管理：缓存目录（可调路径，下次启动生效）+ 总大小上限 ----
         cache_dir_row = QtWidgets.QWidget()
@@ -400,7 +396,7 @@ class SettingsDialog(QtWidgets.QDialog):
         cache_dir_layout.addWidget(self.cache_dir_edit, 1)
         cache_dir_layout.addWidget(self.cache_dir_browse)
         form.addRow("缓存目录", cache_dir_row)
-        cache_hint = QtWidgets.QLabel("临时缓存目录；更改将于下次启动生效（旧缓存目录不会被自动删除）。")
+        cache_hint = QtWidgets.QLabel("临时缓存目录；更改将于下次启动生效。")
         cache_hint.setWordWrap(True)
         cache_hint.setStyleSheet("color:#909090;")
         form.addRow(cache_hint)
@@ -410,7 +406,7 @@ class SettingsDialog(QtWidgets.QDialog):
         self.cache_limit_spin.setSuffix(" MB")
         self.cache_limit_spin.setValue(settings.cache_limit_mb())
         self.cache_limit_spin.valueChanged.connect(self._on_cache_limit_changed)
-        form.addRow("缓存大小上限", self.cache_limit_spin)
+        form.addRow("缓存上限", self.cache_limit_spin)
         limit_hint = QtWidgets.QLabel("缓存总大小超过上限时，自动清理最旧的中间缓存（保留各节点最新结果与导出缓存）。")
         limit_hint.setWordWrap(True)
         limit_hint.setStyleSheet("color:#909090;")
@@ -419,7 +415,7 @@ class SettingsDialog(QtWidgets.QDialog):
         # 缓存实时用量：对话框打开期间每秒刷新一次（后台运行节点时缓存会增长）。
         self.cache_usage_label = QtWidgets.QLabel()
         self.cache_usage_label.setStyleSheet("color:#909090;")
-        form.addRow("当前缓存用量", self.cache_usage_label)
+        form.addRow("缓存用量", self.cache_usage_label)
         self._cache_usage_timer = QtCore.QTimer(self)
         self._cache_usage_timer.setInterval(1000)
         self._cache_usage_timer.timeout.connect(self._refresh_cache_usage)
@@ -431,7 +427,7 @@ class SettingsDialog(QtWidgets.QDialog):
         form.addRow(hint)
 
         self.reset_button = QtWidgets.QPushButton("重置设置")
-        self.reset_button.setToolTip("恢复默认设置：深色主题、网格线背景、曲线连线样式")
+        self.reset_button.setToolTip("恢复默认设置")
         self.reset_button.clicked.connect(self._on_reset)
         form.addRow(self.reset_button)
         form.addItem(
@@ -449,13 +445,13 @@ class SettingsDialog(QtWidgets.QDialog):
         about_layout.setContentsMargins(16, 16, 16, 16)
         about_layout.setSpacing(8)
 
-        title = QtWidgets.QLabel("Anime GIF Node Studio")
+        title = QtWidgets.QLabel("GIF Node Studio")
         title.setStyleSheet("font-size:17px;font-weight:bold")
         about_layout.addWidget(title)
         about_layout.addWidget(QtWidgets.QLabel(f"版本 {self._version()}"))
 
         desc = QtWidgets.QLabel(
-            "节点式动漫/视频片段 GIF 制作器：通过连接节点构建处理流程，"
+            "节点式 GIF 制作器：通过连接节点构建处理流程，"
             "输出 GIF 或 PNG 序列。"
         )
         desc.setWordWrap(True)

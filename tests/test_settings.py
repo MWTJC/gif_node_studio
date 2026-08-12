@@ -270,7 +270,7 @@ def test_settings_dialog_layout(qapp, tmp_path):
         assert combo.currentData() == "dark"
         # 关于页包含设置文件位置与程序名。
         about = tabs.widget(1)
-        assert "Anime GIF Node Studio" in about.findChild(QtWidgets.QLabel).text()
+        assert "GIF Node Studio" in about.findChild(QtWidgets.QLabel).text()
         texts = " ".join(label.text() for label in about.findChildren(QtWidgets.QLabel))
         assert "settings.ini" in texts
     finally:
