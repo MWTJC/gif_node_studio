@@ -3,7 +3,7 @@
 # nuitka-project: --output-dir=dist
 # nuitka-project: --enable-plugin=pyside6,upx
 # nuitka-project: --include-module=PySide6.QtSvg
-# nuitka-project: --include-data-files={MAIN_DIRECTORY}/data/thresholds.xml=./data/
+# nuitka-project: --include-data-dir={MAIN_DIRECTORY}/data/=./data/
 
 from anime_gif_node_studio import main
 
