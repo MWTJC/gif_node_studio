@@ -111,7 +111,7 @@ ALPHA_BG = SettingGroup(
         SettingOption("品红色", "magenta"),
         SettingOption("棋盘格", "checker"),
     ),
-    default="#00FF00",
+    default="checker",
 )
 
 # ---------------------------------------------------------------------------
@@ -383,7 +383,7 @@ class SettingsDialog(QtWidgets.QDialog):
             index = self.alpha_bg_combo.findData(ALPHA_BG.default)
         self.alpha_bg_combo.setCurrentIndex(index)
         self.alpha_bg_combo.currentIndexChanged.connect(self._on_alpha_bg_changed)
-        alpha_hint = QtWidgets.QLabel("「图片1:1分辨率查看」节点勾选「透明背景」后，预览框使用该底色（绿幕/品红为纯色，棋盘格为 PS 式透明底纹，默认绿幕色）。")
+        alpha_hint = QtWidgets.QLabel("「图片1:1分辨率查看」节点勾选「透明背景」后，预览框使用该底色（绿幕/品红为纯色，棋盘格为 PS 式透明底纹，默认棋盘格）。")
         alpha_hint.setWordWrap(True)
         alpha_hint.setStyleSheet("color:#909090;")
         form.addRow("透明背景色", self.alpha_bg_combo)
