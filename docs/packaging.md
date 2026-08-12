@@ -2,41 +2,49 @@
 
 > 原文档章节：`TECHNICAL.md` §13。
 
-Wand 通过 ctypes 绑定 MagickWand/MagickCore 动态库，因此**发行包必须包含 ImageMagick 运行时文件**（`magick.exe` CLI 不需要）。运行时目录唯一约定为 `app_root_dir()/runtime/imagemagick/`：打包后（Nuitka standalone / PyInstaller）`app_root_dir()` = exe 所在目录，即 exe 旁 `runtime/imagemagick/`；开发态 `app_root_dir()` 返回**包目录** `src/anime_gif_node_studio`（见 `paths.py`），项目根 `runtime/imagemagick/` 不会被探测（见下「运行时发现与回退」）。以本机 `<programs-dir>\ImageMagick-7.1.2-Q16-HDRI`（约 59 MB）为例，拷贝以下内容到该目录：
+Wand 通过 ctypes 绑定 MagickWand/MagickCore 动态库，因此**发行包必须包含 ImageMagick 运行时文件**（`magick.exe` CLI 不需要）。运行时目录唯一约定为 `app_root_dir()/runtime/imagemagick/`：打包后（Nuitka standalone / PyInstaller）`app_root_dir()` = exe 所在目录，即 exe 旁 `runtime/imagemagick/`；开发态 `app_root_dir()` 返回**包目录** `src/anime_gif_node_studio`（见 `paths.py`），项目根 `runtime/imagemagick/` 不会被探测（见下「运行时发现与回退」）。运行时由 `scripts/prepare_imagemagick_runtime.py` 生成（约 10 MB；源目录 = 脚本顶部 `SOURCE_DIR` 变量，可用环境变量 `IMAGEMAGICK_SOURCE_DIR` 覆盖），清单见下表：
 
-| 类别 | 文件 | 说明 |
+| 类别 | 文件（minimal 实测集 = 13 DLL + 2 coder，合计约 10 MB） | 说明 |
 |---|---|---|
-| 核心 DLL | `CORE_RL_MagickCore_.dll`、`CORE_RL_MagickWand_.dll` | Wand 绑定目标（名称随版本/Q 深度变化，如 `MagickCore-7.Q16-HDRI-*.dll`） |
-| 依赖 DLL | `CORE_RL_*.dll`（zlib/png/jpeg-turbo/lcms/xml/tiff/webp/freetype 等全部） | MagickCore 的编解码与图像库依赖 |
-| 编解码模块 | `modules/coders/IM_MOD_RL_*.dll`（至少 PNG、GIF） | 按需格式的 coder；建议整目录拷贝（约 6 MB） |
-| 滤镜模块 | `modules/filters/FILTER_*.dll` | resize/锐化等滤镜模块 |
-| 配置 XML | `colors.xml`、`configure.xml`、`delegates.xml`、`english.xml`、`locale.xml`、`log.xml`、`policy.xml`、`thresholds.xml`、`type.xml`、`type-ghostscript.xml`、`sRGB.icc` | 颜色名/策略/类型定义；`MAGICK_CONFIGURE_PATH` 指向该目录 |
-| VC 运行库 | `msvcp140*.dll`、`vcruntime140*.dll`、`vcomp140.dll`、`mfc140u.dll` | 目标机缺 VC++ 2015–2022 运行库时需携带 |
+| 核心库 | `CORE_RL_MagickCore_.dll`、`CORE_RL_MagickWand_.dll` | Wand 的 ctypes 绑定目标 |
+| MagickCore 导入表闭包 | `CORE_RL_bzip2_`、`CORE_RL_freetype_`、`CORE_RL_lcms_`、`CORE_RL_lqr_`、`CORE_RL_raqm_`、`CORE_RL_xml_`、`CORE_RL_zlib_`、`CORE_RL_glib_`、`CORE_RL_fribidi_`、`CORE_RL_harfbuzz_` | 缺任一则 MagickCore 无法加载（glib/fribidi/harfbuzz 为 lqr/raqm 传递依赖） |
+| PNG delegate | `CORE_RL_png_.dll`（依赖 zlib） | 由 PNG coder 运行时加载 |
+| coder 模块 | `modules/coders/IM_MOD_RL_png_.dll`、`IM_MOD_RL_gif_.dll` | GIF 零额外依赖（LZW 内置于 coder） |
+| 合规 | `License.txt`、`NOTICE.txt` | 脚本强制保留 |
 
-最小可用集合（只做 PNG/GIF 读写）≈ 核心 DLL + zlib/png 依赖 + `IM_MOD_RL_png_`/`IM_MOD_RL_gif_` + 配置 XML + VC 运行库；建议直接整目录拷贝（剔除 `magick.exe`、`uninstall*`、`ChangeLog*`、`index.html`、`images/` 等非运行文件）。
+**不需要**：配置 XML（官方有序仿色阈值图 o8x8 等编译进 MagickCore；自定义图 diag5x5 等由
+app `data/` 提供，`MAGICK_CONFIGURE_PATH` 恒带 `data/`）、VC 运行库（目标机系统提供
+VC++ Redistributable，Nuitka 打包另在 exe 目录携带——随包只会造成 dist 内重复 DLL 如
+vcruntime140.dll）、`mfc140u.dll` / 滤镜模块 / `Magick++` / CLI / 安装器残留。
+
+minimal 集经 `_min_test/run_stages.py` 六阶段 + 真 app 端到端验证（GIF 导出
+MagickQuantizeImages + optimize_layers/transparency、颜色深度含自定义 diag5x5 阈值图、
+web-safe remap、GIF 解码）。需要完整 coder 集合排障时，直接整目录复制 `SOURCE_DIR`
+并剔除安装器残留即可（约 50 MB）。
 
 ## 运行时发现与回退（实测语义，勿信旧文档「MAGICK_HOME → runtime → PATH」顺序）
 
 - `configure_imagemagick()` 探测来源**唯一**：`app_root_dir()/runtime/imagemagick/`（glob `CORE_RL_MagickWand*.dll`，判据与 `imagemagick._has_magick_library` 一致）。**不读任何环境变量**——MAGICK_HOME / PATH / 注册表都不参与本项目探测。
 - 命中时设置：`MAGICK_HOME`、`MAGICK_MODULE_PATH`（modules/）、把运行时目录前置到 `PATH`（VC 运行库与依赖 DLL 解析）；`MAGICK_CONFIGURE_PATH` **恒设置**（应用自带 `data/` 目录置于最前，含自定义 `thresholds.xml`）。
 - 未命中 → **静默回退** wand 的系统解析（`wand_available=True` 但 `home=None`）。wand 0.7.2 在 Windows 的解析顺序：① `MAGICK_HOME`（以此为根穷举 `CORE_RL_wand_*` / `CORE_RL_MagickWand_*` / `libMagickWand*` DLL）；② 仅当 ① 未设时读注册表 `HKLM\SOFTWARE\ImageMagick\Current` 的 `LibPath`（并追加到 PATH）；③ 无条件 `ctypes.util.find_library`（Windows 实现 = 纯遍历 PATH）。本机无注册表键、未设 `MAGICK_HOME` → 实际靠 PATH 命中 `<programs-dir>\ImageMagick-7.1.2-Q16-HDRI`。
-- ⚠ 开发态 `app_root_dir()` = 包目录（不是项目根）→ `scripts/prepare_imagemagick_runtime.bat` 解压到的项目根 `runtime/imagemagick/` 开发态**探测不到**，静默回退系统 IM；打包流程（Nuitka `--include-data-files` 把 `runtime/imagemagick/` 放入 exe 旁）才会命中随包运行时。判断 app 实际用了哪个 IM，以「关于」页 `ImageMagickRuntime.library_path` 为准（`GetModuleFileNameW` 反查实际加载的 DLL）。
+- ⚠ 开发态 `app_root_dir()` = 包目录（不是项目根）→ 运行时目录解析为 `src/anime_gif_node_studio/runtime/imagemagick/`；`scripts/prepare_imagemagick_runtime.py` 默认即写入该处，Nuitka 打包经 `__main__.py` 的 `--include-data-dir={MAIN_DIRECTORY}/runtime/` 随包携带（exe 旁即为运行时目录）。判断 app 实际用了哪个 IM，以「关于」页 `ImageMagickRuntime.library_path` 为准（`GetModuleFileNameW` 反查实际加载的 DLL）。
 - wand 加载器相关变量：只认 `MAGICK_HOME` 与 `WAND_MAGICK_LIBRARY_SUFFIX`；`WAND_MAGICK_LIBRARY_PATH` 为无效变量。⚠ **删/错设 `MAGICK_HOME` 模拟不了后端缺失**——wand 仍会回退 find_library 沿 PATH 加载成功；要模拟缺失须把 ImageMagick 目录从 PATH 剔除（新进程、`import wand` 之前）。
 
 ## CI（GitHub Actions）获取 portable 运行时
 
-官方 Windows portable 包发布在 GitHub Releases（`.7z` 格式；旧的 `imagemagick.org/archive/binaries/` 已下线）。Windows runner 预装 7-Zip，钉版本下载解压到 `runtime/imagemagick/` 并设 `MAGICK_HOME`：
+官方 Windows portable 包发布在 GitHub Releases（`.7z` 格式；旧的 `imagemagick.org/archive/binaries/` 已下线）。Windows runner 预装 7-Zip，钉版本下载解压后交给准备脚本生成 minimal 运行时：
 
 ```bash
 curl -sL -o im.7z https://github.com/ImageMagick/ImageMagick/releases/download/7.1.2-29/ImageMagick-7.1.2-29-portable-Q16-HDRI-x64.7z
-7z x -y -oruntime im.7z    # 解压出 runtime/ImageMagick-*/ 版本目录
-IM_DIR=$(find runtime -maxdepth 2 -name 'CORE_RL_MagickWand*.dll' -printf '%h\n' | head -1)
-echo "MAGICK_HOME=$IM_DIR" >> "$GITHUB_ENV"
+7z x -y -oIM_SRC im.7z    # 解压出 IM_SRC/ImageMagick-*/ 版本目录
+IM_DIR=$(find IM_SRC -maxdepth 2 -name 'CORE_RL_MagickWand*.dll' -printf '%h\n' | head -1)
+IMAGEMAGICK_SOURCE_DIR="$IM_DIR" python scripts/prepare_imagemagick_runtime.py
 ```
 
 > 判据与 `imagemagick._has_magick_library` 一致（找到含 `CORE_RL_MagickWand*.dll` 的目录）。
-> `MAGICK_HOME` 只影响 CI 环境里 wand 的直接解析（`configure_imagemagick()` 本身不读它）；
-> 发行版探测的是 exe 旁 `runtime/imagemagick/`——Nuitka 打包用 `--include-data-files` 把该目录一并放入发行目录，使 exe 旁即为运行时目录。
+> 脚本默认写入 `src/anime_gif_node_studio/runtime/imagemagick/`（开发态 `app_root_dir()` 所指）；
+> 发行版探测的是 exe 旁 `runtime/imagemagick/`——`__main__.py` 的
+> `--include-data-dir={MAIN_DIRECTORY}/runtime/=./runtime/` 把它随包携带。
 
 ## Nuitka standalone 打包（2026-08 修正：exe 启动报错排查）
 

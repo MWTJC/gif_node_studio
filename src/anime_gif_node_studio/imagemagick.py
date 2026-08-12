@@ -30,9 +30,8 @@ def _runtime_dir() -> Path:
 
     以 app_root_dir() 为基准：打包后（Nuitka/PyInstaller）= exe 旁
     runtime/imagemagick/；开发态 app_root_dir() 指向包目录（见 paths.py），
-    故解析为 src/anime_gif_node_studio/runtime/imagemagick/——项目根的
-    runtime/imagemagick/（scripts/prepare_imagemagick_runtime.bat 解压位置）
-    探测不到，属预期（未命中时静默回退系统 IM）。
+    故解析为 src/anime_gif_node_studio/runtime/imagemagick/——由
+    scripts/prepare_imagemagick_runtime.py（minimal 模式）生成。
     不探测 MAGICK_HOME / PATH / 注册表，保证任何环境下行为一致
     （提高发行版在其他机器的可靠性）。
     """
