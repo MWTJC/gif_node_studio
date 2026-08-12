@@ -278,8 +278,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._build_node_library()
         self._build_toolbar()
         self._build_context_menus()
-        # 主窗口菜单栏（QMenuBar）最后构建：需要全部 QAction 已存在
-        # （画布菜单命令在 _ctx_commands、纯工具栏动作经 alias 挂载）。
+        # 主窗口菜单栏（QMenuBar）最后构建：画布菜单命令经 _ctx_commands 复用，
+        # 纯工具栏动作经 alias 解析（_action_for_key 对未构建者按需物化，
+        # 因此 TOOLBAR 精简后 MENUBAR 引用的动作仍可用）。
         self._build_menu_bar()
         self.graph.node_created.connect(self._on_node_created)
         self.graph.node_selected.connect(self._on_selected)
@@ -466,11 +467,32 @@ class MainWindow(QtWidgets.QMainWindow):
                     if sub is not None:
                         sub.addSeparator()
 
+    def _create_pure_action(self, adef):
+        """按 ActionDef 创建纯工具栏动作（非菜单命令）并挂到 alias 属性。
+
+        动作的物化点：被任意布局（TOOLBAR / MENUBAR）引用时按需创建，
+        别名存在性不再由 TOOLBAR 成员资格决定——从 TOOLBAR 移除某键而
+        菜单栏仍引用时不会 AttributeError。
+        """
+        action = QtGui.QAction(adef.label, self)
+        self._apply_action_icon(action, adef)
+        self._set_action_shortcut(action, adef.shortcut)
+        handler = self._resolve_handler(adef)
+        if adef.checkable:
+            action.setCheckable(True)
+            action.toggled.connect(handler)
+        else:
+            action.triggered.connect(handler)
+        if adef.alias:
+            setattr(self, adef.alias, action)
+        return action
+
     def _build_toolbar(self):
         """顶栏：按 ``actions.TOOLBAR`` 布局构建（单 action 管理器）。
 
         菜单+工具栏双挂的动作直接复用画布菜单的同一 QAction（含快捷键与图标），
-        纯工具栏动作在此新建；标签/图标/快捷键/处理函数均来自 actions.ACTIONS。
+        纯工具栏动作经 _create_pure_action 新建；标签/图标/快捷键/处理函数
+        均来自 actions.ACTIONS。
         """
         toolbar = self.addToolBar("方案与运行")
         toolbar.setOrientation(QtCore.Qt.Orientation.Horizontal)
@@ -483,19 +505,11 @@ class MainWindow(QtWidgets.QMainWindow):
             adef = ACTIONS[key]
             if key in self._ctx_commands:
                 action = self._ctx_commands[key].qaction  # 复用菜单同一 QAction
+                if adef.alias:
+                    setattr(self, adef.alias, action)
             else:
-                action = QtGui.QAction(adef.label, self)
-                self._apply_action_icon(action, adef)
-                self._set_action_shortcut(action, adef.shortcut)
-                handler = self._resolve_handler(adef)
-                if adef.checkable:
-                    action.setCheckable(True)
-                    action.toggled.connect(handler)
-                else:
-                    action.triggered.connect(handler)
+                action = self._create_pure_action(adef)
             toolbar.addAction(action)
-            if adef.alias:
-                setattr(self, adef.alias, action)
         # 撤销/重做（NodeGraphQt 内置 QUndoStack）：可用状态随撤销栈 index 变化
         # 更新（视图自带撤销/重做菜单项已在 __init__ 移除，避免同键歧义）。
         undo_stack = self.graph.undo_stack()
@@ -508,12 +522,19 @@ class MainWindow(QtWidgets.QMainWindow):
         """按动作键解析到实际 QAction（单 action 管理器）：
 
         画布/节点菜单命令 → ``_ctx_commands[key].qaction``；
-        纯工具栏动作 → 构建时经 alias 挂在 MainWindow 上。
+        纯工具栏动作 → 构建时经 alias 挂在 MainWindow 上；若尚未构建
+        （该动作只被 TOOLBAR 之外的布局引用，如 MENUBAR），按需经
+        _create_pure_action 物化。
         """
         if key in self._ctx_commands:
             return self._ctx_commands[key].qaction
         adef = ACTIONS[key]
-        return getattr(self, adef.alias) if adef.alias else None
+        if not adef.alias:
+            return None
+        action = getattr(self, adef.alias, None)
+        if action is None:
+            action = self._create_pure_action(adef)
+        return action
 
     def _build_menu_bar(self):
         """主窗口菜单栏（QMenuBar）：按 ``actions.MENUBAR`` 布局列出全部
