@@ -4,9 +4,10 @@
 
 | 层 | 模块 | 职责 |
 |---|---|---|
-| 领域模型 | `domain.py` | 不可变清单/产物描述符 |
-| 图语义/执行 | `ui.py` 内建计划 + `async_worker.py` | 脏传播、拓扑执行、异步编排（QtAsyncio 运行中循环 + 守护线程池，`AsyncExecutionWorker`） |
-| 媒体后端 | `backend.py` / `imagemagick.py` / `media_info.py` | 解码、变换、编码、探测 |
-| UI 适配 | `node_base.py` / `ui.py` | 节点图形、参数面板、预览、事件分发 |
+| 入口/引导 | 包根 `__init__.py` / `__main__.py` / `app.py` / `_nuitka_av_shim.py` | 进程入口、Nuitka 打包、应用引导（`--test` 自检） |
+| 核心（领域模型+基建） | `core/domain.py` / `core/options.py` / `core/paths.py` / `core/logging_setup.py` | 不可变清单/产物描述符、参数选项唯一源头、软件根目录、日志与卡死诊断 |
+| 图语义/执行 | `ui/ui.py` 内建计划 + `runner/async_worker.py` | 脏传播、拓扑执行、异步编排（QtAsyncio 运行中循环 + 守护线程池，`AsyncExecutionWorker`） |
+| 媒体后端 | `media/backend.py` / `media/imagemagick.py` / `media/media_info.py` | 解码、变换、编码、探测 |
+| UI 适配 | `nodes/node_base.py` / `ui/ui.py` | 节点图形、参数面板、预览、事件分发 |
 
 原则：媒体命令、图遍历、预设序列化不放入 UI 回调；工作线程只调用**类级** `execute`（不触碰 Qt/NodeGraphQt 节点对象），产物回传 UI 线程应用。

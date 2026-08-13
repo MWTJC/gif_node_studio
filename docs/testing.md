@@ -49,7 +49,7 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen uv run python -m anime_gif_node_studio 
 
 - `test_logging_and_cache.py`：loguru 日志写入软件根目录 `logs/app.log` 且内容可见；
   开发模式 `app_root_dir()` = 包目录 `src/anime_gif_node_studio`（非项目根，见
-  `paths.py`）；`MainWindow` 默认工作区 = `app_root_dir()/cache`（monkeypatch
+  `core/paths.py`）；`MainWindow` 默认工作区 = `app_root_dir()/cache`（monkeypatch
   临时目录，不污染项目根）。
 - 跨模式截取回归：`test_cross_mode_trims_compose_on_video`（时间截取 → 帧位截取，
   帧窗 [11,13)、格式化产物恰 2 帧）、`test_cross_mode_trims_reverse_order_composes`
@@ -85,7 +85,7 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen uv run python -m anime_gif_node_studio 
 - `test_status_bar.py`：`MainWindow` 使用 `StatusBar` 子类；指定持续时间时按原语义
   显示并自动清除；未指定持续时间时先亮起 → 3Hz 闪烁 3 下 → 原消息持续显示 → 自动
   清除；新消息重置闪烁。
-- 动作定义唯一登记处 `src/anime_gif_node_studio/actions.py`（关键 ADR-0065）：全量
+- 动作定义唯一登记处 `src/anime_gif_node_studio/ui/actions.py`（关键 ADR-0065）：全量
   动作的 标签/图标/快捷键/处理函数 只定义一次，画布菜单/节点菜单/顶栏/主窗口
   菜单栏（关键 ADR-0066）均按 `ACTIONS` 目录 + `GRAPH_MENU`/`NODE_MENU`/`TOOLBAR`/
   `MENUBAR` 布局表构建；测试断言工具栏按钮与菜单命令为同一 QAction

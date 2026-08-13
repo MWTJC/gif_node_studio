@@ -12,10 +12,10 @@ from NodeGraphQt.qgraphics.node_base import NodeItem
 from PySide6 import QtCore, QtGui, QtWidgets
 import qtawesome as qta
 
-from .backend import MediaBackend, _wand_rgba_bytes, configure_imagemagick, require_wand
-from .media_info import format_bytes, gif_playback_info
-from .options import ChoiceGroup
-from .settings_manager import ALPHA_BG, ALPHA_BG_CHECKER
+from ..media.backend import MediaBackend, _wand_rgba_bytes, configure_imagemagick, require_wand
+from ..media.media_info import format_bytes, gif_playback_info
+from ..core.options import ChoiceGroup
+from ..ui.settings_manager import ALPHA_BG, ALPHA_BG_CHECKER
 
 
 class PortType(str, Enum):

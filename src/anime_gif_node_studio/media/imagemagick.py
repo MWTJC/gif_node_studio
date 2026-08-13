@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
-from .paths import app_root_dir
+from ..core.paths import app_root_dir
 
 # 事先移除外部IM以控制变量
 os.environ.pop('MAGICK_HOME', None)
@@ -109,7 +109,7 @@ def configure_imagemagick(candidates: Iterable[Path] | None = None) -> ImageMagi
         candidates = (_runtime_dir(),)
     home = next((Path(path) for path in candidates if _has_magick_library(Path(path))), None)
     # 应用自带配置目录：自定义 thresholds.xml（diag5x5 阈值图）。
-    data_dir = Path(__file__).resolve().parent / "data"
+    data_dir = Path(__file__).resolve().parent.parent / "data"
     configure_path = str(data_dir)
     if home is not None:
         os.environ["MAGICK_HOME"] = str(home)

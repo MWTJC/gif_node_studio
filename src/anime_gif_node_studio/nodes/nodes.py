@@ -6,12 +6,12 @@ from typing import Any
 
 from PIL import Image
 
-from .backend import (
+from ..media.backend import (
     MediaBackend,
     POSTERIZE_LEVELS,
     ordered_dither_map_names,
 )
-from .domain import (
+from ..core.domain import (
     AnalysisResult,
     CropSpec,
     MediaKind,
@@ -20,7 +20,7 @@ from .domain import (
     SequenceArtifact,
     compose_trim,
 )
-from .media_info import source_frame_count, video_duration_seconds
+from ..media.media_info import source_frame_count, video_duration_seconds
 from .node_base import (
     NodeCategory,
     NodeDefinition,
@@ -30,8 +30,8 @@ from .node_base import (
     PortType,
     StudioNode,
 )
-from .options import COLOR_REDUCE_ALGORITHM, DITHER, RESAMPLE, SCALE_STRATEGY
-from .sequence import discover_numbered_sequence
+from ..core.options import COLOR_REDUCE_ALGORITHM, DITHER, RESAMPLE, SCALE_STRATEGY
+from ..media.sequence import discover_numbered_sequence
 
 
 class InputNode(StudioNode):

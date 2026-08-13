@@ -13,7 +13,7 @@
 4. **旧预设不兼容**：`TrimNode`/`kind="trim"` 已移除；且截取节点参数已从秒/帧号 → 百分比（0–100%）
    又改为「起点 % + 持续秒数/帧数」（`start`/`duration`），旧预设中的 `start`/`end` 数值
    会被重新解释或丢失，需重建（无迁移实现；如需兼容，可注册 `TrimNode` 别名类并映射到 `time_trim`）。
-5. **`engine.py` 未使用**：`ExecutionGraph`/`RuntimeNode` 无任何引用（历史遗留）。
+5. **`runner/engine.py` 未使用**：`ExecutionGraph`/`RuntimeNode` 无任何引用（历史遗留）。
    建议：删除，或作为框架无关引擎恢复用于无 GUI 测试/批处理。
 6. **视频首帧提取成本**：`extract_first_frame` 用 PyAV 解码至首个关键帧（首个 GOP），
    成本随 GOP 长度增长；对预览而言可接受，极端长 GOP 视频可考虑 seek 到首个关键帧。

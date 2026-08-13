@@ -6,7 +6,7 @@ from typing import Any
 import av
 from PIL import Image, ImageSequence
 
-from .domain import AnalysisResult, MediaKind, MediaManifest, MultiOutput, SequenceArtifact
+from ..core.domain import AnalysisResult, MediaKind, MediaManifest, MultiOutput, SequenceArtifact
 
 VIDEO_EXTENSIONS = {
     ".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".flv",

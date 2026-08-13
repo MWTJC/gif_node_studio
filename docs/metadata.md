@@ -1,4 +1,4 @@
-# 元数据展示规则（`media_info.describe_output`）
+# 元数据展示规则（`media/media_info.py` 的 `describe_output`）
 
 > 原文档章节：`TECHNICAL.md` §8。
 

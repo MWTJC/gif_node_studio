@@ -12,13 +12,13 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtWidgets import QMenuBar, QSpacerItem
 import qtawesome as qta
 from .actions import ACTIONS, GRAPH_MENU, MENUBAR, NODE_MENU, SEP, TOOLBAR
-from .backend import MediaBackend
-from .backdrop import BACKDROP_DEFINITION, BACKDROP_HELP, EditableBackdropNode
-from .domain import AnalysisResult, MediaKind, MediaManifest, MultiOutput, SequenceArtifact
-from .logging_setup import add_faulthandler_observer, heartbeat, setup_logging
-from .media_info import describe_output, display_metadata, format_bytes
-from .node_base import ParameterPanel, PortType, SliderSpinBox, StudioNode
-from .nodes import NODE_CLASSES, NodeCategory, node_class_by_kind, node_definitions, node_help_by_kind
+from ..media.backend import MediaBackend
+from ..nodes.backdrop import BACKDROP_DEFINITION, BACKDROP_HELP, EditableBackdropNode
+from ..core.domain import AnalysisResult, MediaKind, MediaManifest, MultiOutput, SequenceArtifact
+from ..core.logging_setup import add_faulthandler_observer, heartbeat, setup_logging
+from ..media.media_info import describe_output, display_metadata, format_bytes
+from ..nodes.node_base import ParameterPanel, PortType, SliderSpinBox, StudioNode
+from ..nodes.nodes import NODE_CLASSES, NodeCategory, node_class_by_kind, node_definitions, node_help_by_kind
 from .settings_manager import (
     SettingsDialog,
     SettingsManager,
@@ -26,7 +26,7 @@ from .settings_manager import (
     apply_grid_mode,
     apply_pipe_style,
 )
-from .async_worker import AsyncExecutionWorker, TimedResult
+from ..runner.async_worker import AsyncExecutionWorker, TimedResult
 
 # 导出型终端节点（gif 合成 / 格式化 PNG 输出）：导出按钮按节点类上声明的
 # EXPORT_KIND 分派（nodes.GifExportNode.EXPORT_KIND == "gif" 等），

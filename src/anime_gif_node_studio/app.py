@@ -6,9 +6,9 @@ from pathlib import Path
 
 from PySide6 import QtAsyncio, QtWidgets
 
-from .logging_setup import install_hang_diagnostics, setup_logging
-from .settings_manager import SettingsManager
-from .ui import MainWindow, apply_theme
+from .core.logging_setup import install_hang_diagnostics, setup_logging
+from .ui.settings_manager import SettingsManager
+from .ui.ui import MainWindow, apply_theme
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -16,7 +16,7 @@
   以 `manifest.preview`（若无则回退 `extract_first_frame`）为源，按自身裁剪参数生成处理示意图，
   并把结果写回 `manifest.preview`。因此「输入→裁剪→裁剪」时，第二个裁剪的预览基于第一个裁剪的预览（数据级累积）。
 - **可视化裁剪（2026-08）**：`CropNode.create_panel()` 返回 `ParameterPanel(..., crop_overlay=True)`，
-  预览区为 `CropOverlayWidget`（`node_base.py`）——在源图上绘制四条红色裁剪线
+  预览区为 `CropOverlayWidget`（`nodes/node_base.py`）——在源图上绘制四条红色裁剪线
   （框外压暗即被裁部分，含三分构图辅助线与四角手柄），支持鼠标拖边/拖角/框内平移，
   越界自动钳制（保证左<右、上<下，最小约 2px，杜绝非法 `CropSpec`）；
   拖拽实时发 `values_changed`（归一化）→ 面板 `changed`（百分比）→ 参数/自动运行（限频 1/3s）；

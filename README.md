@@ -47,13 +47,13 @@ PYTHONPATH=src uv run python -m anime_gif_node_studio
 
 ## 架构
 
-- `domain.py`：不可变 `MediaManifest` 与磁盘序列 `SequenceArtifact`
-- `node_base.py`：节点 class 的抽象基类，以及可复用的端口、参数和内嵌面板组件
-- `nodes.py`：每种节点一个独立 class；节点 class 自身完整拥有稳定定义（kind、标题、分类、端口、参数）、帮助信息、UI 面板工厂与执行算法。端口与参数一律在各自 class 内声明，不使用模块级共享端口常量；目录与按 `kind` 查找由单一 `NODE_CLASSES` 注册表经 `node_definitions()` / `node_class_by_kind()` / `definition_by_kind()` 派生，不再维护平行全局映射
-- `engine.py`：独立可测试的 DAG 脏状态与 run-to 执行语义
-- `backend.py`：PyAV 流式解码、RGBA PNG 工作流、颜色处理与 Wand GIF 输出；所有长操作均上报进度。序列逐帧 PNG 导出按 `min(8, CPU 核数)` 并行（编码期间 GIL 释放，多核真实并行；流式解码路径用有界信号量限流，不整段缓冲），实测颜色深度节点 1080p 导出提速约 4 倍、PIL 系节点约 3 倍，产物像素与串行完全一致；中间帧/缓存 PNG 取最小压缩级别（`PNG_CACHE_COMPRESS_LEVEL=1`、wand 关闭自适应滤波，零压缩实测因写入 I/O 瓶颈反而更慢）
-- `executors.py`：仅保留按稳定 `kind` 查找节点 class 的兼容适配器，不再包含算法分支
-- `ui.py`：NodeGraphQt 画布、图执行调度和窗口级交互；不再按节点类型生成布局或分派算法
+源码按子包分层（`src/anime_gif_node_studio/`，2026-08 重构，见关键 ADR-0068）：
+- 包根（入口/引导）：`__init__.py`（`main()`）、`__main__.py`（Nuitka 入口）、`app.py`（应用引导）、`_nuitka_av_shim.py`（PyAV 打包兼容）
+- `core/`（核心基建+领域模型）：`domain.py`（不可变 `MediaManifest` 与磁盘序列 `SequenceArtifact`）、`options.py`（参数选项唯一源头）、`paths.py`（软件根目录）、`logging_setup.py`（日志/卡死诊断）
+- `nodes/`（节点类）：`node_base.py`（节点 class 的抽象基类，以及可复用的端口、参数和内嵌面板组件）、`nodes.py`（每种节点一个独立 class；节点 class 自身完整拥有稳定定义（kind、标题、分类、端口、参数）、帮助信息、UI 面板工厂与执行算法。端口与参数一律在各自 class 内声明，不使用模块级共享端口常量；目录与按 `kind` 查找由单一 `NODE_CLASSES` 注册表经 `node_definitions()` / `node_class_by_kind()` / `definition_by_kind()` 派生，不再维护平行全局映射）、`backdrop.py`（项目版背景框）
+- `media/`（媒体后端）：`backend.py`（PyAV 流式解码、RGBA PNG 工作流、颜色处理与 Wand GIF 输出；所有长操作均上报进度。序列逐帧 PNG 导出按 `min(8, CPU 核数)` 并行（编码期间 GIL 释放，多核真实并行；流式解码路径用有界信号量限流，不整段缓冲），实测颜色深度节点 1080p 导出提速约 4 倍、PIL 系节点约 3 倍，产物像素与串行完全一致；中间帧/缓存 PNG 取最小压缩级别（`PNG_CACHE_COMPRESS_LEVEL=1`、wand 关闭自适应滤波，零压缩实测因写入 I/O 瓶颈反而更慢））、`media_info.py`（探测与元数据描述）、`imagemagick.py`（ImageMagick 运行时探测）、`sequence.py`（文件名连续数字序列发现）
+- `runner/`（执行编排）：`engine.py`（独立可测试的 DAG 脏状态与 run-to 执行语义）、`executors.py`（仅保留按稳定 `kind` 查找节点 class 的兼容适配器，不再包含算法分支）、`async_worker.py`（异步执行 worker）、`async_runner.py`（QtAsyncio 迁移原型）
+- `ui/`（UI 适配）：`ui.py`（NodeGraphQt 画布、图执行调度和窗口级交互；不再按节点类型生成布局或分派算法）、`actions.py`（动作定义唯一登记处）、`settings_manager.py`（设置管理器与设置对话框）、`hotkeys/`（画布右键菜单/顶栏共用的 graph 级功能函数）
 
 新增节点时，继承 `StudioNode`（或 `InputNode`、`ManifestNode`、`SequenceNode` 等族基类），在同一个 class 中声明 `DEFINITION`（含输入/输出端口与参数）、`HELP` 与 `execute()`；只有布局确实特殊时才覆写 `create_panel()`。最后将 class 加入 `NODE_CLASSES`，其余目录与按 `kind` 查找会自动派生。
 
@@ -61,7 +61,7 @@ PYTHONPATH=src uv run python -m anime_gif_node_studio
 
 ## 文档
 
-完整技术文档（架构、预览/合成语义、51 条关键决策记录、测试与打包说明）见 **[docs/ 文档中心](docs/README.md)**。
+完整技术文档（架构、预览/合成语义、68 条关键决策记录、测试与打包说明）见 **[docs/ 文档中心](docs/README.md)**。
 
 ## 测试
 

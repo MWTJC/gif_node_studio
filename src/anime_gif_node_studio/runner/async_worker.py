@@ -33,8 +33,8 @@ from typing import Any
 
 from PySide6 import QtCore
 
-from .logging_setup import logger
-from .media_info import describe_output
+from ..core.logging_setup import logger
+from ..media.media_info import describe_output
 
 
 class ExecutionCancelled(Exception):

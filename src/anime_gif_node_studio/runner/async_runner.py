@@ -26,8 +26,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from .backend import MediaBackend
-from .domain import MultiOutput
+from ..media.backend import MediaBackend
+from ..core.domain import MultiOutput
 
 
 class PlanCancelled(Exception):

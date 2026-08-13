@@ -15,10 +15,10 @@ from pathlib import Path
 import av
 from PIL import Image, ImageEnhance
 
-from .domain import CropSpec, MediaKind, MediaManifest, SequenceArtifact
+from ..core.domain import CropSpec, MediaKind, MediaManifest, SequenceArtifact
 from .imagemagick import ImageMagickRuntime, configure_imagemagick, require_wand
 from .media_info import gif_native_fps, gif_palette_entries, source_frame_count, video_duration_seconds
-from .options import RESAMPLE, SCALE_STRATEGY
+from ..core.options import RESAMPLE, SCALE_STRATEGY
 
 ProgressReporter = Callable[[float | None, str], None]
 
@@ -96,7 +96,7 @@ def custom_threshold_maps() -> tuple[str, ...]:
     if _custom_maps_cache is None:
         import xml.etree.ElementTree as ElementTree
 
-        path = Path(__file__).resolve().parent / "data" / "thresholds.xml"
+        path = Path(__file__).resolve().parent.parent / "data" / "thresholds.xml"
         try:
             tree = ElementTree.parse(path)
             _custom_maps_cache = tuple(
@@ -176,7 +176,7 @@ def macos_palette_colors() -> tuple[tuple[int, int, int], ...]:
     return tuple(web + grads)
 
 
-_SYSTEM_PALETTE_DIR = Path(__file__).resolve().parent / "data" / "palettes"
+_SYSTEM_PALETTE_DIR = Path(__file__).resolve().parent.parent / "data" / "palettes"
 _SYSTEM_PALETTE_TABLES: dict[str, Callable[[], tuple[tuple[int, int, int], ...]]] = {
     "windows": windows_palette_colors,
     "macos": macos_palette_colors,

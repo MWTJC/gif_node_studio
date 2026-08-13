@@ -22,8 +22,8 @@ from typing import Any
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from .imagemagick import configure_imagemagick
-from .paths import app_root_dir
+from ..media.imagemagick import configure_imagemagick
+from ..core.paths import app_root_dir
 
 # ---------------------------------------------------------------------------
 # 设定项取值

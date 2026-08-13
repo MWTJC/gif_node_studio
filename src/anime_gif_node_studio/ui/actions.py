@@ -39,7 +39,7 @@ from .hotkeys.hotkey_functions import (
     zoom_in,
     zoom_out,
 )
-from .node_base import StudioNode
+from ..nodes.node_base import StudioNode
 
 # 分隔线哨兵（菜单/工具栏布局中表示 addSeparator）。
 SEP = object()
