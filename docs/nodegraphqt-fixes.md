@@ -20,6 +20,59 @@
 - 修复：无条件 `x = rect.center().x() - widget宽/2` 且 `setTitleAlign('center')`。
 - 实测：修复前 输出型 −53.5 px、输入型 +53.5 px；修复后均为 0。
 
+## 内嵌下拉框弹出列表脱离节点飞向上方（已修复，`StudioComboBox`）
+
+**现象**：新建带下拉框的节点（画面裁剪/颜色深度等），选中下拉列表**最底部一项**后
+缩小视图，再次点开下拉菜单，列表整体跑到节点上方很远；项越多越明显。
+NodeGraphQt 示例的 `add_combo_menu` 节点（同样扩展列表长度）**不出现**此现象。
+
+**根因**（Qt 6.11 + NodeGraphQt 0.6.44，两条件叠加）：
+
+1. 应用 `apply_theme` 强制 **Fusion** 样式 → `SH_ComboBox_Popup = True` →
+   Qt 走 popup 分支，把弹出列表定位成「**当前选中项对齐下拉框**」：
+   `popupTop = 下拉框全局顶 − 当前索引 × 行高`（qcombobox.cpp `showPopup`，
+   `listRect.moveTop(above.y() + offset - listRect.top())`）。
+2. `QGraphicsProxyWidget::setWidget` 给内嵌控件设置
+   `Qt::WA_DontShowOnScreen`（qgraphicsproxywidget.cpp:638）——下拉框的
+   `window()`（`_NodeGroupBox`）带此属性 → `boundToScreen == false` →
+   Qt 跳过弹出列表的屏幕钳制（qcombobox.cpp:2924, 3032-3037）。
+
+于是选中第 N 项时列表以 `(N−1)×行高` 悬在控件上方；节点在屏幕中部时列表整体
+仍在屏幕内、窗口管理器不干预，视觉上完全脱离节点；节点贴近屏幕顶边时列表
+出屏，Windows 才会把它拉回（掩盖问题，属假象）。
+
+**为什么示例节点不飞**：示例用 Windows 原生样式（`windows11`），
+`SH_ComboBox_Popup = False` → 走常规下拉分支：列表出现在下拉框**下方**并
+滚动到当前项（qcombobox.cpp:3038 `moveTopLeft(below)`、3124 `EnsureVisible`），
+与项数无关。**示例与应用的差异 = 样式差异，不是项数。**
+
+**修复**：`node_base.StudioComboBox(QComboBox)` 在 `showPopup` 后把弹出列表
+整体移动到下拉框**下沿**（常规下拉位置），再钳制回
+`screenAt(下拉框中心).availableGeometry()`（超高截高、越界拉回；截高后滚动到
+当前项）。列表高度/渲染保持 Fusion popup 分支原样（全部项可见）。
+`make_parameter_widget` 的 choice 分支统一使用 `StudioComboBox`。
+
+> 不采用「QProxyStyle 把 SH_ComboBox_Popup 报告为 False」的方案：`QProxyStyle`
+> 构造器会接管基样式所有权（`style->setParent(proxy)`，qproxystyle.cpp:96），
+> 传入应用样式会把应用样式改挂到代理名下、退出时双重释放（实测 SMOKE_OK 后
+> 崩溃 0xC0000409）；且应用有样式表时 `QWidget::setStyle` 还会再包一层
+> QStyleSheetStyle（qwidget.cpp:2682），生命周期更复杂。手动移位最简且无
+> 所有权风险。
+
+真实平台 A/B 实测（`_min_test/popup_compare_real.py`，屏幕中央）：修复前裸
+QComboBox 列表顶部在控件上方 379 px；修复后列表顶部 = 控件底部（贴合）。
+回归：`_min_test/popup_verify_real.py`（真实平台）+ `popup_verify_fix.py`
+（offscreen，检查「贴合」而非仅「在屏内」）。
+
+**NodeComboBox 同样受影响**：NodeGraphQt 的 `NodeComboBox` 是同一机制
+（QGraphicsProxyWidget + 裸 QComboBox），在 Fusion 主题下选中靠后项同样会飞；
+示例没触发只是因为它没走 Fusion。若要用 NodeComboBox，套同样的
+`QProxyStyle` + `showPopup` 钳制子类即可。
+
+> 第一版修复曾只做「钳制回屏幕」，offscreen 验证只检查了「列表在屏幕内」而未
+> 检查「贴合下拉框」，故误判成功——节点在屏幕中部时列表本来就在屏内，
+> 钳制不动它，问题依旧。本次验证以「列表顶部 ≈ 控件底部」为准。
+
 ## 已知边界
 
 - NodeGraphQt 的 `PropertyChangedCmd` 对非自定义属性 `name` 不触发 `draw_node`，
