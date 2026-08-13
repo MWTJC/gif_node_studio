@@ -115,6 +115,49 @@ class GifInputNode(InputNode):
         )
 
 
+class BlankSequenceNode(StudioNode):
+    """空白序列：无输入 → 输出不透明纯白序列（用户定义分辨率与帧数）。
+
+    供「序列相加」「分辨率统一」等多输入节点作对齐基准/背景；配合
+    「分辨率统一」的最近邻缩放可实现像素画风倍数放大（见 ADR-0069）。
+    """
+
+    NODE_NAME = "空白序列"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "blank_sequence", self.NODE_NAME, NodeCategory.INPUT,
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    # 注意：参数名不能叫 width/height——NodeGraphQt 模型保留
+                    # 这两个属性名（model.py 默认属性表），会抛 NodePropertyError。
+                    P("img_width", "宽度", "int", 256, 1, 10000, widget="spin"),
+                    P("img_height", "高度", "int", 256, 1, 10000, widget="spin"),
+                    P("frames", "帧数", "int", 6, 1, 100000, widget="spin"),
+                ),
+            ),
+            help=(
+                "无输入\n"
+                "生成纯白不透明图片序列，可定义分辨率（宽×高）与帧数（均为整数）；\n"
+                "供「序列相加」「分辨率统一」等多输入节点作对齐基准/背景。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与格式化节点一致：可拖动滑条逐帧预览序列图片。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.blank_sequence(
+            width=int(params["img_width"]),
+            height=int(params["img_height"]),
+            frames=int(params["frames"]),
+        )
+
+
 class ManifestNode(StudioNode):
     """清单族基类：只拥有共享的输入校验。"""
 
@@ -489,6 +532,81 @@ class InvertNode(SequenceNode):
         return backend.invert_sequence(cls.sequence(inputs))
 
 
+class RotateNode(SequenceNode):
+    """旋转：输入序列 → 输出序列，按角度旋转每帧，空隙用全透明像素填充。"""
+
+    NODE_NAME = "旋转"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "rotate", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    P("angle", "角度", "float", 0.0, -180, 180),
+                    # 勾上则裁剪成品：画布按纯数学公式（图片尺寸 × 旋转角度）
+                    # 扩大到内容的最小轴对齐外接矩形，不读取像素（原图自带
+                    # 透明信息原样保留）；默认不勾选——无裁剪行为，画布保持
+                    # 输入尺寸，旋转造成的空隙用全透明像素填充。
+                    P("crop", "裁剪成品", "bool", False),
+                ),
+            ),
+            help=(
+                "输入图片序列\n"
+                "按角度旋转每一帧（滑条 -180°..+180°，逆时针）；\n"
+                "「裁剪成品」勾选后画布按数学公式扩大到内容外接矩形"
+                "（不读取像素，原图透明信息保留），默认不勾选（无裁剪行为，画布保持原尺寸）；\n"
+                "旋转造成的空隙用全透明像素填充。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与其它一般处理节点一致：可拖动滑条逐帧预览序列图片。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.rotate_sequence(
+            cls.sequence(inputs),
+            angle=float(params["angle"]),
+            crop=bool(params["crop"]),
+        )
+
+
+class AspectRatioNode(SequenceNode):
+    """纵横比挤压：输入序列 → 输出序列，按因子非等比缩放帧宽控制纵横比。"""
+
+    NODE_NAME = "纵横比挤压"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "aspect_squeeze", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(P("factor", "挤压程度", "float", 1.0, 0.2, 5.0),),
+            ),
+            help=(
+                "输入图片序列\n"
+                "按因子非等比缩放帧宽（高度不变）控制纵横比：\n"
+                "1.0 = 不变；小于 1 横向压扁（更窄），大于 1 横向拉宽（更扁）。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与其它一般处理节点一致：可拖动滑条逐帧预览序列图片。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.squeeze_aspect_sequence(
+            cls.sequence(inputs), factor=float(params["factor"])
+        )
+
+
 class PingPongNode(SequenceNode):
     NODE_NAME = "序列倒带"
 
@@ -844,7 +962,7 @@ class ChannelSplitNode(SequenceNode):
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
-                "channel_split", self.NODE_NAME, NodeCategory.PROCESS,
+                "channel_split", self.NODE_NAME, NodeCategory.CHANNEL,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(
                     PortDefinition("R", PortType.SEQUENCE, show_name=True),
@@ -882,7 +1000,7 @@ class ChannelMergeNode(SequenceNode):
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
-                "channel_merge", self.NODE_NAME, NodeCategory.PROCESS,
+                "channel_merge", self.NODE_NAME, NodeCategory.CHANNEL,
                 inputs=(
                     PortDefinition("R", PortType.SEQUENCE, show_name=True),
                     PortDefinition("G", PortType.SEQUENCE, show_name=True),
@@ -922,7 +1040,7 @@ class AlphaSplitNode(SequenceNode):
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
-                "alpha_split", self.NODE_NAME, NodeCategory.PROCESS,
+                "alpha_split", self.NODE_NAME, NodeCategory.CHANNEL,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("透明度通道", PortType.SEQUENCE),),
             ),
@@ -950,7 +1068,7 @@ class AlphaMergeNode(SequenceNode):
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
-                "alpha_merge", self.NODE_NAME, NodeCategory.PROCESS,
+                "alpha_merge", self.NODE_NAME, NodeCategory.CHANNEL,
                 inputs=(
                     PortDefinition("RGB序列", PortType.SEQUENCE, show_name=True),
                     PortDefinition("透明度通道", PortType.SEQUENCE, show_name=True),
@@ -1110,6 +1228,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     VideoInputNode,
     ImageSequenceInputNode,
     GifInputNode,
+    BlankSequenceNode,
     TimeTrimNode,
     FrameTrimNode,
     CropNode,
@@ -1122,6 +1241,8 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     GrayscaleNode,
     ContrastNode,
     InvertNode,
+    RotateNode,
+    AspectRatioNode,
     PingPongNode,
     SequenceAddNode,
     SequenceTrimNode,
