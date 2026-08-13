@@ -13,10 +13,11 @@ from PySide6.QtWidgets import QMenuBar, QSpacerItem
 import qtawesome as qta
 from .actions import ACTIONS, GRAPH_MENU, MENUBAR, NODE_MENU, SEP, TOOLBAR
 from .backend import MediaBackend
+from .backdrop import BACKDROP_DEFINITION, BACKDROP_HELP, EditableBackdropNode
 from .domain import AnalysisResult, MediaKind, MediaManifest, MultiOutput, SequenceArtifact
 from .logging_setup import add_faulthandler_observer, heartbeat, setup_logging
 from .media_info import describe_output, display_metadata, format_bytes
-from .node_base import NodeDefinition, ParameterPanel, PortType, SliderSpinBox, StudioNode
+from .node_base import ParameterPanel, PortType, SliderSpinBox, StudioNode
 from .nodes import NODE_CLASSES, NodeCategory, node_class_by_kind, node_definitions, node_help_by_kind
 from .settings_manager import (
     SettingsDialog,
@@ -36,18 +37,8 @@ from .async_worker import AsyncExecutionWorker, TimedResult
 PNG_EXPORT_DEFAULT_PREFIX = "sequence_"
 
 # 背景框（NodeGraphQt BackdropNode）：不是 StudioNode，不进 NODE_CLASSES/执行链，
-# 仅作为画布分组框存在。创建时若已有选中节点则自动覆盖其范围；双击任意位置可重命名。
-BACKDROP_TYPE = f"{BackdropNode.__identifier__}.{BackdropNode.__name__}"
-BACKDROP_DEFINITION = NodeDefinition(
-    kind="backdrop",
-    title="背景框",
-    category=NodeCategory.BACKDROP,
-)
-BACKDROP_HELP = (
-    "在画布上放置一个可缩放、可命名的背景框（分组框），用于把若干节点框在一起便于阅读。"
-    "创建时若已有节点处于选中状态，背景框尺寸自动覆盖选中节点范围；"
-    "双击背景框可重命名标题；右下角拖拽手柄可调整大小，双击该手柄自动贴合内部节点。"
-)
+# 仅作为画布分组框存在。定义、说明与实现全部收归 backdrop 模块（标题栏双击
+# 就地重命名，无弹窗路径）；此处仅导入其定义供节点库按钮与 create_backdrop 使用。
 
 
 # ---------------------------------------------------------------------------
@@ -263,6 +254,14 @@ class MainWindow(QtWidgets.QMainWindow):
         # 上下文菜单（Graph/Nodes/Pipes）由代码构建，不再读取 hotkeys.json。
         self._build_graph_context_menu()
 
+        # 背景框：用支持标题就地重命名的 EditableBackdropNode 替换 NodeGraphQt 的
+        # 内建注册（类型字符串不变，见 backdrop 模块 docstring——旧存档反序列化
+        # 同样得到就地重命名能力）。内建注册在 NodeGraph.__init__ 时写入工厂，
+        # 公共 API 无「按类型替换」能力（重复注册会抛错），故先清空工厂再整体
+        # 注册（内建仅注册了 BackdropNode，无其他内置节点，清空无副作用）。
+        factory = self.graph.node_factory
+        factory.clear_registered_nodes()
+        self.graph.register_node(EditableBackdropNode, alias="Backdrop")
         self.graph.register_nodes(NODE_CLASSES)
         self.setCentralWidget(self.graph.widget)
         self.help = HelpWidget()
@@ -285,10 +284,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.graph.node_created.connect(self._on_node_created)
         self.graph.node_selected.connect(self._on_selected)
         self.graph.node_selection_changed.connect(self._on_selection_changed)
-        self.graph.node_double_clicked.connect(self._on_node_double_clicked)
         self.graph.nodes_deleted.connect(self._on_nodes_deleted)
         self.graph.port_connected.connect(self._on_port_connected)
         self.graph.port_disconnected.connect(self._on_connection_changed)
+        self.graph.property_changed.connect(self._on_property_changed)
         self.worker.succeeded.connect(self._run_succeeded)
         self.worker.failed.connect(self._run_failed)
         self.worker.cancelled.connect(self._run_cancelled)
@@ -610,7 +609,8 @@ class MainWindow(QtWidgets.QMainWindow):
         graph.fit_to_selection()
 
     def _ctx_rename_backdrop(self, graph, node):
-        self._on_node_double_clicked(node)
+        # 右键菜单「重命名背景框」：触发标题就地编辑（与双击标题栏同机制，无弹窗）。
+        node.view.begin_title_edit()
 
     # --- 画布菜单命令实现（graph 级，func(graph)） ---
 
@@ -708,18 +708,21 @@ class MainWindow(QtWidgets.QMainWindow):
         return node
 
     def create_backdrop(self):
-        """创建背景框（NodeGraphQt BackdropNode，分组框，不参与执行链）。
+        """创建背景框（EditableBackdropNode，分组框，不参与执行链）。
 
         - 若当前有节点处于选中状态：新背景框尺寸覆盖选中节点的范围（含 40px 边距）；
         - 否则：在画布中央创建默认尺寸背景框。
         尺寸/位置以 push_undo=False 写入，视为“创建”的一部分——第一次撤销即删除
         背景框（与 create_node 对 pos 的处理一致，避免撤销只把框移回原位）。
+
+        节点类型字符串由 EditableBackdropNode.type_ 派生（与内建 BackdropNode
+        相同的 "nodeGraphQt.nodes.BackdropNode"，见 backdrop 模块 docstring）。
         """
         if self.worker.busy:
             self.statusBar().showMessage("节点运行中，暂不能创建背景框")
             return
         selected = [n for n in self.graph.selected_nodes() if not isinstance(n, BackdropNode)]
-        node = self.graph.create_node(BACKDROP_TYPE, name=BACKDROP_DEFINITION.title)
+        node = self.graph.create_node(EditableBackdropNode.type_, name=BACKDROP_DEFINITION.title)
         if selected:
             # 覆盖选中节点的范围（BackdropNodeItem.calc_backdrop_size：节点外扩 40px）。
             size = node.view.calc_backdrop_size([n.view for n in selected])
@@ -740,35 +743,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self.statusBar().showMessage(message)
         return node
 
-    def _on_node_double_clicked(self, node):
-        """双击背景框 → 弹框重命名标题；普通节点标题双击仍走 NodeGraphQt 内建的内联编辑。"""
-        if not isinstance(node, BackdropNode):
-            return
-        new_name, ok = QtWidgets.QInputDialog.getText(
-            self, "重命名背景框", "名称：", text=node.name()
-        )
-        if ok:
-            self.rename_backdrop(node, new_name)
-
-    def rename_backdrop(self, node: BackdropNode, new_name: str) -> bool:
-        """把背景框重命名为 new_name；空名或名称未变更时返回 False。"""
-        name = (new_name or "").strip()
-        if not name:
-            self.statusBar().showMessage("背景框名称不能为空")
-            return False
-        if name == node.name():
-            return False
-        # set_name → set_property('name')：name 是标准属性，库不会触发 view 重绘，
-        # 手动 update() 让标题栏立即显示新名称（backdrop 的 draw_node() 是空操作）。
-        node.set_name(name)
-        node.view.update()
-        self._session_dirty = True
-        self.statusBar().showMessage(f"背景框已重命名：{name}")
-        return True
-
     def _on_node_created(self, node):
         self._bind_node(node)
         self._session_dirty = True
+
+    def _on_property_changed(self, node, name, value):
+        """任何节点的 name 属性变更都视为方案变更。
+
+        标题就地编辑（普通节点与背景框的 NodeTextItem）经
+        ``viewer.node_name_changed → graph._on_node_name_changed → set_name``
+        提交，不经过应用的 rename 方法，需要在这里标记未保存（重命名入口
+        只有就地编辑这一种，弹框路径已删除）。
+        """
+        if name == "name":
+            self._session_dirty = True
 
     def _bind_node(self, node):
         """Attach application callbacks to both new and deserialized nodes."""
