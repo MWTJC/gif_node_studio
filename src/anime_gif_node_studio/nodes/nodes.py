@@ -30,7 +30,14 @@ from .node_base import (
     PortType,
     StudioNode,
 )
-from ..core.options import COLOR_REDUCE_ALGORITHM, DITHER, RESAMPLE, SCALE_STRATEGY
+from ..core.options import (
+    COLOR_REDUCE_ALGORITHM,
+    CROP_ASPECT,
+    DITHER,
+    LENGTH_ALIGN_METHOD,
+    RESAMPLE,
+    SCALE_STRATEGY,
+)
 from ..media.sequence import discover_numbered_sequence
 
 
@@ -223,6 +230,7 @@ class CropNode(ManifestNode):
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
+                    P("aspect", "纵横比", options=CROP_ASPECT),
                     P("left", "左 %", "float", 0.0, 0, 99),
                     P("top", "上 %", "float", 0.0, 0, 99),
                     P("right", "右 %", "float", 100.0, 1, 100),
@@ -232,6 +240,8 @@ class CropNode(ManifestNode):
             help=(
                 "输入格式化清单\n"
                 "鼠标拖动裁剪视频画面\n"
+                "纵横比下拉选择锁定裁剪框比例（自由/1:1/4:3/3:2/16:9/21:9/9:16），"
+                "锁定时拖动四条边与四角始终维持该比例\n"
                 "输出格式化清单。"
             ),
         )
@@ -637,7 +647,7 @@ class ResolutionAlignNode(SequenceNode):
 
 
 class LengthAlignNode(SequenceNode):
-    """序列长度统一：输入序列A/序列B，按 A 的长度从 0 帧截取 B（B 不够截则报错）。"""
+    """序列长度统一：输入序列A/序列B，按 A 的长度统一 B 的帧数（延长方式可选）。"""
 
     NODE_NAME = "序列长度统一"
 
@@ -650,11 +660,15 @@ class LengthAlignNode(SequenceNode):
                     PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
                 ),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(P("method", "方式", options=LENGTH_ALIGN_METHOD),),
             ),
             help=(
                 "输入图片序列A、序列B\n"
-                "按 A 序列的长度统一 B：B 短于 A 时把 B 的帧循环复制延长到 A 的长度\n"
-                "（如 B=[f0,f1,f2]、A 长 5 → [f0,f1,f2,f0,f1]）；B 长于 A 时保留前 len(A) 帧。\n"
+                "按 A 序列的长度统一 B：B 短于 A 时按所选方式延长到 A 的长度\n"
+                "方式一 循环复制：按原序列周期重复（如 B=[f0,f1,f2]、A 长 5 → [f0,f1,f2,f0,f1]）；\n"
+                "方式二 均匀采样：重复帧尽量均匀分布（整数倍时每帧均等复制，如 B=[f0,f1,f2,f3]、"
+                "A 长 8 → [f0,f0,f1,f1,f2,f2,f3,f3]；非整数倍时均匀插入，如 A 长 6 → [f0,f1,f1,f2,f3,f3]）；\n"
+                "B 长于 A 时两种方式均保留前 len(A) 帧。\n"
                 "输出图片序列"
             ),
         )
@@ -670,7 +684,11 @@ class LengthAlignNode(SequenceNode):
         a, b = inputs[0], inputs[1]
         if not isinstance(a, SequenceArtifact) or not isinstance(b, SequenceArtifact):
             raise ValueError("序列长度统一的两个输入都必须是图片序列")
-        return backend.align_length(a, b)
+        return backend.align_length(
+            a,
+            b,
+            method=LENGTH_ALIGN_METHOD.key_of(params["method"]),
+        )
 
 
 class GifExportNode(SequenceNode):

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from abc import ABC, abstractmethod
 from copy import deepcopy
 from dataclasses import dataclass
@@ -179,6 +180,10 @@ class CropOverlayWidget(QtWidgets.QWidget):
       「只缩小」的预览约定不同——裁剪交互需要尽量大的可拖拽区域；
     - 交互：拖动四条边/四个角调整裁剪区；在框内拖动整体平移；框外压暗即
       「被裁掉的部分」，结果由上层缩略图实时展示；
+    - 纵横比锁定：``set_aspect_ratio()`` 传入宽/高比值（None = 自由）后，
+      拖边/拖角/平移均维持该比例（角跟随鼠标主方向、边按比例推导、
+      越界时按比例收缩并整体平移回界内），切换比例时当前框保持中心与面积
+      重投影到新比例；
     - 信号：拖拽期间实时发 ``values_changed``（归一化字典）；手势开始/结束
       发 ``gesture_begin`` / ``gesture_end``，供上层把整个手势折叠为一条
       撤销记录（见 ``MainWindow._param_gesture_*``）。
@@ -203,6 +208,8 @@ class CropOverlayWidget(QtWidgets.QWidget):
         self._active: str | None = None          # 当前拖拽目标（边/角/move）
         self._press_norm: tuple[float, float] | None = None
         self._press_values: dict[str, float] | None = None
+        self._aspect_ratio: float | None = None  # 锁定纵横比（宽/高）；None = 自由
+        self._aspect_label: str | None = None    # 纵横比显示文本（如 "16:9"），None 时按数值生成
 
     # ------------------------------------------------------------------
     # 坐标映射（纯函数，便于无 Qt 事件测试）
@@ -269,7 +276,205 @@ class CropOverlayWidget(QtWidgets.QWidget):
         else:
             pixmap = QtGui.QPixmap(str(path))
             self._pixmap = pixmap if not pixmap.isNull() else None
+        # 换图后归一化空间的目标宽高比换算变化（r_norm = aspect × h/w）：
+        # 纵横比锁定时把当前框重投影，保证像素空间的裁剪比例不随源图尺寸漂移。
+        if self._aspect_ratio is not None and self._pixmap is not None:
+            self._values = self._project_to_aspect(self._values)
         self.update()
+
+    # ------------------------------------------------------------------
+    # 纵横比锁定
+    # ------------------------------------------------------------------
+
+    def set_aspect_ratio(self, ratio: float | None, label: str | None = None) -> None:
+        """设置裁剪框纵横比锁定（``ratio`` = 宽/高 比值，None 解除锁定）。
+
+        - 传入 ``label`` 作为裁剪框内角标的显示文本（如 "16:9"）；
+        - 锁定时把当前裁剪框按「保持中心与面积」重投影到目标比例，
+          未锁定（自由）时保持原框不动。
+        """
+        ratio = None if ratio is None else float(ratio)
+        if ratio == self._aspect_ratio and label == self._aspect_label:
+            return
+        self._aspect_ratio = ratio
+        self._aspect_label = label
+        if ratio is not None:
+            self._values = self._project_to_aspect(self._values)
+        self.update()
+
+    def aspect_ratio(self) -> float | None:
+        """当前锁定纵横比（None = 自由）。"""
+        return self._aspect_ratio
+
+    def _aspect_norm(self) -> float | None:
+        """归一化空间的目标宽高比（把像素比例换算到 0~1 坐标）。
+
+        像素宽高比 = (w_norm·img_w) / (h_norm·img_h) = (w_norm/h_norm)·(img_w/img_h)，
+        令其等于锁定比例 → w_norm/h_norm = ratio·img_h/img_w。
+        """
+        if self._aspect_ratio is None:
+            return None
+        size = self._image_size()
+        if size.isEmpty() or size.width() <= 0:
+            return None
+        return self._aspect_ratio * size.height() / size.width()
+
+    def _project_to_aspect(self, values: dict) -> dict:
+        """把裁剪框重投影到当前锁定纵横比（保持中心与面积；钳制边界与最小跨度）。
+
+        无锁定（自由）时退化为普通钳制（``_clamped_values``）。
+        """
+        r = self._aspect_norm()
+        if r is None:
+            return self._clamped_values(values)
+        min_w, min_h = self._min_span()
+        area = max(
+            (values["right"] - values["left"]) * (values["bottom"] - values["top"]),
+            min_w * min_h,
+        )
+        # 目标尺寸：w·h = area 且 w = r·h；同时满足两个方向的最小跨度与 0~1 边界。
+        w = math.sqrt(area * r)
+        h = w / r
+        max_w = min(1.0, r)  # w ≤ 1 且 h = w/r ≤ 1
+        if w > max_w:
+            w = max_w
+            h = w / r
+        if w < min_w or h < min_h:
+            w = max(min_w, min_h * r)
+            h = w / r
+        cx = (values["left"] + values["right"]) / 2.0
+        cy = (values["top"] + values["bottom"]) / 2.0
+        min_cx, max_cx = w / 2.0, 1.0 - w / 2.0
+        min_cy, max_cy = h / 2.0, 1.0 - h / 2.0
+        if min_cx > max_cx:  # 防御：理论不可达（w 接近 1 时）
+            min_cx = max_cx = 0.5
+        if min_cy > max_cy:
+            min_cy = max_cy = 0.5
+        cx = max(min_cx, min(max_cx, cx))
+        cy = max(min_cy, min(max_cy, cy))
+        return {
+            "left": cx - w / 2.0,
+            "top": cy - h / 2.0,
+            "right": cx + w / 2.0,
+            "bottom": cy + h / 2.0,
+        }
+
+    @staticmethod
+    def _aspect_step(
+        values: dict, active: str, nx: float, ny: float, r: float, min_w: float, min_h: float,
+        press_norm: tuple[float, float] | None = None,
+    ) -> dict:
+        """纵横比锁定下的一次拖拽步进（纯函数，便于无 Qt 事件测试）。
+
+        - move：平移（尺寸不变，比例自然保持），位移 = 鼠标相对按下点的偏移；
+        - 边：对边锚定，尺寸按比例推导；越界时按比例收缩并整体平移回界内；
+        - 角：以对角为锚点，框始终包住鼠标（w = max(|dx|, |dy|·r)），
+          越界时整体平移回界内（尺寸不变，比例保持）。
+        """
+        if active == "move":
+            span_w = values["right"] - values["left"]
+            span_h = values["bottom"] - values["top"]
+            press_x, press_y = press_norm if press_norm is not None else (values["left"], values["top"])
+            dx = nx - press_x
+            dy = ny - press_y
+            left = max(0.0, min(1.0 - span_w, values["left"] + dx))
+            top = max(0.0, min(1.0 - span_h, values["top"] + dy))
+            return {"left": left, "top": top, "right": left + span_w, "bottom": top + span_h}
+
+        if active in ("left", "right"):
+            h = values["bottom"] - values["top"]
+            w = h * r
+            max_w = min(1.0, r)  # 收缩上限：w ≤ 1 且 h = w/r ≤ 1
+            if active == "left":
+                w = min(w, max_w, values["right"])  # left ≥ 0
+                left = values["right"] - w
+                right = values["right"]
+            else:
+                w = min(w, max_w, 1.0 - values["left"])
+                left = values["left"]
+                right = left + w
+            h = w / r  # 宽度受限时高度同步收缩（比例保持）
+            cy = (values["top"] + values["bottom"]) / 2.0
+            top = cy - h / 2.0
+            bottom = cy + h / 2.0
+            if top < 0.0:
+                bottom -= top
+                top = 0.0
+            if bottom > 1.0:
+                top -= bottom - 1.0
+                bottom = 1.0
+            return {"left": left, "top": top, "right": right, "bottom": bottom}
+
+        if active in ("top", "bottom"):
+            w = values["right"] - values["left"]
+            h = w / r
+            max_h = min(1.0, 1.0 / r)  # 收缩上限：h ≤ 1 且 w = h·r ≤ 1
+            if active == "top":
+                h = min(h, max_h, values["bottom"])  # top ≥ 0
+                top = values["bottom"] - h
+                bottom = values["bottom"]
+            else:
+                h = min(h, max_h, 1.0 - values["top"])
+                top = values["top"]
+                bottom = top + h
+            w = h * r  # 高度受限时宽度同步收缩（比例保持）
+            cx = (values["left"] + values["right"]) / 2.0
+            left = cx - w / 2.0
+            right = cx + w / 2.0
+            if left < 0.0:
+                right -= left
+                left = 0.0
+            if right > 1.0:
+                left -= right - 1.0
+                right = 1.0
+            return {"left": left, "top": top, "right": right, "bottom": bottom}
+
+        # 角：锚定对角，框包住鼠标（保持比例）
+        anchor_x = values["right"] if active in ("tl", "bl") else values["left"]
+        anchor_y = values["bottom"] if active in ("tl", "tr") else values["top"]
+        dx = nx - anchor_x
+        dy = ny - anchor_y
+        max_w = min(1.0, r)
+        w = min(max(abs(dx), abs(dy) * r), max_w)
+        h = w / r
+        if active in ("tl", "tr"):
+            top = anchor_y - h
+            bottom = anchor_y
+        else:
+            top = anchor_y
+            bottom = anchor_y + h
+        if active in ("tl", "bl"):
+            left = anchor_x - w
+            right = anchor_x
+        else:
+            left = anchor_x
+            right = anchor_x + w
+        # 越界时整体平移回界内（尺寸与比例不变；被 clamp 的边精确置 0/1，
+        # 避免浮点误差残留微负值）
+        if left < 0.0:
+            shift = -left
+            left = 0.0
+            right += shift
+        elif right > 1.0:
+            shift = right - 1.0
+            left -= shift
+            right = 1.0
+        if top < 0.0:
+            shift = -top
+            top = 0.0
+            bottom += shift
+        elif bottom > 1.0:
+            shift = bottom - 1.0
+            top -= shift
+            bottom = 1.0
+        # 最终数值清洗：平移修正可能让对侧边残留微负/微越界（浮点误差），
+        # 统一钳制到精确边界（误差 ~1e-16，不改变比例）。
+        return {
+            "left": max(0.0, left),
+            "top": max(0.0, top),
+            "right": min(1.0, right),
+            "bottom": min(1.0, bottom),
+        }
 
     def source_pixmap(self) -> QtGui.QPixmap | None:
         return self._pixmap
@@ -350,20 +555,23 @@ class CropOverlayWidget(QtWidgets.QWidget):
             return "move"
         return None
 
-    def _apply_gesture(self, pos: QtCore.QPointF) -> None:
-        """按当前拖拽目标更新归一化值；变化时发 values_changed。"""
-        fitted = self.fitted_rect(self.size(), self._image_size())
-        if fitted.isEmpty() or self._press_values is None or self._press_norm is None:
-            return
-        nx, ny = self.widget_to_normalized(pos, fitted)
-        min_w, min_h = self._min_span()
-        values = dict(self._press_values)
-        active = self._active
+    @staticmethod
+    def _free_step(
+        values: dict, active: str, nx: float, ny: float, min_w: float, min_h: float,
+        press_norm: tuple[float, float] | None = None,
+    ) -> dict:
+        """自由（无纵横比锁定）拖拽步进（纯函数）：与旧行为一致。
+
+        不修改入参：``values`` 通常是手势首帧 ``_press_values``，若原地修改
+        会污染首帧状态，导致后续步进把偏移重复叠加（红框不跟随鼠标）。
+        """
+        values = dict(values)
         if active == "move":
             span_w = values["right"] - values["left"]
             span_h = values["bottom"] - values["top"]
-            dx = nx - self._press_norm[0]
-            dy = ny - self._press_norm[1]
+            press_x, press_y = press_norm if press_norm is not None else (values["left"], values["top"])
+            dx = nx - press_x
+            dy = ny - press_y
             left = max(0.0, min(1.0 - span_w, values["left"] + dx))
             top = max(0.0, min(1.0 - span_h, values["top"] + dy))
             values["left"], values["top"] = left, top
@@ -388,7 +596,24 @@ class CropOverlayWidget(QtWidgets.QWidget):
             else:
                 values["bottom"] = max(values["top"] + min_h, min(1.0, ny))
         else:
+            return values
+        return values
+
+    def _apply_gesture(self, pos: QtCore.QPointF) -> None:
+        """按当前拖拽目标更新归一化值；变化时发 values_changed。"""
+        fitted = self.fitted_rect(self.size(), self._image_size())
+        if fitted.isEmpty() or self._press_values is None or self._press_norm is None:
             return
+        nx, ny = self.widget_to_normalized(pos, fitted)
+        min_w, min_h = self._min_span()
+        r = self._aspect_norm()
+        if r is None:
+            values = self._free_step(self._press_values, self._active, nx, ny, min_w, min_h, self._press_norm)
+        else:
+            # 纵横比锁定：先把手势首帧投影到锁定比例（程序化设置的旧值可能
+            # 不符合比例），再按比例约束步进，保证拖拽期间比例恒成立。
+            start = self._project_to_aspect(self._press_values)
+            values = self._aspect_step(start, self._active, nx, ny, r, min_w, min_h, self._press_norm)
         if values != self._values:
             self._values = values
             self.update()
@@ -485,6 +710,18 @@ class CropOverlayWidget(QtWidgets.QWidget):
         half = self.HANDLE_SIZE / 2.0
         for cx, cy in ((left, top), (right, top), (left, bottom), (right, bottom)):
             painter.drawRect(QtCore.QRectF(cx - half, cy - half, self.HANDLE_SIZE, self.HANDLE_SIZE))
+        # 纵横比锁定角标（裁剪框内左上角小字，提示当前锁定比例）
+        if self._aspect_ratio is not None:
+            label = self._aspect_label or f"{self._aspect_ratio:.3g}"
+            painter.setPen(QtGui.QColor("#ff8a8a"))
+            font = painter.font()
+            font.setPointSizeF(max(6.0, font.pointSizeF() - 1.0))
+            painter.setFont(font)
+            painter.drawText(
+                QtCore.QRectF(left + 4.0, top + 4.0, crop_rect.width() - 8.0, 16.0),
+                QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignTop,
+                label,
+            )
 
 
 class FilePathWidget(QtWidgets.QWidget):
@@ -717,9 +954,22 @@ class ParameterPanel(QtWidgets.QWidget):
         # 默认绿幕色与设置管理器同源（settings_manager.ALPHA_BG 选项组的默认值）；
         # 绑定节点时由 MainWindow 按当前设置注入（绿幕/品红）。
         self._preview_bg_color = ALPHA_BG.default
-        # 可视化裁剪接管的参数名 = 节点定义的全部 params（声明即唯一源头，
-        # 不再维护与 CropNode 声明平行的常量表）。
-        self._crop_overlay_params = tuple(p.name for p in definition.params) if crop_overlay else ()
+        # 可视化裁剪接管的参数名：仅数值型（left/top/right/bottom）由 overlay
+        # 直接读写（面板侧为百分比、overlay 内为归一化）；choice 型参数
+        # （如「纵横比」下拉）保留为普通参数行并与 overlay 联动锁定比例。
+        # 参数名集合由**节点定义的 params 派生**（裁剪节点声明即唯一源头），
+        # 不再维护与节点声明平行的常量表（曾因 CropNode 改参数名需两处同步）。
+        self._crop_overlay_params = (
+            tuple(p.name for p in definition.params if p.kind != "choice") if crop_overlay else ()
+        )
+        # crop_overlay 模式下的纵横比参数（choice 型）：联动 overlay 锁定。
+        self._aspect_param: str | None = None
+        self._aspect_param_def: ParamDefinition | None = None
+        if crop_overlay:
+            self._aspect_param_def = next(
+                (p for p in definition.params if p.kind == "choice"), None
+            )
+            self._aspect_param = self._aspect_param_def.name if self._aspect_param_def else None
         self._frames: list[str] = []
         form = QtWidgets.QFormLayout(self)
         form.setContentsMargins(8, 8, 8, 8)
@@ -737,6 +987,11 @@ class ParameterPanel(QtWidgets.QWidget):
             self.crop_overlay.values_changed.connect(self._on_crop_overlay_changed)
             self.crop_overlay.gesture_begin.connect(self.gesture_begin)
             self.crop_overlay.gesture_end.connect(self.gesture_end)
+            # 纵横比下拉（choice 参数）变化 → 同步 overlay 锁定并重投影裁剪框。
+            if self._aspect_param is not None:
+                widget = self.widgets.get(self._aspect_param)
+                if widget is not None:
+                    widget.currentTextChanged.connect(self._on_crop_aspect_changed)
             self.result_preview = QtWidgets.QLabel("—")
             self.result_preview.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
             self.result_preview.setFixedSize(self.RESULT_PREVIEW_SIZE, self.RESULT_PREVIEW_SIZE)
@@ -912,6 +1167,16 @@ class ParameterPanel(QtWidgets.QWidget):
         return result
 
     def set_values(self, values: dict[str, Any]) -> None:
+        # 纵横比先于裁剪值生效：overlay 的投影依赖锁定状态，若先写裁剪值，
+        # 随后的 set_aspect_ratio 会把存档裁剪值重投影（违背“存档即所见”）。
+        if self._aspect_param and self._aspect_param in values:
+            label = str(values[self._aspect_param])
+            ratio = (
+                self._aspect_param_def.options.value_of(label)
+                if self._aspect_param_def is not None and self._aspect_param_def.options is not None
+                else None
+            )
+            self.crop_overlay.set_aspect_ratio(ratio, label=label)
         for name, value in values.items():
             if self._crop_overlay and name in self._crop_overlay_params:
                 continue  # 由 crop_overlay 接管（下方统一写入）
@@ -1166,6 +1431,22 @@ class ParameterPanel(QtWidgets.QWidget):
     def _on_crop_overlay_changed(self, values: dict) -> None:
         """overlay 拖拽回调：刷新缩略图与数值只读，并按面板惯例发出 changed（百分比）。"""
         self._refresh_crop_ui(values)
+        self.changed.emit(self.values())
+
+    def _on_crop_aspect_changed(self, label: str) -> None:
+        """纵横比下拉变化：锁定 overlay 并把当前裁剪框重投影到新比例。
+
+        注意：下拉框的通用连接（make_parameter_widget）已发过一次 changed，
+        当时裁剪值还是旧值；这里的第二次 changed 携带重投影后的裁剪值，
+        MainWindow 最终写入的 left/top/right/bottom 是投影后的值。
+        """
+        ratio = (
+            self._aspect_param_def.options.value_of(label)
+            if self._aspect_param_def is not None and self._aspect_param_def.options is not None
+            else None
+        )
+        self.crop_overlay.set_aspect_ratio(ratio, label=label)
+        self._refresh_crop_ui(self.crop_overlay.values())
         self.changed.emit(self.values())
 
     def _refresh_crop_ui(self, values: dict) -> None:

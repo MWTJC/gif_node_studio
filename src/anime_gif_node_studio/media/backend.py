@@ -239,6 +239,32 @@ def _wand_rgba_bytes(image) -> tuple[bytes, int, int]:
     return bytes(buffer), w, h
 
 
+def _sample_source_indices(total: int, target: int) -> list[int]:
+    """均匀采样：把 target 个输出帧分配到 total 个源帧，返回源帧索引序列。
+
+    - 目标 ≤ 源长度：取前 target 帧（截断，与循环复制方式一致）；
+    - 整数倍（target = k·total）：每帧复制 k 次（如 total=4、target=8 →
+      [0,0,1,1,2,2,3,3]，即 [abcd] → [aabbccdd]）；
+    - 非整数倍：每帧至少复制 base 次，多余 rem 帧**均匀插入**
+      （Bresenham 式误差扩散，重复帧尽量分散而非堆在开头/结尾，
+      如 total=4、target=6 → [0,1,1,2,3,3]，即 [abcd] → [abbcdd]）。
+    """
+    if target <= total:
+        return list(range(target))
+    base, rem = divmod(target, total)
+    counts = [base] * total
+    # 把 rem 个多余帧均匀插入：位置 = floor((k + 0.5) * total / rem)
+    for k in range(rem):
+        pos = (2 * k * total + total) // (2 * rem)
+        if pos >= total:
+            pos = total - 1
+        counts[pos] += 1
+    result: list[int] = []
+    for index, count in enumerate(counts):
+        result.extend([index] * count)
+    return result
+
+
 class MediaBackend:
     def __init__(
         self,
@@ -1045,14 +1071,19 @@ class MediaBackend:
             artifact.width, artifact.height, artifact.has_alpha, str(output),
         )
 
-    def align_length(self, a: SequenceArtifact, b: SequenceArtifact) -> SequenceArtifact:
+    def align_length(self, a: SequenceArtifact, b: SequenceArtifact, method: str = "loop") -> SequenceArtifact:
         """序列长度统一（序列A/序列B → 序列B）：按 A 的长度统一 B 的帧数。
 
         - 目标长度 = len(A)；
-        - B 短于 A：把 B 的帧**循环复制**延长到 A 的长度（周期重复，
-          如 B=[f0,f1,f2]、A 长 5 → [f0,f1,f2,f0,f1]）——用户实测需求，
-          不再报错；
-        - B 长于/等于 A：保留前 len(A) 帧（对齐 0 帧截取）；
+        - ``method``：B 短于 A 时的延长方式——
+          - ``"loop"``（循环复制）：把 B 的帧**循环复制**延长到 A 的长度
+            （周期重复，如 B=[f0,f1,f2]、A 长 5 → [f0,f1,f2,f0,f1]）——
+            用户实测需求，不再报错；
+          - ``"sample"``（均匀采样）：重复帧**均匀分布**到整个序列
+            （整数倍时每帧均等复制，如 B=[f0,f1,f2,f3]、A 长 8 →
+            [f0,f0,f1,f1,f2,f2,f3,f3]；非整数倍时均匀插入，如 A 长 6 →
+            [f0,f1,f1,f2,f3,f3]）；
+        - B 长于/等于 A：两种方式均保留前 len(A) 帧（对齐 0 帧截取）；
         - 分辨率不变（输出尺寸 = B 的尺寸）。供通道合并前对齐各通道长度使用。
         """
         if not a.frames:
@@ -1061,10 +1092,16 @@ class MediaBackend:
             raise ValueError("序列B为空，无法统一长度")
         target = len(a.frames)
         total = len(b.frames)
+        if method == "loop":
+            # 循环延长：短于 A 时重复帧；长于 A 时取前 target 帧。
+            selected = [b.frames[index % total] for index in range(target)]
+        elif method == "sample":
+            selected = [b.frames[index] for index in _sample_source_indices(total, target)]
+        else:
+            raise ValueError(f"未知的序列长度统一方式：{method!r}（可选：loop/sample）")
         output = self._job_dir("len_align")
         paths: list[str] = []
-        for index in range(target):
-            source = b.frames[index % total]  # 循环延长：短于 A 时重复帧；长于 A 时取前 target 帧
+        for index, source in enumerate(selected):
             target_path = output / f"frame_{index:06d}.png"
             shutil.copy2(source, target_path)
             paths.append(str(target_path))

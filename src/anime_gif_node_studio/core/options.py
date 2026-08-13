@@ -21,17 +21,23 @@ from typing import Any
 from PIL import Image
 
 
+# 「未提供传参值」哨兵：ChoiceOption 未显式传 value 时默认回落为机器键；
+# 显式传 None 的选项（如「自由」纵横比）保留 None，表示「无值」选项。
+_NONE_VALUE = object()
+
+
 @dataclass(frozen=True)
 class ChoiceOption:
     """单个下拉选项：显示标签 + 机器键 + 实际传参值。"""
 
     label: str
     key: str
-    value: Any = None
+    value: Any = _NONE_VALUE
 
     def __post_init__(self) -> None:
-        # 未显式给出传参值时，机器键即传参值（后端直接按键分支的选项）。
-        if self.value is None:
+        # 未显式给出传参值时，机器键即传参值（后端直接按键分支的选项）；
+        # 显式传 None 表示「无值」选项（value 保持 None，如纵横比「自由」）。
+        if self.value is _NONE_VALUE:
             object.__setattr__(self, "value", self.key)
 
 
@@ -166,4 +172,33 @@ DITHER = ChoiceGroup(
         ChoiceOption("杂色", "noise"),
     ),
     default="扩散",
+)
+
+# 画面裁剪节点：裁剪框纵横比锁定。传参值 = 宽/高 比值（None = 自由拖拽）。
+# 后端与 overlay 均按该值约束裁剪框（见 CropOverlayWidget 的纵横比逻辑）。
+CROP_ASPECT = ChoiceGroup(
+    "aspect",
+    (
+        ChoiceOption("自由", "free", None),
+        ChoiceOption("1:1", "1:1", 1.0),
+        ChoiceOption("4:3", "4:3", 4.0 / 3.0),
+        ChoiceOption("3:2", "3:2", 3.0 / 2.0),
+        ChoiceOption("16:9", "16:9", 16.0 / 9.0),
+        ChoiceOption("21:9", "21:9", 21.0 / 9.0),
+        ChoiceOption("9:16", "9:16", 9.0 / 16.0),
+    ),
+    default="自由",
+)
+
+# 序列长度统一节点：B 短于 A 时的延长方式。
+# - 循环复制（现行）：按原序列周期重复（B=[abc]、A 长 5 → [abcab]）；
+# - 均匀采样：按目标长度把重复帧均匀分配到各帧（整数倍时每帧均等复制，
+#   B=[abcd]、A 长 8 → [aabbccdd]；非整数倍时重复帧尽量均匀，如 → [abbcdd]）。
+LENGTH_ALIGN_METHOD = ChoiceGroup(
+    "method",
+    (
+        ChoiceOption("循环复制", "loop"),
+        ChoiceOption("均匀采样", "sample"),
+    ),
+    default="循环复制",
 )

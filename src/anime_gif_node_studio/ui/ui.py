@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import shutil
 import tempfile
 import time
@@ -695,11 +696,18 @@ class MainWindow(QtWidgets.QMainWindow):
             # color='#1e1e1e'  # fution暗黑色
         )
         bounds = node.view.boundingRect()
+        # 随机位置偏移：新节点默认都落在画布中心，连续新建会完全重叠；
+        # 以节点尺寸的比例随机错开（±10%），避免多个节点堆在一起。
+        jitter_x = random.uniform(-0.10, 0.10) * bounds.width()
+        jitter_y = random.uniform(-0.10, 0.10) * bounds.height()
         # push_undo=False：创建后居中定位不应产生撤销记录，否则第一次撤销只会
         # 把节点移回原位而不是删除刚创建的节点。
         node.set_property(
             "pos",
-            [center.x() - bounds.width() / 2, center.y() - bounds.height() / 2],
+            [
+                center.x() - bounds.width() / 2 + jitter_x,
+                center.y() - bounds.height() / 2 + jitter_y,
+            ],
             push_undo=False,
         )
         # 创建节点后无需点击节点即可在右侧面板查看其说明。
