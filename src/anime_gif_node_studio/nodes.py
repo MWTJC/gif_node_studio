@@ -231,9 +231,7 @@ class CropNode(ManifestNode):
             ),
             help=(
                 "输入格式化清单\n"
-                "在预览图上用鼠标直接拖动四条红色裁剪线（框外压暗即被裁掉部分，"
-                "右下小图实时预览裁剪结果）；也可拖动框内整体平移、四角缩放；"
-                "必须满足左<右、上<下（控件自动钳制）。\n"
+                "鼠标拖动裁剪视频画面\n"
                 "输出格式化清单。"
             ),
         )
@@ -399,7 +397,7 @@ class BinarizeNode(SequenceNode):
             ),
             help=(
                 "输入图片序列\n"
-                "转灰度后按阈值二值化：像素值 < 阈值 → 纯黑，≥ 阈值 → 纯白。\n"
+                "转灰度后按阈值二值化。\n"
                 "输出图片序列"
             ),
         )
@@ -467,8 +465,7 @@ class InvertNode(SequenceNode):
             ),
             help=(
                 "输入图片序列\n"
-                "把每帧颜色反相（RGB 各通道取 255 − 原值，如黑↔白、红↔青），\n"
-                "Alpha 保留。\n"
+                "把每帧颜色反相，Alpha 保留。\n"
                 "输出图片序列"
             ),
         )
@@ -494,8 +491,7 @@ class PingPongNode(SequenceNode):
             ),
             help=(
                 "输入图片序列\n"
-                "把序列倒序输出（倒带）；不再自行追加序列。\n"
-                "如需往复（原序列+倒带），再接「序列相加」节点把倒带结果接到原序列末尾。\n"
+                "把序列倒序输出（倒带）\n"
                 "输出图片序列"
             ),
         )
@@ -533,8 +529,6 @@ class SequenceAddNode(SequenceNode):
             help=(
                 "输入图片序列A、序列B\n"
                 "以 A 序列分辨率为基准，把 B 序列按所选缩放算法与缩放策略缩放后追加到 A 末尾。\n"
-                "缩放策略：拉伸=不保纵横比铺满画布；填充=保纵横比放大到铺满（溢出居中裁剪，保证画面填满）；\n"
-                "适合=保纵横比缩小到完整容纳（未填满区域用全透明黑 rgba(0,0,0,0) 填充，保证画面无裁剪）。\n"
                 "输出图片序列"
             ),
         )
@@ -577,7 +571,6 @@ class SequenceTrimNode(SequenceNode):
             help=(
                 "输入图片序列\n"
                 "截取 [起始帧, 结束帧) 区间（结束帧不包含）；\n"
-                "起始帧/结束帧为整数，超出序列长度或区间非法时运行报错（数值防呆）。\n"
                 "输出图片序列"
             ),
         )
@@ -619,12 +612,7 @@ class ResolutionAlignNode(SequenceNode):
             help=(
                 "输入图片序列A、序列B\n"
                 "以 A 序列分辨率为基准，把 B 序列按所选缩放算法与缩放策略缩放\n"
-                "（与「序列相加」一致）。\n"
-                "输出处理后的 B 序列（帧数不变，尺寸 = A 的尺寸）。\n"
-                "供通道合并前对齐各通道分辨率使用。\n"
-                "缩放策略：拉伸=不保纵横比铺满画布；填充=保纵横比放大到铺满（溢出居中裁剪）；\n"
-                "适合=保纵横比缩小到完整容纳（未填满区域用全透明黑填充）。\n"
-                "输出图片序列"
+                "输出处理后的 B 序列（帧数不变，尺寸 = A 的尺寸）。"
             ),
         )
 
@@ -667,8 +655,6 @@ class LengthAlignNode(SequenceNode):
                 "输入图片序列A、序列B\n"
                 "按 A 序列的长度统一 B：B 短于 A 时把 B 的帧循环复制延长到 A 的长度\n"
                 "（如 B=[f0,f1,f2]、A 长 5 → [f0,f1,f2,f0,f1]）；B 长于 A 时保留前 len(A) 帧。\n"
-                "分辨率不变（输出尺寸 = B 的尺寸）。\n"
-                "供通道合并前对齐各通道长度使用。\n"
                 "输出图片序列"
             ),
         )
@@ -713,10 +699,9 @@ class GifExportNode(SequenceNode):
             ),
             help=(
                 "输入图片序列\n合并图片序列为gif文件；\n"
-                "「帧优化」合并帧间未变化区域，「透明优化」把帧间未变化的像素置为透明；"
+                "帧优化：合并帧间未变化区域，\n透明优化：把帧间未变化的像素置为透明；"
                 "\n两项优化默认不勾选（导出未经优化的完整帧），互相独立。\n"
-                "「透明预览」勾选后预览框改用绿幕/品红色背景（颜色在「设置」中可选），"
-                "\n便于观察透明通道（纯显示选项，不触发运行）。"
+                "可导出到本地文件"
             ),
         )
 
@@ -770,18 +755,14 @@ class DitherNode(SequenceNode):
                 ),
             ),
             help=(
-                "输入图片序列\n降低颜色深度并仿色，输出图片序列。\n"
-                "对应 PS「存储为 Web 所用格式」的「减低颜色深度算法 + 仿色算法」"
-                "（「可选择 Selective」不实现）。\n"
-                "算法：可感知=octree 量化（sRGB）；随样性=Lab 感知空间量化；"
-                "受限(Web)=216 色 web-safe 固定色板；灰度/黑白=先转灰度再量化"
-                "（黑白固定 2 色）；Windows/Mac OS=映射系统色板 PNG"
-                "（data/palettes/，可替换）。\n"
-                "仿色：扩散=误差扩散；无仿色；图案=有序仿色（阈值图+均匀色阶）；"
-                "杂色=均匀加噪。\n"
-                "「图案阈值图/均匀色阶」仅在仿色算法=图案时生效；"
-                "颜色数仅对可感知/随样性/灰度生效（其余情况控件置灰，不可调整）。\n"
-                "只作用于 RGB，保留 Alpha。"
+                "输入图片序列\n降低颜色深度并仿色（仿ps但效果欠佳）"
+                "可感知=octree 量化（sRGB）；\n"
+                "随样性=Lab 感知空间量化；\n"
+                "受限(Web)=216 色 web-safe 固定色板；\n"
+                "灰度/黑白=先转灰度再量化（黑白固定 2 色）；\n"
+                "Windows/Mac OS=映射系统色板 PNG\n"
+                "只作用于 RGB，保留 Alpha。\n"
+                "输出图片序列。"
             ),
         )
 
@@ -848,18 +829,16 @@ class ChannelSplitNode(SequenceNode):
                 "channel_split", self.NODE_NAME, NodeCategory.PROCESS,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(
-                    PortDefinition("红通道", PortType.SEQUENCE, show_name=True),
-                    PortDefinition("绿通道", PortType.SEQUENCE, show_name=True),
-                    PortDefinition("蓝通道", PortType.SEQUENCE, show_name=True),
-                    PortDefinition("透明度通道", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("R", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("G", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("B", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("A", PortType.SEQUENCE, show_name=True),
                 ),
             ),
             help=(
                 "输入图片序列\n"
                 "把 RGBA 四个通道分离为四个独立序列。\n"
-                "每个通道输出为灰度图（通道值复制到三通道、不透明）：\n"
-                "透明度通道的灰度值即原 alpha 值（255=不透明，0=全透明）。\n"
-                "输出四个图片序列（红/绿/蓝/透明度通道）"
+                "输出四个图片序列"
             ),
         )
 
@@ -870,10 +849,10 @@ class ChannelSplitNode(SequenceNode):
     def execute(cls, inputs, params, backend):
         red, green, blue, alpha = backend.split_channels(cls.sequence(inputs))
         return MultiOutput({
-            "红通道": red,
-            "绿通道": green,
-            "蓝通道": blue,
-            "透明度通道": alpha,
+            "R": red,
+            "G": green,
+            "B": blue,
+            "A": alpha,
         })
 
 
@@ -887,19 +866,17 @@ class ChannelMergeNode(SequenceNode):
             definition=NodeDefinition(
                 "channel_merge", self.NODE_NAME, NodeCategory.PROCESS,
                 inputs=(
-                    PortDefinition("红通道", PortType.SEQUENCE, show_name=True),
-                    PortDefinition("绿通道", PortType.SEQUENCE, show_name=True),
-                    PortDefinition("蓝通道", PortType.SEQUENCE, show_name=True),
-                    PortDefinition("透明度通道", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("R", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("G", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("B", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("A", PortType.SEQUENCE, show_name=True),
                 ),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
             ),
             help=(
-                "输入图片序列红/绿/蓝/透明度通道\n"
-                "把四路通道序列合并为一个 RGBA 序列：每路输入取灰度值作为对应通道值\n"
-                "（与「RGBA通道分离」互逆，split→merge 往返像素级还原）。\n"
+                "输入图片序列RGBA\n"
                 "透明度通道未连接时按不透明处理（alpha=255）；\n"
-                "各通道序列长度必须一致，否则运行报错。\n"
+                "各通道序列长度必须一致。\n"
                 "输出图片序列"
             ),
         )
@@ -933,9 +910,7 @@ class AlphaSplitNode(SequenceNode):
             ),
             help=(
                 "输入图片序列\n"
-                "提取 alpha（透明度）通道为灰度序列（灰度值 = 原 alpha，R==G==B、不透明），\n"
-                "与「RGBA通道分离」的透明度通道语义一致，但只物化 1 份缓存\n"
-                "（RGBA 分离会同时物化红/绿/蓝/透明度 4 份缓存）。\n"
+                "提取 alpha（透明度）通道为灰度序列\n"
                 "输出透明度通道序列"
             ),
         )
@@ -967,9 +942,8 @@ class AlphaMergeNode(SequenceNode):
             help=(
                 "输入图片序列 RGB序列、透明度通道\n"
                 "把 RGB 序列的彩色通道与透明度通道的灰度值合并为 RGBA 序列\n"
-                "（与「A通道分离」互逆：split→merge 可像素级还原）。\n"
                 "透明度通道未连接时按不透明处理（alpha=255）；\n"
-                "长度/帧尺寸不一致时运行报错。\n"
+                "长度/帧尺寸须一致。\n"
                 "输出图片序列"
             ),
         )
@@ -1034,9 +1008,7 @@ class ResolutionViewNode(StudioNode):
             help=(
                 "输入图片序列/格式化清单\n"
                 "完全按素材原始像素尺寸 1:1 显示，不缩放、不裁剪。\n"
-                "序列输入可拖动滑条逐帧查看全部帧（GIF 清单直接播放动画，视频清单仅显示首帧）。\n"
-                "勾选「透明背景」后预览框改用绿幕/品红色背景（颜色在「设置」中可选，默认绿幕色），\n"
-                "便于观察序列的透明通道（透明像素直接透出背景色）。"
+                "便于观察序列的透明通道。"
             ),
         )
 
