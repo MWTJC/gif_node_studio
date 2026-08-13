@@ -1189,46 +1189,6 @@ class MediaBackend:
         paths = self._parallel_pil_export(total, output, "反相", process)
         return SequenceArtifact(paths, artifact.width, artifact.height, artifact.has_alpha, str(output))
 
-    def rotate_sequence(
-        self,
-        artifact: SequenceArtifact,
-        angle: float,
-        crop: bool = False,
-    ) -> SequenceArtifact:
-        """旋转（序列 → 序列）：按角度旋转每一帧，空隙用全透明像素填充。
-
-        ``angle`` 为旋转角度（度，逆时针；滑条 -180..180），0 = 不变；
-        ``crop``（裁剪成品）：
-        - ``False``（默认，**无裁剪行为**）：画布保持输入尺寸，旋转后内容
-          居中，四角空隙用全透明像素 rgba(0,0,0,0) 填充（内容超出画布的
-          部分被切，PS 自由旋转式）；
-        - ``True``（裁剪成品）：旋转后画布扩大到内容的最小轴对齐外接矩形，
-          输出尺寸由**纯数学公式**（图片尺寸 × 旋转角度）确定，**不读取像素**：
-          out_w = ceil(|W·cosθ| + |H·sinθ|)、out_h = ceil(|W·sinθ| + |H·cosθ|)
-          （即 ``Image.rotate(expand=True)`` 的画布语义）。内容完整、四角空隙
-          全透明填充；原图自带透明信息（半透明边缘/透明边距）原样保留，
-          不会被误裁。
-        重采样 BICUBIC（与 PS 旋转同级的平滑插值）。
-        """
-        output = self._job_dir("rotate")
-        total = len(artifact.frames)
-        angle = float(angle) % 360.0
-
-        def process(index: int) -> Image.Image:
-            with Image.open(artifact.frames[index]) as image:
-                rgba = image.convert("RGBA")
-            return rgba.rotate(
-                angle,
-                resample=Image.Resampling.BICUBIC,
-                expand=crop,
-                fillcolor=(0, 0, 0, 0),
-            )
-
-        paths = self._parallel_pil_export(total, output, "旋转", process)
-        with Image.open(paths[0]) as image:
-            width, height = image.size
-        return SequenceArtifact(paths, width, height, True, str(output))
-
     def squeeze_aspect_sequence(self, artifact: SequenceArtifact, factor: float) -> SequenceArtifact:
         """纵横比挤压（序列 → 序列）：按因子非等比缩放帧宽，高度不变。
 

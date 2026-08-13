@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -533,7 +534,14 @@ class InvertNode(SequenceNode):
 
 
 class RotateNode(SequenceNode):
-    """旋转：输入序列 → 输出序列，按角度旋转每帧，空隙用全透明像素填充。"""
+    """旋转：输入序列 → 输出序列，按角度旋转每帧，空隙用全透明像素填充。
+
+    边界策略：
+    - 不勾选「内接最大矩形裁剪」（默认）：按最小外接矩形确定画布，
+      旋转造成的三角空隙为全透明像素；
+    - 勾选：把旋转结果居中裁剪为旋转后内容的最大轴对齐内接矩形，
+      画布更小、内容完整无空隙。
+    """
 
     NODE_NAME = "旋转"
 
@@ -544,20 +552,15 @@ class RotateNode(SequenceNode):
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
-                    P("angle", "角度", "float", 0.0, -180, 180),
-                    # 勾上则裁剪成品：画布按纯数学公式（图片尺寸 × 旋转角度）
-                    # 扩大到内容的最小轴对齐外接矩形，不读取像素（原图自带
-                    # 透明信息原样保留）；默认不勾选——无裁剪行为，画布保持
-                    # 输入尺寸，旋转造成的空隙用全透明像素填充。
-                    P("crop", "裁剪成品", "bool", False),
+                    P("angle", "角度", "float", 0.0, -180.0, 180.0),
+                    P("inscribe", "内接最大矩形裁剪", "bool", False),
                 ),
             ),
             help=(
                 "输入图片序列\n"
-                "按角度旋转每一帧（滑条 -180°..+180°，逆时针）；\n"
-                "「裁剪成品」勾选后画布按数学公式扩大到内容外接矩形"
-                "（不读取像素，原图透明信息保留），默认不勾选（无裁剪行为，画布保持原尺寸）；\n"
-                "旋转造成的空隙用全透明像素填充。\n"
+                "按角度旋转每帧（正角度逆时针），空隙用全透明像素填充。\n"
+                "不勾选「内接最大矩形裁剪」（默认）：按最小外接矩形确定画布边界，四角为透明空隙。\n"
+                "勾选「内接最大矩形裁剪」：裁剪为旋转后内容的最大轴对齐内接矩形（画布更小、无空隙）。\n"
                 "输出图片序列"
             ),
         )
@@ -566,14 +569,89 @@ class RotateNode(SequenceNode):
         # 与其它一般处理节点一致：可拖动滑条逐帧预览序列图片。
         return ParameterPanel(self.definition, scrub_frames=True)
 
+    @staticmethod
+    def _rotated_size(width: int, height: int, angle: float) -> tuple[int, int]:
+        """最小外接矩形画布尺寸——与 PIL ``rotate(expand=True)`` 完全一致。
+
+        PIL 用「绕中心旋转后四角坐标的 ceil(max)−floor(min)」计算画布，
+        比纯几何外接矩形（W|c|+H|s| 四舍五入）在亚像素上可能大 1px；
+        必须复刻同一算法，输出画布尺寸才与实际帧一致。
+        """
+        w, h = float(width), float(height)
+        a = -math.radians(angle % 360.0)
+        ca = round(math.cos(a), 15)
+        sa = round(math.sin(a), 15)
+        cx, cy = w / 2.0, h / 2.0
+        # 绕中心旋转的平移项（与 PIL matrix[2]/[5] 相同）
+        tx = ca * -cx + sa * -cy + cx
+        ty = -sa * -cx + ca * -cy + cy
+        xx, yy = [], []
+        for x, y in ((0.0, 0.0), (w, 0.0), (w, h), (0.0, h)):
+            xx.append(ca * x + sa * y + tx)
+            yy.append(-sa * x + ca * y + ty)
+        return math.ceil(max(xx)) - math.floor(min(xx)), math.ceil(max(yy)) - math.floor(min(yy))
+
+    @staticmethod
+    def _inscribed_size(width: int, height: int, angle: float) -> tuple[int, int]:
+        """最大轴对齐内接矩形尺寸（向下取整，保证内容完整不被裁到）。"""
+        theta = math.radians(angle)
+        c, s = abs(math.cos(theta)), abs(math.sin(theta))
+        if s < 1e-9:  # 0°/±180°：无旋转效果
+            return width, height
+        if c < 1e-9:  # ±90°/±270°：旋转后无空隙
+            return height, width
+        denom = c * c - s * s
+        if abs(denom) > 1e-9:
+            w = (width * c - height * s) / denom
+            h = (height * c - width * s) / denom
+            if w > 0 and h > 0:
+                return max(1, math.floor(w)), max(1, math.floor(h))
+        candidates: list[tuple[float, float]] = []
+        # 约束 w·s + h·c ≤ H 单独收紧（旋转后细边主导）
+        w, h = height / (2 * s), height / (2 * c)
+        if w * c + h * s <= width + 1e-9:
+            candidates.append((w, h))
+        # 约束 w·c + h·s ≤ W 单独收紧
+        w, h = width / (2 * c), width / (2 * s)
+        if w * s + h * c <= height + 1e-9:
+            candidates.append((w, h))
+        if candidates:
+            w, h = max(candidates, key=lambda pair: pair[0] * pair[1])
+            return max(1, math.floor(w)), max(1, math.floor(h))
+        # 兜底（理论不可达）：退回外接矩形
+        return RotateNode._rotated_size(width, height, angle)
+
     @classmethod
     def execute(cls, inputs, params, backend):
-        return backend.rotate_sequence(
-            cls.sequence(inputs),
-            angle=float(params["angle"]),
-            crop=bool(params["crop"]),
-        )
-
+        artifact = cls.sequence(inputs)
+        angle = float(params["angle"])
+        inscribe = bool(params.get("inscribe", False))
+        if inscribe:
+            canvas_w, canvas_h = cls._inscribed_size(artifact.width, artifact.height, angle)
+        else:
+            canvas_w = canvas_h = None
+        output = backend._job_dir("rotate")
+        paths = []
+        for index, source in enumerate(artifact.frames):
+            image = Image.open(source).convert("RGBA")
+            rotated = image.rotate(
+                angle,
+                resample=Image.Resampling.BICUBIC,
+                expand=True,
+                fillcolor=(0, 0, 0, 0),
+            )
+            if not inscribe and canvas_w is None:
+                # 外接模式画布以实际旋转帧为准（与 PIL expand=True 一致，
+                # 避免亚像素取整差异导致 SequenceArtifact 尺寸与帧不符）。
+                canvas_w, canvas_h = rotated.size
+            if inscribe:
+                left = max(0, (rotated.width - canvas_w) // 2)
+                top = max(0, (rotated.height - canvas_h) // 2)
+                rotated = rotated.crop((left, top, left + canvas_w, top + canvas_h))
+            target = output / f"frame_{index:06d}.png"
+            rotated.save(target)
+            paths.append(str(target))
+        return SequenceArtifact(tuple(paths), canvas_w, canvas_h, True, str(output))
 
 class AspectRatioNode(SequenceNode):
     """纵横比挤压：输入序列 → 输出序列，按因子非等比缩放帧宽控制纵横比。"""
