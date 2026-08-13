@@ -181,11 +181,17 @@ CROP_ASPECT = ChoiceGroup(
     (
         ChoiceOption("自由", "free", None),
         ChoiceOption("1:1", "1:1", 1.0),
-        ChoiceOption("4:3", "4:3", 4.0 / 3.0),
         ChoiceOption("3:2", "3:2", 3.0 / 2.0),
+        ChoiceOption("4:3", "4:3", 4.0 / 3.0),
+        ChoiceOption("16:10", "16:10", 16.0 / 10.0),
         ChoiceOption("16:9", "16:9", 16.0 / 9.0),
         ChoiceOption("21:9", "21:9", 21.0 / 9.0),
+
+        ChoiceOption("2:3", "2:3", 2.0 / 3.0),
+        ChoiceOption("3:4", "3:4", 3.0 / 4.0),
+        ChoiceOption("10:16", "10:16", 10.0 / 16.0),
         ChoiceOption("9:16", "9:16", 9.0 / 16.0),
+        ChoiceOption("9:21", "9:21", 9.0 / 21.0),
     ),
     default="自由",
 )
