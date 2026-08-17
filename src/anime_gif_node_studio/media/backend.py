@@ -1948,18 +1948,18 @@ class MediaBackend:
                     for xx in range(x, x + width, 10):
                         montage.paste(tile, (xx, yy))
                 montage.alpha_composite(rgba, (x, y))
-                draw.text((x, y + height + 2), f"{width}×{height}", fill=(200, 205, 215), font=font)
+                draw.text((x, y + height + 2), f"{width}*{height}", fill=(200, 205, 215), font=font)
                 x += width + gap
             y += row_heights[row_index] + label_h + gap
         output = self._job_dir("ico_analysis")
         target = output / "montage.png"
         montage.save(target, "PNG", compress_level=PNG_CACHE_COMPRESS_LEVEL)
-        sizes = "、".join(f"{width}×{height}" for _s, width, height, _i in items)
+        sizes = "、".join(f"{width}*{height}" for _s, width, height, _i in items)
         metadata = {
             "分辨率数量": len(items),
             "分辨率": sizes,
-            "最大分辨率": f"{items[0][1]}×{items[0][2]}",
-            "画布尺寸": f"{total_w} × {total_h}",
+            "最大分辨率": f"{items[0][1]}*{items[0][2]}",
+            "画布尺寸": f"{total_w} * {total_h}",
         }
         return str(target), metadata
 
