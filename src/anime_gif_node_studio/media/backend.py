@@ -13,6 +13,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import av
+import numpy as np
 from PIL import Image, ImageEnhance
 
 from ..core.domain import CropSpec, MediaKind, MediaManifest, SequenceArtifact
@@ -38,6 +39,10 @@ PNG_EXPORT_WORKERS = min(8, max(2, os.cpu_count() or 4))
 # wand 路径同时显式关掉自适应滤波（png:compression-filter=0），因为默认
 # quality=75 的逐扫描线滤波尝试是 ImageMagick PNG 编码耗时的大头。
 PNG_CACHE_COMPRESS_LEVEL = 1
+
+# ico 合成节点：常见 icon 分辨率阶梯（从小到大）。自动分级时只缩小
+# （目标尺寸 ≤ 源分辨率的最小边），最小保证 16×16。
+ICON_SIZES: tuple[int, ...] = (16, 24, 32, 48, 64, 128, 256, 512, 1024)
 
 
 def _wand_quantize_all(wand, number_colors: int, dither_index: int, colorspace: str = "srgb") -> None:
@@ -1188,6 +1193,122 @@ class MediaBackend:
 
         paths = self._parallel_pil_export(total, output, "反相", process)
         return SequenceArtifact(paths, artifact.width, artifact.height, artifact.has_alpha, str(output))
+
+    def color_key_sequence(
+        self,
+        artifact: SequenceArtifact,
+        key_color: tuple[int, int, int],
+        edge_strength: float,
+    ) -> SequenceArtifact:
+        """超级键（颜色键抠像，序列 → 序列）：按用户选取的背景色把相近像素变为透明。
+
+        - ``key_color``：RGB 三元组（如 (0, 255, 0) 绿幕）；
+        - ``edge_strength``：边缘处理强弱（0..100 百分数）：
+          * 0% = 硬边二值抠像——与背景色归一化距离 ≤ 0.25 的像素完全透明，
+            其余完全保留（PR 颜色键式硬切）；
+          * 100% = 大范围柔和过渡——过渡带宽度 0.5（归一化距离），
+            距背景色越近越透明（羽化边缘，PR 超级键式）；
+          * 中间值线性插值过渡带宽度。
+
+        距离度量 = RGB 欧氏距离归一化（除以 √3·255 → 0..1）。
+        输出 RGB 保持原值；``alpha = 原 alpha × 键控系数``（只减不增，
+        原本透明的像素保持透明；非键出像素保留原 alpha）。
+        numpy 向量化逐帧计算（依赖 numpy 2.x，2026-08 新增）。
+        """
+        key_r, key_g, key_b = (int(channel) for channel in key_color)
+        strength = max(0.0, min(100.0, float(edge_strength)))
+        # 键控中心阈值（归一化距离 0..1）：距离 ≤ center 的像素完全键出。
+        center = 0.25
+        # 过渡带宽度随边缘处理强弱线性扩展（0% → 0，100% → 0.5）。
+        band = strength / 100.0 * 0.5
+        inner = center - band / 2.0
+        outer = center + band / 2.0
+        key = np.array((key_r, key_g, key_b), dtype=np.float32)
+        output = self._job_dir("key")
+        total = len(artifact.frames)
+
+        def process(index: int) -> Image.Image:
+            with Image.open(artifact.frames[index]) as image:
+                rgba = np.asarray(image.convert("RGBA"))  # uint8 (h, w, 4)
+            diff = rgba[..., :3].astype(np.float32) - key
+            distance = np.sqrt((diff * diff).sum(axis=2) / 3.0) / 255.0
+            if outer > inner:
+                factor = np.clip((distance - inner) / (outer - inner), 0.0, 1.0)
+            else:
+                # 0% 硬边：距离 ≤ 阈值全键出，其余全保留（二值）。
+                factor = (distance <= inner).astype(np.float32)
+            out = rgba.copy()
+            # 只减不增：键控系数 1 = 完全透明、0 = 保留原 alpha。
+            out[..., 3] = np.round(rgba[..., 3] * (1.0 - factor)).astype(np.uint8)
+            return Image.fromarray(out, "RGBA")
+
+        paths = self._parallel_pil_export(total, output, "超级键", process)
+        return SequenceArtifact(paths, artifact.width, artifact.height, True, str(output))
+
+    def icon_compose(
+        self,
+        inputs: list[SequenceArtifact],
+        auto_grade: bool = True,
+    ) -> SequenceArtifact:
+        """ico 合成（多路单帧序列 → 多尺寸图标序列）。
+
+        - 至少一个输入序列；每个输入序列**必须为单帧**（长度 ≠ 1 抛清晰
+          中文错误，用户需求）；
+        - ``auto_grade``（自动分级）勾选：取分辨率最高的输入，按常见 icon
+          分辨率阶梯（16/24/32/48/64/128/256/512/1024）逐级缩小
+          （**只缩小**：目标尺寸 ≤ 源最小边；**最小保证 16×16**；源小于
+          16×16 时无法分级 → 抛错）。每级按「适合」策略等比缩放并居中贴到
+          该尺寸的方形透明画布（图标均为方形，非方形源不拉伸）；
+        - 不勾选：按输入端口顺序原样输出各输入的单帧（用户手动提供各尺寸）。
+
+        输出序列每帧 = 一个尺寸等级（升序）；``width/height`` = 最大帧尺寸。
+        """
+        artifacts = [value for value in inputs if value is not None]
+        if not artifacts:
+            raise ValueError("ico 合成：至少需要连接一个输入序列")
+        for index, value in enumerate(artifacts):
+            if not isinstance(value, SequenceArtifact):
+                raise ValueError("ico 合成：输入必须是图片序列")
+            if len(value.frames) != 1:
+                raise ValueError(
+                    f"ico 合成：输入序列长度必须为 1（单帧），"
+                    f"第 {index + 1} 个输入为 {len(value.frames)} 帧"
+                )
+        output = self._job_dir("ico")
+        if auto_grade:
+            source = max(artifacts, key=lambda value: value.width * value.height)
+            with Image.open(source.frames[0]) as image:
+                rgba = image.convert("RGBA")
+            src_w, src_h = rgba.size
+            sizes = tuple(size for size in ICON_SIZES if size <= min(src_w, src_h))
+            if not sizes:
+                raise ValueError(
+                    f"ico 合成：源分辨率 {src_w}×{src_h} 小于 16×16，无法自动分级"
+                )
+            resampler = Image.Resampling.LANCZOS
+            frames: list[str] = []
+            for index, size in enumerate(sizes):
+                scaled = self._scale_to_canvas(rgba, size, size, "fit", resampler)
+                target = output / f"frame_{index:06d}.png"
+                scaled.save(target, "PNG", compress_level=PNG_CACHE_COMPRESS_LEVEL)
+                frames.append(str(target))
+                self._progress((index + 1) / len(sizes), "ico 合成")
+            return SequenceArtifact(
+                tuple(frames), sizes[-1], sizes[-1], True, str(output)
+            )
+        # 手动分级：按输入端口顺序复制各输入的单帧。
+        frames = []
+        max_w = max_h = 0
+        for index, value in enumerate(artifacts):
+            target = output / f"frame_{index:06d}.png"
+            shutil.copy2(value.frames[0], target)
+            frames.append(str(target))
+            with Image.open(value.frames[0]) as image:
+                max_w = max(max_w, image.width)
+                max_h = max(max_h, image.height)
+        return SequenceArtifact(
+            tuple(frames), max_w, max_h, any(value.has_alpha for value in artifacts), str(output)
+        )
 
     def squeeze_aspect_sequence(self, artifact: SequenceArtifact, factor: float) -> SequenceArtifact:
         """纵横比挤压（序列 → 序列）：按因子非等比缩放帧宽，高度不变。

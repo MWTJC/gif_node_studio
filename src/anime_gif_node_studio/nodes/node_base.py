@@ -88,6 +88,15 @@ class BoolParam(ParamDefinition):
 
 
 @dataclass(frozen=True)
+class ColorParam(ParamDefinition):
+    """颜色参数：面板显示色块按钮，点击弹出 ``QColorDialog`` 选取颜色。
+
+    值以 ``'#rrggbb'`` 十六进制字符串持久化/传参（预设序列化友好），
+    由 ``ColorPickerWidget`` 提供控件。
+    """
+
+
+@dataclass(frozen=True)
 class ChoiceParam(ParamDefinition):
     """下拉选择参数：``choices`` 手写选项元组，或提供 ``options=ChoiceGroup`` 作为唯一源头。
 
@@ -896,6 +905,57 @@ class FilePathWidget(QtWidgets.QWidget):
             self.changed.emit(value)
 
 
+class ColorPickerWidget(QtWidgets.QWidget):
+    """颜色选择控件：色块按钮 + 十六进制文本，点击弹出 ``QColorDialog``。
+
+    供「超级键」等需要用户选取颜色的节点使用。值以 ``'#rrggbb'`` 字符串
+    持久化/传参；实现 ``value()``/``setValue()`` 与 ``changed`` 信号，使
+    面板通用 ``values()``/``set_values()`` 分支直接可用。
+    """
+
+    changed = QtCore.Signal(str)
+
+    def __init__(self, parameter: ParamDefinition, parent=None):
+        super().__init__(parent)
+        self.parameter = parameter
+        self._color = QtGui.QColor(str(parameter.default))
+        layout = QtWidgets.QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        self.swatch = QtWidgets.QPushButton()
+        self.swatch.setFixedSize(56, 24)
+        self.swatch.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.swatch.setToolTip("点击选择颜色")
+        self.swatch.clicked.connect(self._pick)
+        self.hex_label = QtWidgets.QLabel()
+        self.hex_label.setStyleSheet("color:#b8bdc7;")
+        layout.addWidget(self.swatch)
+        layout.addWidget(self.hex_label, 1)
+        self._apply_color()
+
+    def _apply_color(self) -> None:
+        name = self._color.name()
+        self.swatch.setStyleSheet(
+            f"QPushButton {{ background:{name}; border:1px solid #555; border-radius:2px; }}"
+        )
+        self.hex_label.setText(name)
+
+    def _pick(self) -> None:
+        color = QtWidgets.QColorDialog.getColor(self._color, None, "选择背景色")
+        if color.isValid():
+            self.setValue(color.name())
+            self.changed.emit(self.value())
+
+    def value(self) -> str:
+        return self._color.name()
+
+    def setValue(self, value) -> None:
+        color = QtGui.QColor(str(value))
+        if color.isValid() and color.name() != self._color.name():
+            self._color = color
+            self._apply_color()
+
+
 class GifPreviewPlayer(QtCore.QObject):
     """Wand 解码的 GIF 逐帧播放器（透明区域与序列预览一致）。
 
@@ -1236,6 +1296,10 @@ class ParameterPanel(QtWidgets.QWidget):
         if isinstance(parameter, FileParam):
             widget = FilePathWidget(parameter)
             widget.edit.setText(str(parameter.default))
+            widget.changed.connect(lambda _value: self.changed.emit(self.values()))
+            return widget
+        if isinstance(parameter, ColorParam):
+            widget = ColorPickerWidget(parameter)
             widget.changed.connect(lambda _value: self.changed.emit(self.values()))
             return widget
         if isinstance(parameter, ChoiceParam):

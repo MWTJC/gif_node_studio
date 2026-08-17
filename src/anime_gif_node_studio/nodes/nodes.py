@@ -25,6 +25,7 @@ from ..media.media_info import source_frame_count, video_duration_seconds
 from .node_base import (
     BoolParam,
     ChoiceParam,
+    ColorParam,
     FloatParam,
     GifFileParam,
     ImageFileParam,
@@ -539,6 +540,49 @@ class InvertNode(SequenceNode):
         return backend.invert_sequence(cls.sequence(inputs))
 
 
+class SuperKeyNode(SequenceNode):
+    """超级键：按用户选取的背景色抠像（PR 颜色键/超级键式），边缘处理强弱可调。"""
+
+    NODE_NAME = "超级键"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "super_key", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    # 背景色由 QColorDialog 选取（ColorParam 色块按钮控件）；
+                    # 默认绿幕色（与设置「透明背景色」默认一致）。
+                    ColorParam("key_color", "背景色", default="#00ff00"),
+                    FloatParam("edge_strength", "边缘处理强弱 %", default=50.0, minimum=0, maximum=100),
+                ),
+            ),
+            help=(
+                "输入图片序列\n"
+                "按选定的背景色抠像（颜色键/超级键）：颜色接近背景色的像素变为透明；\n"
+                "背景色：点击色块从 QColorDialog 选取；\n"
+                "边缘处理强弱：0% 硬边二值抠像，100% 大范围柔和过渡（羽化边缘）。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与其它一般处理节点一致：可拖动滑条逐帧预览序列图片。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        # '#rrggbb' → (r, g, b) 三元组（hex 字符串为预设持久化格式）。
+        hex_color = str(params["key_color"])
+        key_color = tuple(int(hex_color[index:index + 2], 16) for index in (1, 3, 5))
+        return backend.color_key_sequence(
+            cls.sequence(inputs),
+            key_color=key_color,
+            edge_strength=float(params["edge_strength"]),
+        )
+
+
 class RotateNode(SequenceNode):
     """旋转：输入序列 → 输出序列，按角度旋转每帧，空隙用全透明像素填充。
 
@@ -891,6 +935,48 @@ class LengthAlignNode(SequenceNode):
             b,
             method=LENGTH_ALIGN_METHOD.key_of(params["method"]),
         )
+
+
+class IconComposeNode(SequenceNode):
+    """ico合成：把若干单帧序列合成为多尺寸图标序列（ICO 分级）。
+
+    - 至少一个输入序列；每个输入序列必须为单帧（长度 ≠ 1 报错）；
+    - 「自动分级」勾选（默认）：取分辨率最高的输入，按常见 icon 分辨率
+      阶梯逐级缩小（16/24/32/48/64/128/256/512/1024，最小 16×16）；
+    - 不勾选：按端口顺序原样输出各输入的单帧（手动提供各尺寸）。
+    """
+
+    NODE_NAME = "ico合成"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "ico_compose", self.NODE_NAME, NodeCategory.SEQUENCE,
+                inputs=tuple(
+                    PortDefinition(f"序列{i}", PortType.SEQUENCE, show_name=True)
+                    for i in range(1, 7)
+                ),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(BoolParam("auto_grade", "自动分级", default=True),),
+            ),
+            help=(
+                "输入若干图片序列（每个序列必须为单帧）\n"
+                "合成为多尺寸图标序列；\n"
+                "自动分级：取分辨率最高的输入，按常见 icon 分辨率逐级缩小\n"
+                "（16/24/32/48/64/128/256/512/1024，最小 16×16，只缩小不放大）；\n"
+                "不勾选：按端口顺序原样输出各输入的单帧（手动提供各尺寸）。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与其它序列处理节点一致：可拖动滑条逐帧预览各尺寸图标。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        # 多输入节点：未连接的端口在执行计划中占位为 None，后端自行过滤。
+        return backend.icon_compose(inputs, auto_grade=bool(params["auto_grade"]))
 
 
 class GifExportNode(SequenceNode):
@@ -1325,6 +1411,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     GrayscaleNode,
     ContrastNode,
     InvertNode,
+    SuperKeyNode,
     RotateNode,
     AspectRatioNode,
     PingPongNode,
@@ -1332,6 +1419,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     SequenceTrimNode,
     ResolutionAlignNode,
     LengthAlignNode,
+    IconComposeNode,
     GifExportNode,
     DitherNode,
     SamplingNode,
