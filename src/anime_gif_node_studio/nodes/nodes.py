@@ -948,15 +948,22 @@ class IconComposeNode(SequenceNode):
 
     NODE_NAME = "ico合成"
 
+    # 输出类节点框架契约（ui.py 按类属性派生导出按钮分派与固定缓存保留）：
+    EXPORT_KIND = "ico"                 # 导出类型（ui.export_node 按此分派）
+    CACHE_FILENAME = "preview.ico"      # 运行写入本节点工作区的固定缓存 .ico 文件
+
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
-                "ico_compose", self.NODE_NAME, NodeCategory.SEQUENCE,
+                "ico_compose", self.NODE_NAME, NodeCategory.OUTPUT,
                 inputs=tuple(
                     PortDefinition(f"序列{i}", PortType.SEQUENCE, show_name=True)
                     for i in range(1, 7)
                 ),
-                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(
+                    PortDefinition("序列图片", PortType.SEQUENCE),
+                    PortDefinition("格式化清单", PortType.MANIFEST),
+                ),
                 params=(BoolParam("auto_grade", "自动分级", default=True),),
             ),
             help=(
@@ -965,18 +972,25 @@ class IconComposeNode(SequenceNode):
                 "自动分级：取分辨率最高的输入，按常见 icon 分辨率逐级缩小\n"
                 "（16/24/32/48/64/128/256/512/1024，最小 16×16，只缩小不放大）；\n"
                 "不勾选：按端口顺序原样输出各输入的单帧（手动提供各尺寸）。\n"
-                "输出图片序列"
+                "运行写缓存 preview.ico，「导出…」弹框保存（默认 output.ico）；\n"
+                "输出图片序列；\n"
+                "另输出格式化清单（各分辨率帧），供 ico分辨率查看 等分析节点使用"
             ),
         )
 
     def create_panel(self):
-        # 与其它序列处理节点一致：可拖动滑条逐帧预览各尺寸图标。
-        return ParameterPanel(self.definition, scrub_frames=True)
+        # 与其它序列处理节点一致：可拖动滑条逐帧预览各尺寸图标；含导出按钮。
+        return ParameterPanel(self.definition, scrub_frames=True, export_enabled=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
         # 多输入节点：未连接的端口在执行计划中占位为 None，后端自行过滤。
-        return backend.icon_compose(inputs, auto_grade=bool(params["auto_grade"]))
+        artifact = backend.icon_compose(inputs, auto_grade=bool(params["auto_grade"]))
+        # 固定缓存 .ico（导出按钮把该文件复制到用户选择的路径）。
+        backend.write_ico(artifact, backend.workspace / cls.CACHE_FILENAME)
+        # 清单输出端口：把各分辨率帧作为清单源（ico分辨率查看 按源逐张 1:1 拼贴）。
+        manifest = MediaManifest(MediaKind.STATIC_SEQUENCE, tuple(artifact.frames))
+        return MultiOutput({"序列图片": artifact, "格式化清单": manifest})
 
 
 class GifExportNode(SequenceNode):
@@ -992,6 +1006,10 @@ class GifExportNode(SequenceNode):
             definition=NodeDefinition(
                 "gif_export", self.NODE_NAME, NodeCategory.OUTPUT,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(
+                    PortDefinition("序列图片", PortType.SEQUENCE),
+                    PortDefinition("格式化清单", PortType.MANIFEST),
+                ),
                 params=(
                     FloatParam("fps", "帧速", default=12.0, minimum=0.1, maximum=100),
                     IntParam("size_percent", "尺寸 %", default=100, minimum=1, maximum=100),
@@ -1007,7 +1025,8 @@ class GifExportNode(SequenceNode):
                 "输入图片序列\n合并图片序列为gif文件；\n"
                 "帧优化：合并帧间未变化区域，\n透明优化：把帧间未变化的像素置为透明；"
                 "\n两项优化默认不勾选（导出未经优化的完整帧），互相独立。\n"
-                "可导出到本地文件"
+                "可导出到本地文件；\n"
+                "另输出格式化清单（生成的 gif），供 gif优化分析 节点查看优化实际情况"
             ),
         )
 
@@ -1026,13 +1045,17 @@ class GifExportNode(SequenceNode):
     def execute(cls, inputs, params, backend):
         # 无路径参数：始终写入本节点工作区的固定缓存文件 preview.gif，
         # 导出按钮把该文件复制到用户选择的路径。
-        return backend.export_gif(
-            cls.sequence(inputs), backend.workspace / cls.CACHE_FILENAME,
+        artifact = cls.sequence(inputs)
+        path = backend.export_gif(
+            artifact, backend.workspace / cls.CACHE_FILENAME,
             fps=float(params["fps"]),
             optimize_layers=bool(params["optimize_layers"]),
             optimize_transparency=bool(params["optimize_transparency"]),
             width_percent=int(params["size_percent"]),
         )
+        # 清单输出端口：携带生成的 gif 文件路径（gif优化分析 按文件结构解码）。
+        manifest = MediaManifest(MediaKind.ANIMATED_IMAGE, (str(path),))
+        return MultiOutput({"序列图片": artifact, "格式化清单": manifest})
 
 
 class DitherNode(SequenceNode):
@@ -1363,6 +1386,81 @@ class ResolutionViewNode(StudioNode):
         return AnalysisResult(path, {"分辨率": size}, frames=frames)
 
 
+class GifAnalysisNode(StudioNode):
+    """gif优化分析：分析类节点，特殊解码——按文件实际存储结构逐帧查看
+    透明优化/帧优化的实际情况（与普通播放器的 coalesce 合成结果不同）。"""
+
+    NODE_NAME = "gif优化分析"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "gif_analysis_view", self.NODE_NAME, NodeCategory.ANALYSIS,
+                inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
+                params=(
+                    ChoiceParam("view_mode", "解码方式", default="存储帧", choices=("存储帧", "合成帧")),
+                    BoolParam("transparent_bg", "透明背景", default=False),
+                ),
+            ),
+            help=(
+                "输入格式化清单（GIF 文件）\n"
+                "特殊解码：按文件实际存储结构逐帧 1:1 查看，\n"
+                "直观呈现 gif 在帧优化（局部帧仅存变化区域）与\n"
+                "透明优化（帧间未变化像素置透明）方面的实际情况；\n"
+                "解码方式：存储帧=按文件实际存储（默认），合成帧=coalesce 完整帧供对照；\n"
+                "透明背景：勾选后预览框改用绿幕/品红或棋盘格底纹，便于观察透明像素。"
+            ),
+        )
+
+    def create_panel(self):
+        # 存储帧逐帧 1:1 查看（滑条逐帧）；「透明背景」勾选框为纯显示选项。
+        return ParameterPanel(
+            self.definition, scrub_frames=True, preview_1to1=True,
+            preview_bg_param="transparent_bg",
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        manifest = cls.require_input(inputs)
+        if not isinstance(manifest, MediaManifest):
+            raise ValueError("gif优化分析：输入必须是格式化清单")
+        mode = "coalesced" if params.get("view_mode") == "合成帧" else "stored"
+        path, frames, metadata = backend.analysis_gif_frames(manifest, mode=mode)
+        return AnalysisResult(path, metadata, frames=frames)
+
+
+class IcoAnalysisNode(StudioNode):
+    """ico分辨率查看：分析类节点，把清单携带的各分辨率帧合成为 1:1 拼贴图，
+    在预览窗口显示此 ico 包含的所有分辨率的内容。"""
+
+    NODE_NAME = "ico分辨率查看"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "ico_analysis_view", self.NODE_NAME, NodeCategory.ANALYSIS,
+                inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
+            ),
+            help=(
+                "输入格式化清单（ico 合成输出的各分辨率帧）\n"
+                "在预览窗口 1:1 显示此 ico 包含的所有分辨率的内容（拼贴图，不缩放），\n"
+                "透明区域透出棋盘格底纹；元数据列出各分辨率。"
+            ),
+        )
+
+    def create_panel(self):
+        # 拼贴图按原始像素尺寸 1:1 显示（框 = 拼贴图尺寸，不缩放）。
+        return ParameterPanel(self.definition, preview_1to1=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        manifest = cls.require_input(inputs)
+        if not isinstance(manifest, MediaManifest):
+            raise ValueError("ico分辨率查看：输入必须是格式化清单")
+        path, metadata = backend.analysis_ico_montage(manifest)
+        return AnalysisResult(path, metadata)
+
+
 class PngExportNode(SequenceNode):
     NODE_NAME = "格式化 PNG 输出"
 
@@ -1430,6 +1528,8 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     PngExportNode,
     PaletteViewNode,
     ResolutionViewNode,
+    GifAnalysisNode,
+    IcoAnalysisNode,
 )
 
 # 派生缓存：声明只存在于实例上（GBT43504/TestModule 式 super().__init__ 注入），

@@ -18,7 +18,13 @@ from PIL import Image, ImageEnhance
 
 from ..core.domain import CropSpec, MediaKind, MediaManifest, SequenceArtifact
 from .imagemagick import ImageMagickRuntime, configure_imagemagick, require_wand
-from .media_info import gif_native_fps, gif_palette_entries, source_frame_count, video_duration_seconds
+from .media_info import (
+    gif_native_fps,
+    gif_palette_entries,
+    gif_playback_info,
+    source_frame_count,
+    video_duration_seconds,
+)
 from ..core.options import RESAMPLE, SCALE_STRATEGY
 
 ProgressReporter = Callable[[float | None, str], None]
@@ -242,6 +248,35 @@ def _wand_rgba_bytes(image) -> tuple[bytes, int, int]:
     if not ok:
         image.raise_exception()
     return bytes(buffer), w, h
+
+
+def _bmp_dib_bytes(rgba: Image.Image) -> bytes:
+    """把 RGBA 图像编码为 ICO 条目的 32bpp BMP DIB（自底向上 BGRA + 全零 AND 掩码）。
+
+    BITMAPINFOHEADER 的 biHeight = 2×高（图像 + AND 掩码两段）；32bpp 的
+    alpha 由 DIB 像素直接携带，AND 掩码全零（不参与裁剪）。行宽 4 字节
+    天然对齐，无需补位。numpy 批量转 BGRA + 自底向上翻转，避免逐像素循环。
+    """
+    import struct
+
+    width, height = rgba.size
+    array = np.asarray(rgba)  # H×W×4 RGBA
+    bgra = array[:, :, [2, 1, 0, 3]]  # R/G/B → B/G/R，A 保留
+    pixels = bgra[::-1, :, :].tobytes()  # 自底向上
+    header = struct.pack(
+        "<IiiHHIIiiII",
+        40,                        # biSize
+        width,
+        height * 2,                # biHeight：图像 + AND 掩码
+        1,                         # biPlanes
+        32,                        # biBitCount
+        0,                         # biCompression = BI_RGB
+        width * height * 4,        # biSizeImage（仅像素段）
+        0, 0, 0, 0,                # 分辨率/调色板字段
+    )
+    mask_row = ((width + 31) // 32) * 4
+    and_mask = b"\x00" * (mask_row * height)
+    return header + pixels + and_mask
 
 
 def _sample_source_indices(total: int, target: int) -> list[int]:
@@ -1310,6 +1345,50 @@ class MediaBackend:
             tuple(frames), max_w, max_h, any(value.has_alpha for value in artifacts), str(output)
         )
 
+    def write_ico(self, artifact: SequenceArtifact, path: str | Path) -> Path:
+        """把多尺寸序列帧写入 .ico 容器，返回路径。
+
+        ICO 容器（ICONDIR + ICONDIRENTRY×N + 图像数据）按 Vista 约定：
+        尺寸 ≥256 的条目 width/height 字节写 0 且图像数据用 **PNG**
+        （DIB 的 1 字节尺寸字段装不下 256+）；小尺寸用经典 **32bpp BMP DIB**
+        （BITMAPINFOHEADER + 自底向上 BGRA + 全零 AND 掩码，alpha 由 DIB
+        携带）。每帧一个条目，保持序列帧顺序（ico 合成输出即各分辨率升序）。
+        """
+        import io
+        import struct
+
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        entries: list[tuple[int, int, bytes]] = []
+        for source in artifact.frames:
+            with Image.open(source) as image:
+                rgba = image.convert("RGBA")
+            width, height = rgba.size
+            if max(width, height) >= 256:
+                buffer = io.BytesIO()
+                rgba.save(buffer, "PNG")
+                data = buffer.getvalue()
+            else:
+                data = _bmp_dib_bytes(rgba)
+            entries.append((width, height, data))
+        count = len(entries)
+        header_size = 6 + 16 * count
+        with open(path, "wb") as file:
+            file.write(struct.pack("<HHH", 0, 1, count))
+            offset = header_size
+            for width, height, data in entries:
+                width_byte = 0 if width >= 256 else width
+                height_byte = 0 if height >= 256 else height
+                file.write(
+                    struct.pack(
+                        "<BBBBHHII", width_byte, height_byte, 0, 0, 1, 32, len(data), offset
+                    )
+                )
+                offset += len(data)
+            for _width, _height, data in entries:
+                file.write(data)
+        return path
+
     def squeeze_aspect_sequence(self, artifact: SequenceArtifact, factor: float) -> SequenceArtifact:
         """纵横比挤压（序列 → 序列）：按因子非等比缩放帧宽，高度不变。
 
@@ -1644,6 +1723,246 @@ class MediaBackend:
         image.save(target, "PNG")
         return str(target)
 
+    def analysis_gif_frames(
+        self,
+        manifest: MediaManifest | None = None,
+        mode: str = "stored",
+    ) -> tuple[str, tuple[str, ...], dict[str, Any]]:
+        """GIF 优化分析：特殊解码——按文件实际存储结构逐帧解出 PNG（1:1 供预览滑条）。
+
+        ``mode``：
+        - ``stored``（存储帧）：按文件**实际存储**解码——帧优化（局部帧只存
+          变化区域）与透明优化（帧间未变化像素置透明）的真实形态原样可见：
+          局部帧按偏移贴回全画布透明底（未存储区域=透明），因此完整画布上
+          每一帧只显示其实际内容，与普通播放器的 coalesce 合成结果不同；
+        - ``coalesced``（合成帧）：coalesce 后的完整合成帧（与普通播放器
+          一致），用于与存储帧对照（合成后帧优化/透明优化的痕迹消失）。
+
+        透明像素统计按**帧自身存储数据**（GCE 透明索引实际生效的像素）计算，
+        不含存储帧模式贴画布产生的合成透明区。返回 ``(首帧路径, 全部帧路径,
+        元数据)``；元数据含画布/帧数/循环/解码方式、帧优化统计（局部帧数）、
+        透明优化统计（含透明像素帧数、占比）与逐帧明细（大 GIF 截断前 40 帧）。
+        """
+        if manifest is None or not manifest.sources:
+            raise ValueError("gif优化分析：节点无输入")
+        path = Path(manifest.sources[0])
+        if not path.is_file() or path.suffix.lower() != ".gif":
+            raise ValueError(f"gif优化分析：输入清单必须指向 GIF 文件（{path}）")
+        info = gif_playback_info(str(path))
+        if info is None:
+            raise ValueError(f"gif优化分析：无法解析 GIF 文件结构：{path}")
+        canvas_w, canvas_h = info["width"], info["height"]
+        frame_count = info["frame_count"]
+        durations = info["durations_ms"] or []
+        loop = info["loop"]
+        output = self._job_dir("gif_analysis")
+        frames: list[str] = []
+        per_frame: list[str] = []
+        partial_count = 0
+        transp_frames = 0
+        transp_pixels = 0
+        total_pixels = 0
+        try:
+            # Wand 路径：逐帧直取 RGBA 字节（_wand_rgba_bytes），存储帧模式
+            # 按 frame.page 偏移贴回全画布透明底；合成帧模式先 coalesce。
+            require_wand(self.imagemagick, "gif优化分析")
+            from wand.image import Image as WandImage
+
+            with WandImage(filename=str(path)) as img:
+                if mode == "coalesced":
+                    img.coalesce()
+                sequence = list(img.sequence)
+                for index, frame in enumerate(sequence):
+                    raw, width, height = _wand_rgba_bytes(frame)
+                    left, top = (
+                        (frame.page[2], frame.page[3])
+                        if mode == "stored"
+                        else (0, 0)
+                    )
+                    array = np.frombuffer(raw, dtype=np.uint8).reshape(height, width, 4)
+                    alpha = array[..., 3]
+                    transparent = int((alpha < 255).sum())
+                    area = width * height
+                    partial = (width, height) != (canvas_w, canvas_h)
+                    if mode == "stored" and partial:
+                        partial_count += 1
+                    if transparent:
+                        transp_frames += 1
+                        transp_pixels += transparent
+                    total_pixels += area
+                    rgba = Image.frombuffer(
+                        "RGBA", (width, height), raw, "raw", "RGBA", 0, 1
+                    ).copy()
+                    if mode == "stored":
+                        canvas = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+                        canvas.paste(rgba, (left, top))
+                        rgba = canvas
+                    target = output / f"frame_{index:06d}.png"
+                    rgba.save(target, "PNG", compress_level=PNG_CACHE_COMPRESS_LEVEL)
+                    frames.append(str(target))
+                    region = (
+                        f"局部{width}×{height}@({left},{top})" if partial else "全幅"
+                    )
+                    delay = durations[index] if index < len(durations) else 0
+                    per_frame.append(
+                        f"帧{index + 1} {region} "
+                        f"透明{transparent / area * 100:.1f}% 延迟{delay}ms"
+                    )
+                    self._progress((index + 1) / frame_count, "gif优化分析")
+        except ValueError:
+            # 仅 ImageMagick 缺失等显式错误向上抛（coalesce 合成帧必须 wand）。
+            if mode == "coalesced":
+                raise
+            # 回退 PIL：seek 逐帧，存储帧取 tile 区域贴回透明画布。
+            # （wand 路径若中途失败，先复位统计再从头解码。）
+            frames = []
+            per_frame = []
+            partial_count = 0
+            transp_frames = 0
+            transp_pixels = 0
+            total_pixels = 0
+            try:
+                with Image.open(str(path)) as image:
+                    count = getattr(image, "n_frames", 1)
+                    for index in range(count):
+                        image.seek(index)
+                        rgba = image.convert("RGBA")
+                        if image.tile:
+                            left, top, right, bottom = image.tile[0][1]
+                        else:
+                            left, top = 0, 0
+                            right, bottom = rgba.width, rgba.height
+                        region = rgba.crop((left, top, right, bottom))
+                        alpha = region.convert("RGBA").getchannel("A")
+                        transparent = int((np.asarray(alpha) < 255).sum())
+                        area = region.width * region.height
+                        partial = (region.width, region.height) != (canvas_w, canvas_h)
+                        if partial:
+                            partial_count += 1
+                        if transparent:
+                            transp_frames += 1
+                            transp_pixels += transparent
+                        total_pixels += area
+                        canvas = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+                        canvas.paste(region, (left, top))
+                        target = output / f"frame_{index:06d}.png"
+                        canvas.save(target, "PNG", compress_level=PNG_CACHE_COMPRESS_LEVEL)
+                        frames.append(str(target))
+                        region_label = (
+                            f"局部{region.width}×{region.height}@({left},{top})"
+                            if partial
+                            else "全幅"
+                        )
+                        delay = durations[index] if index < len(durations) else 0
+                        per_frame.append(
+                            f"帧{index + 1} {region_label} "
+                            f"透明{transparent / area * 100:.1f}% 延迟{delay}ms"
+                        )
+                        self._progress((index + 1) / count, "gif优化分析")
+            except Exception as exc:
+                raise ValueError(f"gif优化分析：GIF 解码失败：{exc}") from exc
+        if not frames:
+            raise ValueError("gif优化分析：未能解出任何帧")
+        detail_limit = 40
+        details = " · ".join(per_frame[:detail_limit])
+        if len(per_frame) > detail_limit:
+            details += f" …（共 {len(per_frame)} 帧）"
+        metadata = {
+            "画布尺寸": f"{canvas_w} × {canvas_h}",
+            "帧数": frame_count,
+            "循环次数": loop if loop is not None else "未指定",
+            "解码方式": "存储帧（按文件实际存储）"
+            if mode == "stored"
+            else "合成帧（coalesce）",
+            "帧优化": (
+                f"{partial_count}/{frame_count} 帧为局部帧（仅存变化区域）"
+                if partial_count
+                else "无局部帧（每帧全幅存储）"
+            ),
+            "透明优化": (
+                f"{transp_frames}/{frame_count} 帧含透明像素"
+                f"（透明像素占比 {transp_pixels / total_pixels * 100:.2f}%）"
+                if transp_frames
+                else "无透明像素（未做透明优化）"
+            ),
+            "帧明细": details,
+        }
+        return frames[0], tuple(frames), metadata
+
+    def analysis_ico_montage(self, manifest: MediaManifest | None = None) -> tuple[str, dict[str, Any]]:
+        """ico 分辨率查看：把清单携带的各分辨率帧合成为 1:1 拼贴图（所有分辨率同屏可见）。
+
+        每帧按**原始像素尺寸** 1:1 绘制（不缩放、不裁剪），按尺寸从大到小
+        打包成行（每行总宽 ≤ 最大尺寸 + 间距），图标下方标注尺寸；透明区域
+        透出棋盘格底纹。返回 ``(拼贴图路径, 元数据)``。
+        """
+        if manifest is None or not manifest.sources:
+            raise ValueError("ico分辨率查看：节点无输入")
+        items: list[tuple[str, int, int, Image.Image]] = []
+        for source in manifest.sources:
+            try:
+                with Image.open(source) as image:
+                    rgba = image.convert("RGBA")
+            except Exception as exc:
+                raise ValueError(f"ico分辨率查看：输入清单中的文件不是图片（{source}）：{exc}") from exc
+            items.append((str(source), rgba.width, rgba.height, rgba))
+        items.sort(key=lambda item: item[1], reverse=True)  # 从大到小
+        from PIL import ImageDraw, ImageFont
+
+        gap = 12       # 图标间距
+        label_h = 16   # 尺寸标注行高
+        pad = 10       # 画布边距
+        max_w = items[0][1]
+        rows: list[list[tuple[str, int, int, Image.Image]]] = []
+        row: list[tuple[str, int, int, Image.Image]] = []
+        row_w = 0
+        for item in items:
+            width = item[1]
+            if row and row_w + gap + width > max_w + gap:
+                rows.append(row)
+                row, row_w = [], 0
+            row.append(item)
+            row_w += gap + width
+        if row:
+            rows.append(row)
+        row_heights = [max(item[2] for item in items_in_row) for items_in_row in rows]
+        row_widths = [
+            sum(item[1] for item in items_in_row) + gap * (len(items_in_row) - 1)
+            for items_in_row in rows
+        ]
+        total_w = max(row_widths) + 2 * pad
+        total_h = sum(h + label_h for h in row_heights) + gap * (len(rows) - 1) + 2 * pad
+        montage = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(montage)
+        font = ImageFont.load_default()
+        # 棋盘格瓦片（10×10，含 5px 双格）：透明区域透出棋盘格底纹。
+        tile = Image.new("RGBA", (10, 10), (150, 150, 158, 255))
+        tile_draw = ImageDraw.Draw(tile)
+        tile_draw.rectangle([0, 0, 4, 4], fill=(40, 40, 44))
+        tile_draw.rectangle([5, 5, 9, 9], fill=(40, 40, 44))
+        y = pad
+        for row_index, items_in_row in enumerate(rows):
+            x = pad
+            for _source, width, height, rgba in items_in_row:
+                for yy in range(y, y + height, 10):
+                    for xx in range(x, x + width, 10):
+                        montage.paste(tile, (xx, yy))
+                montage.alpha_composite(rgba, (x, y))
+                draw.text((x, y + height + 2), f"{width}×{height}", fill=(200, 205, 215), font=font)
+                x += width + gap
+            y += row_heights[row_index] + label_h + gap
+        output = self._job_dir("ico_analysis")
+        target = output / "montage.png"
+        montage.save(target, "PNG", compress_level=PNG_CACHE_COMPRESS_LEVEL)
+        sizes = "、".join(f"{width}×{height}" for _s, width, height, _i in items)
+        metadata = {
+            "分辨率数量": len(items),
+            "分辨率": sizes,
+            "最大分辨率": f"{items[0][1]}×{items[0][2]}",
+            "画布尺寸": f"{total_w} × {total_h}",
+        }
+        return str(target), metadata
+
     def _assemble_gif(
         self,
         artifact: SequenceArtifact,
@@ -1660,11 +1979,23 @@ class MediaBackend:
         prep=None,
         prep_label: str = "载入帧",
     ) -> Path:
-        """GIF 组装公共流程：逐帧载入（可选逐帧预处理）→ 共享调色板量化 →
-        可选帧优化（optimize_layers）/ 透明优化（optimize_transparency）→
-        重设帧延迟 → loop → 保存。
+        """GIF 组装公共流程：逐帧载入（可选逐帧预处理/内容裁剪）→ 共享调色板量化
+        → 重设帧延迟 → loop → 保存。
 
         ``prep(frame)`` 在帧 append 前调用，可对帧做逐帧颜色/仿色处理。
+
+        「帧优化 / 透明优化」用**内容包围盒裁剪**在 Python 侧实现（替代
+        ImageMagick 的 ``optimize_layers()`` / ``optimize_transparency()``——
+        实测 ``optimize_layers()`` 会把透明底重建为不透明背景色，破坏透明源
+        的透明度，见[关键 ADR-0075]）：
+        - 帧优化（``optimize_layers``）：每帧裁剪到非背景内容的包围盒
+          （背景 = 透明源的 alpha 0 / 不透明源的纯白），未裁剪区域由
+          ``dispose=background`` 呈现为背景——「合并帧间未变化区域」；
+        - 透明优化（``optimize_transparency``）：透明源同样裁剪（去除透明
+          边距，未变化像素以透明呈现）；不透明源无透明可优化（保持整帧，
+          与历史行为一致）；
+        - 裁剪后设置 ``page`` 偏移，GIF 写入器按局部帧坐标保存；
+          该语义下裁剪**无损**（coalesce 合成 == 源帧像素一致）。
         """
         require_wand(self.imagemagick, "GIF 导出")
         from wand.image import Image as WandImage
@@ -1672,6 +2003,8 @@ class MediaBackend:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         total = len(artifact.frames)
+        # 透明优化对不透明源无透明可优化（历史行为：整帧不裁剪）。
+        optimize_crop = optimize_layers or (optimize_transparency and artifact.has_alpha)
         with WandImage() as gif:
             for index, frame_path in enumerate(artifact.frames):
                 with WandImage(filename=frame_path) as frame:
@@ -1679,33 +2012,21 @@ class MediaBackend:
                         frame.resize(target_width, target_height)
                     if prep is not None:
                         prep(frame)
+                    if optimize_crop:
+                        self._crop_frame_to_content(
+                            frame, artifact.has_alpha, target_width, target_height
+                        )
                     frame.dispose = "background"
                     gif.sequence.append(frame)
                 self._progress((index + 1) / total, prep_label)
 
             # 说明：进度不再依赖 MagickSetImageProgressMonitor（与 wand 组合存在
             # 随机性原生崩溃，见 _format_animated_image 注释）；各阶段用显式
-            # 进度上报，长操作（量化/优化）期间为不确定进度。
+            # 进度上报，长操作（量化）期间为不确定进度。
             self._progress(None, "量化调色板")
             _wand_quantize_all(gif.wand, max(2, min(256, colors)), dither_index)
             self._progress(1.0, "量化调色板")
 
-            # 「帧优化」与「透明优化」独立开关（GIF 合成节点两个 checkbox）：
-            # - optimize_layers：合并帧间未变化区域（-layers Optimize 帧优化）；
-            # - optimize_transparency：把帧间未变化的像素置为透明（-layers
-            #   OptimizeTransparency 透明优化）。
-            # 保持与旧 `-coalesce -layers Optimize` 相同的执行顺序：先帧优化、
-            # 后透明优化；各自按开关独立生效。
-            if optimize_layers or optimize_transparency:
-                self._progress(None, "优化帧")
-            if optimize_layers:
-                gif.optimize_layers()
-            if optimize_transparency:
-                gif.optimize_transparency()
-            if optimize_layers or optimize_transparency:
-                self._progress(1.0, "优化帧")
-
-            # 优化会重建帧，延迟需在 optimize 之后重设（wand 文档说明）。
             for frame in gif.sequence:
                 frame.delay = delay
             gif.loop = loop
@@ -1713,6 +2034,50 @@ class MediaBackend:
             gif.save(filename=str(path))
             self._progress(1.0, "导出完成")
         return path
+
+    @staticmethod
+    def _crop_frame_to_content(
+        frame,
+        has_alpha: bool,
+        canvas_width: int,
+        canvas_height: int,
+    ):
+        """把 wand 帧裁剪到内容包围盒（帧/透明优化共用，dispose=background 语义无损）。
+
+        内容判定：透明源 → alpha > 0 的像素；不透明源 → 非纯白像素
+        （与应用「不透明序列=白底」约定一致；内容铺满画布时自然不裁剪）。
+        空内容帧（整帧背景）→ 1×1 背景像素，保持帧数与延迟。
+
+        裁剪时保留 **1px 背景色边距**（透明源的透明 / 不透明源的纯白）：
+        - 裁剪帧自身必须含背景色像素，ImageMagick 的 GIF 写入器才会在量化
+          调色板中保留背景色，并把背景色索引指向它——否则背景色只在画布
+          上、不在任何帧数据里，量化后调色板缺失背景色，未存储区域渲染为
+          错误颜色（实测白底裁剪帧无白边距 → 背景索引落到红色上，旧帧
+          内容泄漏，见[关键 ADR-0075]）；
+        - 透明源的透明边距同时让写入器创建透明索引。
+        裁剪后设置 ``page`` 偏移，使 GIF 写入器保留局部帧坐标。
+        """
+        raw, width, height = _wand_rgba_bytes(frame)
+        array = np.frombuffer(raw, dtype=np.uint8).reshape(height, width, 4)
+        if has_alpha:
+            mask = array[..., 3] > 0
+        else:
+            mask = (array[..., :3] != 255).any(axis=2)
+        if not mask.any():
+            frame.crop(0, 0, 1, 1)
+            left = top = 0
+        else:
+            ys, xs = np.where(mask)
+            left, right = int(xs.min()), int(xs.max()) + 1
+            top, bottom = int(ys.min()), int(ys.max()) + 1
+            # 1px 背景色边距（钳制到画布内）：保证背景色存在于帧数据。
+            left = max(0, left - 1)
+            top = max(0, top - 1)
+            right = min(width, right + 1)
+            bottom = min(height, bottom + 1)
+            frame.crop(left, top, right, bottom)
+        frame.page = (canvas_width, canvas_height, left, top)
+        return frame
 
     # ------------------------------------------------------------------
     # 缓存管理

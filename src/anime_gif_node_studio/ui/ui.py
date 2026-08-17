@@ -1570,12 +1570,32 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def export_node(self, node):
         """导出按钮统一出口：按节点类声明的 EXPORT_KIND 分发
-        （gif 合成 → 复制缓存 GIF；格式化 PNG 输出 → 复制缓存 PNG 序列到用户目录）。"""
+        （gif 合成 → 复制缓存 GIF；格式化 PNG 输出 → 复制缓存 PNG 序列到用户目录；
+        ico 合成 → 复制缓存 ICO）。"""
         export_kind = getattr(type(node), "EXPORT_KIND", None)
         if export_kind == "gif":
             self.export_gif(node)
         elif export_kind == "png":
             self.export_png(node)
+        elif export_kind == "ico":
+            self.export_ico(node)
+
+    def export_ico(self, node):
+        """导出缓存 ICO：弹保存框（默认 output.ico），把缓存里计算好的 preview.ico 复制到目标。"""
+        if getattr(type(node), "EXPORT_KIND", None) != "ico":
+            return
+        if self.worker.busy:
+            self.statusBar().showMessage("已有任务运行中")
+            return
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(None, "导出 ICO", "output.ico", "图标 (*.ico)")
+        if not path:
+            return
+        preview = self.preview_export_path(node)
+        if node.dirty or not preview.exists():
+            QtWidgets.QMessageBox.information(self, "尚未生成缓存", "请先运行节点生成缓存 ICO，再点击导出。")
+            return
+        shutil.copy2(preview, path)
+        self.statusBar().showMessage(f"已导出：{path}")
 
     def export_png(self, node):
         """导出缓存 PNG 序列：弹保存框（默认文件名 sequence_，即导出文件前缀），

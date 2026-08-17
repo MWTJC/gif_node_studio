@@ -399,12 +399,28 @@ def source_frame_count(manifest: MediaManifest) -> int | None:
 
 def describe_output(output: Any) -> dict[str, Any]:
     if isinstance(output, MultiOutput):
-        # 多输出节点（RGBA 通道分离）：按端口名逐通道给出帧数/尺寸摘要。
+        # 多输出节点（RGBA 通道分离 / gif 合成 / ico 合成）：按端口名逐通道给出摘要。
+        # 清单端口（gif 合成/ico 合成的「格式化清单」）合并首个源文件信息。
         info: dict[str, Any] = {}
         for name, value in output.ports.items():
             if isinstance(value, SequenceArtifact):
                 info[f"{name} 帧数"] = len(value.frames)
                 info[f"{name} 尺寸"] = f"{value.width} × {value.height}"
+            elif isinstance(value, MediaManifest):
+                first = Path(value.sources[0]) if value.sources else None
+                if first is not None and first.is_file():
+                    if first.suffix.lower() == ".gif":
+                        for key, item in probe_gif(first).items():
+                            info[f"{name} {key}"] = item
+                    elif first.suffix.lower() in IMAGE_EXTENSIONS:
+                        info[f"{name} 源文件数"] = len(value.sources)
+                        try:
+                            with Image.open(first) as image:
+                                info[f"{name} 首帧尺寸"] = f"{image.width} × {image.height}"
+                        except Exception:
+                            pass
+                    else:
+                        info[f"{name} 文件"] = first.name
         return info
     if isinstance(output, AnalysisResult):
         # 分析类节点：合并预览文件信息与附加元数据（颜色数/分辨率等）。
