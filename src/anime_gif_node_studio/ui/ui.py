@@ -45,12 +45,12 @@ PNG_EXPORT_DEFAULT_PREFIX = "sequence_"
 # ---------------------------------------------------------------------------
 # 节点方案存档：剥离纯 UI 字段
 # ---------------------------------------------------------------------------
-# NodeGraphQt 的 save_session 会写入每个节点的 color/border_color/text_color/
-# width/height——这些只影响画布外观（节点颜色、文字颜色、节点尺寸），与项目
+# NodeGraphQt 的 save_session 会写入每个节点的 color/border_color/text_color
+# ——这些只影响画布外观（节点颜色、文字颜色），与项目
 # 功能（节点类型、参数、连线、位置）无关，还会随主题/布局变化产生无意义 diff。
 # 保存时统一剥离；加载时 NodeGraphQt._deserialize 对缺失属性使用模型默认值
 # （节点尺寸由内容重新计算），因此旧存档（含这些字段）与新存档都可正常读取。
-SESSION_UI_ONLY_KEYS = ("color", "border_color", "text_color", "width", "height")
+SESSION_UI_ONLY_KEYS = ("color", "border_color", "text_color", )
 
 
 def save_session_clean(graph, path) -> None:
