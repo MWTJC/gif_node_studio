@@ -23,13 +23,19 @@ from ..core.domain import (
 )
 from ..media.media_info import source_frame_count, video_duration_seconds
 from .node_base import (
+    BoolParam,
+    ChoiceParam,
+    FloatParam,
+    GifFileParam,
+    ImageFileParam,
+    IntParam,
     NodeCategory,
     NodeDefinition,
     ParameterPanel,
-    ParamDefinition as P,
     PortDefinition,
     PortType,
     StudioNode,
+    VideoFileParam,
 )
 from ..core.options import (
     COLOR_REDUCE_ALGORITHM,
@@ -71,7 +77,7 @@ class VideoInputNode(InputNode):
             definition=NodeDefinition(
                 "video_input", self.NODE_NAME, NodeCategory.INPUT,
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
-                params=(P("path", "视频文件", "video", ""),),
+                params=(VideoFileParam("path", "视频文件", default=""),),
             ),
             help="选择单个视频文件，\n输出格式化清单。",
         )
@@ -86,7 +92,7 @@ class ImageSequenceInputNode(InputNode):
             definition=NodeDefinition(
                 "image_sequence_input", self.NODE_NAME, NodeCategory.INPUT,
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
-                params=(P("path", "序列首图", "image", ""),),
+                params=(ImageFileParam("path", "序列首图", default=""),),
             ),
             help="选择诸如“abc_0001.png”图片序列的首张并自动识别，\n也可选择单张图片作为单帧序列输入；\n输出格式化清单。",
         )
@@ -110,7 +116,7 @@ class GifInputNode(InputNode):
             definition=NodeDefinition(
                 "gif_input", self.NODE_NAME, NodeCategory.INPUT,
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
-                params=(P("path", "GIF 文件", "gif", ""),),
+                params=(GifFileParam("path", "GIF 文件", default=""),),
             ),
             help="导入单个 GIF 文件，\n输出格式化清单",
         )
@@ -133,9 +139,9 @@ class BlankSequenceNode(StudioNode):
                 params=(
                     # 注意：参数名不能叫 width/height——NodeGraphQt 模型保留
                     # 这两个属性名（model.py 默认属性表），会抛 NodePropertyError。
-                    P("img_width", "宽度", "int", 256, 1, 10000, widget="spin"),
-                    P("img_height", "高度", "int", 256, 1, 10000, widget="spin"),
-                    P("frames", "帧数", "int", 6, 1, 100000, widget="spin"),
+                    IntParam("img_width", "宽度", default=256, minimum=1, maximum=10000, widget="spin"),
+                    IntParam("img_height", "高度", default=256, minimum=1, maximum=10000, widget="spin"),
+                    IntParam("frames", "帧数", default=6, minimum=1, maximum=100000, widget="spin"),
                 ),
             ),
             help=(
@@ -177,8 +183,8 @@ class TimeTrimNode(ManifestNode):
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
-                    P("start", "开始 %", "float", 0.0, 0, 100),
-                    P("duration", "持续秒数", "float", 5.0, 0.1, 3600, widget="spin"),
+                    FloatParam("start", "开始 %", default=0.0, minimum=0, maximum=100),
+                    FloatParam("duration", "持续秒数", default=5.0, minimum=0.1, maximum=3600, widget="spin"),
                 ),
             ),
             help="输入格式化清单（仅视频）\n滑条定义起点百分比，数值框指定持续秒数；\n输出格式化清单。",
@@ -225,8 +231,8 @@ class FrameTrimNode(ManifestNode):
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
-                    P("start", "开始 %", "float", 0.0, 0, 100),
-                    P("duration", "持续帧数", "int", 30, 1, 100000, widget="spin"),
+                    FloatParam("start", "开始 %", default=0.0, minimum=0, maximum=100),
+                    IntParam("duration", "持续帧数", default=30, minimum=1, maximum=100000, widget="spin"),
                 ),
             ),
             help="输入格式化清单\n滑条定义起点百分比，数值框指定持续帧数（整数；）\n输出格式化清单。",
@@ -274,11 +280,11 @@ class CropNode(ManifestNode):
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
-                    P("aspect", "纵横比", options=CROP_ASPECT),
-                    P("left", "左 %", "float", 0.0, 0, 99),
-                    P("top", "上 %", "float", 0.0, 0, 99),
-                    P("right", "右 %", "float", 100.0, 1, 100),
-                    P("bottom", "下 %", "float", 100.0, 1, 100),
+                    ChoiceParam("aspect", "纵横比", options=CROP_ASPECT),
+                    FloatParam("left", "左 %", default=0.0, minimum=0, maximum=99),
+                    FloatParam("top", "上 %", default=0.0, minimum=0, maximum=99),
+                    FloatParam("right", "右 %", default=100.0, minimum=1, maximum=100),
+                    FloatParam("bottom", "下 %", default=100.0, minimum=1, maximum=100),
                 ),
             ),
             help=(
@@ -318,7 +324,7 @@ class FormatNode(ManifestNode):
                 "format", self.NODE_NAME, NodeCategory.FORMAT,
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
-                params=(P("scale_percent", "解码分辨率 %", "int", 100, 1, 100),),
+                params=(IntParam("scale_percent", "解码分辨率 %", default=100, minimum=1, maximum=100),),
             ),
             help=(
                 "输入格式化清单\n解码节点，将清单格式化为图片序列；\n输出图片序列。"
@@ -363,7 +369,7 @@ class BrightnessNode(ColorAdjustmentNode):
                 "brightness", self.NODE_NAME, NodeCategory.PROCESS,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
-                params=(P("amount", "亮度", "float", 0.0, -100, 100),),
+                params=(FloatParam("amount", "亮度", default=0.0, minimum=-100, maximum=100),),
             ),
             help="输入图片序列\n调整亮度。\n输出图片序列",
         )
@@ -379,7 +385,7 @@ class SaturationNode(ColorAdjustmentNode):
                 "saturation", self.NODE_NAME, NodeCategory.PROCESS,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
-                params=(P("amount", "饱和度", "float", 0.0, -100, 200),),
+                params=(FloatParam("amount", "饱和度", default=0.0, minimum=-100, maximum=200),),
             ),
             help="输入图片序列\n调整饱和度。\n输出图片序列",
         )
@@ -395,7 +401,7 @@ class HueNode(ColorAdjustmentNode):
                 "hue", self.NODE_NAME, NodeCategory.PROCESS,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
-                params=(P("amount", "色相", "float", 0.0, -180, 180),),
+                params=(FloatParam("amount", "色相", default=0.0, minimum=-180, maximum=180),),
             ),
             help="输入图片序列\n旋转色相。\n输出图片序列",
         )
@@ -411,9 +417,9 @@ class ColorBalanceNode(SequenceNode):
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
-                    P("red", "红", "float", 0.0, -100, 100),
-                    P("green", "绿", "float", 0.0, -100, 100),
-                    P("blue", "蓝", "float", 0.0, -100, 100),
+                    FloatParam("red", "红", default=0.0, minimum=-100, maximum=100),
+                    FloatParam("green", "绿", default=0.0, minimum=-100, maximum=100),
+                    FloatParam("blue", "蓝", default=0.0, minimum=-100, maximum=100),
                 ),
             ),
             help="输入图片序列\n分别缩放红、绿、蓝通道，不处理 Alpha。\n输出图片序列",
@@ -447,7 +453,7 @@ class BinarizeNode(SequenceNode):
                 "binarize", self.NODE_NAME, NodeCategory.PROCESS,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
-                params=(P("threshold", "阈值", "int", 128, 0, 255),),
+                params=(IntParam("threshold", "阈值", default=128, minimum=0, maximum=255),),
             ),
             help=(
                 "输入图片序列\n"
@@ -494,7 +500,7 @@ class ContrastNode(SequenceNode):
                 "contrast", self.NODE_NAME, NodeCategory.PROCESS,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
-                params=(P("amount", "对比度", "float", 0.0, -100, 100),),
+                params=(FloatParam("amount", "对比度", default=0.0, minimum=-100, maximum=100),),
             ),
             help="输入图片序列\n调整对比度（正值增强、负值减弱），Alpha 保留。\n输出图片序列",
         )
@@ -552,8 +558,8 @@ class RotateNode(SequenceNode):
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
-                    P("angle", "角度", "float", 0.0, -180.0, 180.0),
-                    P("inscribe", "内接最大矩形裁剪", "bool", False),
+                    FloatParam("angle", "角度", default=0.0, minimum=-180.0, maximum=180.0),
+                    BoolParam("inscribe", "内接最大矩形裁剪", default=False),
                 ),
             ),
             help=(
@@ -664,7 +670,7 @@ class AspectRatioNode(SequenceNode):
                 "aspect_squeeze", self.NODE_NAME, NodeCategory.PROCESS,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
-                params=(P("factor", "挤压程度", "float", 1.0, 0.2, 5.0),),
+                params=(FloatParam("factor", "挤压程度", default=1.0, minimum=0.2, maximum=5.0),),
             ),
             help=(
                 "输入图片序列\n"
@@ -728,8 +734,8 @@ class SequenceAddNode(SequenceNode):
                 params=(
                     # 选项唯一源头：options.RESAMPLE / options.SCALE_STRATEGY
                     # （标签/默认值/机器键派生，修改选项只改 options.py 一处）。
-                    P("resample", "缩放算法", kind="choice", options=RESAMPLE),
-                    P("strategy", "缩放策略", kind="choice", options=SCALE_STRATEGY),
+                    ChoiceParam("resample", "缩放算法", options=RESAMPLE),
+                    ChoiceParam("strategy", "缩放策略", options=SCALE_STRATEGY),
                 ),
             ),
             help=(
@@ -770,8 +776,8 @@ class SequenceTrimNode(SequenceNode):
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
-                    P("start", "起始帧", "int", 0, 0, 1000000, widget="spin"),
-                    P("end", "结束帧", "int", 0, 0, 1000000, widget="spin"),
+                    IntParam("start", "起始帧", default=0, minimum=0, maximum=1000000, widget="spin"),
+                    IntParam("end", "结束帧", default=0, minimum=0, maximum=1000000, widget="spin"),
                 ),
             ),
             help=(
@@ -811,8 +817,8 @@ class ResolutionAlignNode(SequenceNode):
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
                     # 与「序列相加」完全一致的缩放选项（单一源头 options.py）。
-                    P("resample", "缩放算法", kind="choice", options=RESAMPLE),
-                    P("strategy", "缩放策略", kind="choice", options=SCALE_STRATEGY),
+                    ChoiceParam("resample", "缩放算法", options=RESAMPLE),
+                    ChoiceParam("strategy", "缩放策略", options=SCALE_STRATEGY),
                 ),
             ),
             help=(
@@ -856,7 +862,7 @@ class LengthAlignNode(SequenceNode):
                     PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
                 ),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
-                params=(P("method", "方式", options=LENGTH_ALIGN_METHOD),),
+                params=(ChoiceParam("method", "方式", options=LENGTH_ALIGN_METHOD),),
             ),
             help=(
                 "输入图片序列A、序列B\n"
@@ -901,14 +907,14 @@ class GifExportNode(SequenceNode):
                 "gif_export", self.NODE_NAME, NodeCategory.OUTPUT,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
-                    P("fps", "帧速", "float", 12.0, 0.1, 100),
-                    P("size_percent", "尺寸 %", "int", 100, 1, 100),
+                    FloatParam("fps", "帧速", default=12.0, minimum=0.1, maximum=100),
+                    IntParam("size_percent", "尺寸 %", default=100, minimum=1, maximum=100),
                     # 用户实测：帧优化/透明优化默认不勾选（默认导出未经优化的完整帧）。
-                    P("optimize_layers", "帧优化", "bool", False),
-                    P("optimize_transparency", "透明优化", "bool", False),
+                    BoolParam("optimize_layers", "帧优化", default=False),
+                    BoolParam("optimize_transparency", "透明优化", default=False),
                     # 纯显示选项（与「图片1:1分辨率查看」的「透明背景」一致）：
                     # 勾选后预览框改用绿幕/品红色，便于观察透明通道，不触发运行。
-                    P("transparent_preview", "透明预览", "bool", False),
+                    BoolParam("transparent_preview", "透明预览", default=False),
                 ),
             ),
             help=(
@@ -958,14 +964,14 @@ class DitherNode(SequenceNode):
                     # 选项唯一源头：options.COLOR_REDUCE_ALGORITHM / options.DITHER；
                     # enabled_when 的允许取值同样由选项组派生（labels_of_keys），
                     # 互斥规则不再手写标签串（防止与选项组漂移）。
-                    P("algorithm", "降低颜色深度算法", kind="choice", options=COLOR_REDUCE_ALGORITHM),
-                    P("colors", "颜色数", "int", 256, 2, 256,
-                      enabled_when=("algorithm", COLOR_REDUCE_ALGORITHM.labels_of_keys("adaptive", "perceptual", "grayscale"))),
-                    P("dither", "仿色算法", kind="choice", options=DITHER),
-                    P("map", "图案阈值图", "choice", "o8x8", choices=ordered_dither_map_names(),
-                      enabled_when=("dither", DITHER.labels_of_keys("pattern"))),
-                    P("levels", "均匀色阶", "choice", "13", choices=POSTERIZE_LEVELS,
-                      enabled_when=("dither", DITHER.labels_of_keys("pattern"))),
+                    ChoiceParam("algorithm", "降低颜色深度算法", options=COLOR_REDUCE_ALGORITHM),
+                    IntParam("colors", "颜色数", default=256, minimum=2, maximum=256,
+                             enabled_when=("algorithm", COLOR_REDUCE_ALGORITHM.labels_of_keys("adaptive", "perceptual", "grayscale"))),
+                    ChoiceParam("dither", "仿色算法", options=DITHER),
+                    ChoiceParam("map", "图案阈值图", default="o8x8", choices=ordered_dither_map_names(),
+                                enabled_when=("dither", DITHER.labels_of_keys("pattern"))),
+                    ChoiceParam("levels", "均匀色阶", default="13", choices=POSTERIZE_LEVELS,
+                                enabled_when=("dither", DITHER.labels_of_keys("pattern"))),
                 ),
             ),
             help=(
@@ -1009,8 +1015,8 @@ class SamplingNode(SequenceNode):
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
-                    P("input_fps", "定义帧速", "int", 30, 1, 100000, widget="spin"),
-                    P("output_fps", "输出帧速", "int", 12, 1, 100000, widget="spin"),
+                    IntParam("input_fps", "定义帧速", default=30, minimum=1, maximum=100000, widget="spin"),
+                    IntParam("output_fps", "输出帧速", default=12, minimum=1, maximum=100000, widget="spin"),
                 ),
             ),
             help=(
@@ -1217,7 +1223,7 @@ class ResolutionViewNode(StudioNode):
                     PortDefinition("格式化清单", PortType.MANIFEST),
                     PortDefinition("序列图片", PortType.SEQUENCE),
                 ),
-                params=(P("transparent_bg", "透明背景", "bool", False),),
+                params=(BoolParam("transparent_bg", "透明背景", default=False),),
             ),
             help=(
                 "输入图片序列/格式化清单\n"

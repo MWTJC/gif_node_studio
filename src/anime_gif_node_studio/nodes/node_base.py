@@ -45,44 +45,129 @@ class PortDefinition:
 
 @dataclass(frozen=True)
 class ParamDefinition:
+    """参数定义基类：具体参数类型由子类表达（不再用 kind 字符串区分）。
+
+    子类（IntParam/FloatParam/BoolParam/ChoiceParam/FileParam 族）各自携带
+    类型专属字段，面板按 ``isinstance`` 分派控件。公共字段：
+    - ``name`` —— 参数键（预设持久化、execute 取参、crop_overlay 接管均按此）；
+    - ``label`` —— 面板行标签；
+    - ``default`` —— 默认值（类型由具体子类约定，基类保持 Any）；
+    - ``enabled_when`` —— 互斥启用规则。
+    """
+
     name: str
     label: str
-    kind: str | None = None
     default: Any = None
-    minimum: float | None = None
-    maximum: float | None = None
-    choices: tuple[str, ...] = ()
-    widget: str = ""  # "" = 默认（有范围时 slider+数值框）；"spin" = 仅数值框（如截取持续时长/帧数）
     enabled_when: tuple[str, tuple[str, ...]] | None = None
     # 互斥启用规则 (依赖参数名, 允许取值集合)：当依赖参数的值不在集合内时，
     # 该参数对应的控件在面板中置灰（disabled），避免用户调整无效参数
     # （如黑白模式下颜色数、仿色算法非「图案」时的阈值图/均匀色阶）。
+
+
+@dataclass(frozen=True)
+class IntParam(ParamDefinition):
+    """整数数值参数：有范围时默认滑条+数值框；``widget="spin"`` 时仅数值框。"""
+
+    minimum: int | None = None
+    maximum: int | None = None
+    widget: str = ""  # "" = 默认（有范围时 slider+数值框）；"spin" = 仅数值框（如截取持续时长/帧数）
+
+
+@dataclass(frozen=True)
+class FloatParam(ParamDefinition):
+    """浮点数值参数：有范围时默认滑条+数值框；``widget="spin"`` 时仅数值框。"""
+
+    minimum: float | None = None
+    maximum: float | None = None
+    widget: str = ""  # "" = 默认（有范围时 slider+数值框）；"spin" = 仅数值框（如截取持续时长/帧数）
+
+
+@dataclass(frozen=True)
+class BoolParam(ParamDefinition):
+    """布尔参数（面板显示为勾选框）。"""
+
+
+@dataclass(frozen=True)
+class ChoiceParam(ParamDefinition):
+    """下拉选择参数：``choices`` 手写选项元组，或提供 ``options=ChoiceGroup`` 作为唯一源头。
+
+    提供 ``options`` 时：``choices``/``default`` 一律由选项组派生，无需再手写
+    平行列表与默认值；任何标签漂移（默认值不在选项内、``choices`` 与选项组
+    标签不一致）构造即报错。
+    """
+
+    choices: tuple[str, ...] = ()
     options: ChoiceGroup | None = None
     # choice 参数的选项唯一源头（options.py ChoiceGroup）：提供后
-    # kind/choices/default 一律由它派生，无需再手写平行列表与默认值。
+    # choices/default 一律由它派生，无需再手写平行列表与默认值。
 
     def __post_init__(self) -> None:
-        # 提供 options 时：kind 固定为 "choice"，choices/default 由选项组派生；
-        # 任何标签漂移（默认值不在选项内、enabled_when 引用未知标签）构造即报错。
+        # 提供 options 时：choices/default 由选项组派生；
+        # 任何标签漂移（默认值不在选项内、choices 与选项组标签不一致）构造即报错。
         if self.options is not None:
-            if self.kind is not None and self.kind != "choice":
-                raise ValueError(f"参数 {self.name}: 提供 options 时 kind 必须为 'choice'，得到 {self.kind!r}")
-            object.__setattr__(self, "kind", "choice")
             if not self.choices:
                 object.__setattr__(self, "choices", self.options.labels)
             elif self.choices != self.options.labels:
-                raise ValueError(f"参数 {self.name}: choices 与 options.labels 不一致（{self.choices} vs {self.options.labels}）")
+                raise ValueError(
+                    f"参数 {self.name}: choices 与 options.labels 不一致（{self.choices} vs {self.options.labels}）"
+                )
             if self.default is None:
                 object.__setattr__(self, "default", self.options.default)
-        elif self.kind is None:
-            raise TypeError(f"参数 {self.name}: 必须提供 kind 或 options")
-        # 通用一致性校验（不依赖 options 的 choice 参数同样受益）：
+        # 通用一致性校验（手写 choices 的 choice 参数同样受益）：
         # 默认值必须落在选项内，杜绝「改了一处漏了另一处」的漂移。
         # （enabled_when 的允许取值属于**被依赖参数**的选项，需在 NodeDefinition
         #  层校验——那里才有全部参数的上下文。）
-        if self.kind == "choice" and self.choices:
+        if self.choices:
             if self.default not in self.choices:
                 raise ValueError(f"参数 {self.name}: 默认值 {self.default!r} 不在选项 {self.choices} 内")
+
+
+@dataclass(frozen=True)
+class FileParam(ParamDefinition):
+    """文件/路径选择参数基类：对话框行为由子类的 ``dialog``/``filter`` 类常量决定。
+
+    - ``dialog``：``"open"`` 打开文件 | ``"directory"`` 选择目录 | ``"save"`` 保存路径；
+    - ``filter``：文件对话框过滤器文本（``"open"``/``"save"`` 使用）。
+    """
+
+    dialog: ClassVar[str] = "open"
+    filter: ClassVar[str] = "所有文件 (*)"
+
+
+@dataclass(frozen=True)
+class VideoFileParam(FileParam):
+    """打开视频文件（mp4/mkv/mov/webm/avi）。"""
+
+    filter: ClassVar[str] = "视频 (*.mp4 *.mkv *.mov *.webm *.avi)"
+
+
+@dataclass(frozen=True)
+class ImageFileParam(FileParam):
+    """打开图片文件（png/jpg/jpeg/webp/bmp）。"""
+
+    filter: ClassVar[str] = "图片 (*.png *.jpg *.jpeg *.webp *.bmp)"
+
+
+@dataclass(frozen=True)
+class GifFileParam(FileParam):
+    """打开 GIF 文件。"""
+
+    filter: ClassVar[str] = "GIF (*.gif)"
+
+
+@dataclass(frozen=True)
+class DirectoryParam(FileParam):
+    """选择目录。"""
+
+    dialog: ClassVar[str] = "directory"
+
+
+@dataclass(frozen=True)
+class SaveGifParam(FileParam):
+    """保存 GIF 路径（导出对话框）。"""
+
+    dialog: ClassVar[str] = "save"
+    filter: ClassVar[str] = "GIF (*.gif)"
 
 
 @dataclass(frozen=True)
@@ -106,7 +191,7 @@ class NodeDefinition:
             watched = by_name.get(watch)
             if watched is None:
                 raise ValueError(f"参数 {parameter.name}: enabled_when 依赖的参数 {watch!r} 不存在")
-            if watched.kind == "choice" and watched.choices:
+            if isinstance(watched, ChoiceParam) and watched.choices:
                 extra = set(allowed) - set(watched.choices)
                 if extra:
                     raise ValueError(
@@ -797,19 +882,14 @@ class FilePathWidget(QtWidgets.QWidget):
         self.button.clicked.connect(self.browse)
 
     def browse(self) -> None:
-        kind = self.parameter.kind
-        if kind == "directory":
-            value = QtWidgets.QFileDialog.getExistingDirectory(None, self.parameter.label, self.edit.text())
-        elif kind == "save_gif":
-            value, _ = QtWidgets.QFileDialog.getSaveFileName(None, self.parameter.label, self.edit.text(), "GIF (*.gif)")
+        parameter = self.parameter
+        if parameter.dialog == "directory":
+            value = QtWidgets.QFileDialog.getExistingDirectory(None, parameter.label, self.edit.text())
+        elif parameter.dialog == "save":
+            value, _ = QtWidgets.QFileDialog.getSaveFileName(None, parameter.label, self.edit.text(), parameter.filter)
         else:
-            filters = {
-                "video": "视频 (*.mp4 *.mkv *.mov *.webm *.avi)",
-                "gif": "GIF (*.gif)",
-                "image": "图片 (*.png *.jpg *.jpeg *.webp *.bmp)",
-            }
             value, _ = QtWidgets.QFileDialog.getOpenFileName(
-                None, self.parameter.label, self.edit.text(), filters.get(kind, "所有文件 (*)")
+                None, parameter.label, self.edit.text(), parameter.filter
             )
         if value:
             self.edit.setText(value)
@@ -1016,14 +1096,14 @@ class ParameterPanel(QtWidgets.QWidget):
         # 参数名集合由**节点定义的 params 派生**（裁剪节点声明即唯一源头），
         # 不再维护与节点声明平行的常量表（曾因 CropNode 改参数名需两处同步）。
         self._crop_overlay_params = (
-            tuple(p.name for p in definition.params if p.kind != "choice") if crop_overlay else ()
+            tuple(p.name for p in definition.params if not isinstance(p, ChoiceParam)) if crop_overlay else ()
         )
         # crop_overlay 模式下的纵横比参数（choice 型）：联动 overlay 锁定。
         self._aspect_param: str | None = None
         self._aspect_param_def: ParamDefinition | None = None
         if crop_overlay:
             self._aspect_param_def = next(
-                (p for p in definition.params if p.kind == "choice"), None
+                (p for p in definition.params if isinstance(p, ChoiceParam)), None
             )
             self._aspect_param = self._aspect_param_def.name if self._aspect_param_def else None
         self._frames: list[str] = []
@@ -1153,18 +1233,18 @@ class ParameterPanel(QtWidgets.QWidget):
         self.geometry_changed.emit()
 
     def make_parameter_widget(self, parameter: ParamDefinition):
-        if parameter.kind in {"video", "gif", "image", "directory", "save_gif"}:
+        if isinstance(parameter, FileParam):
             widget = FilePathWidget(parameter)
             widget.edit.setText(str(parameter.default))
             widget.changed.connect(lambda _value: self.changed.emit(self.values()))
             return widget
-        if parameter.kind == "choice":
+        if isinstance(parameter, ChoiceParam):
             widget = StudioComboBox()
             widget.addItems(parameter.choices)
             widget.setCurrentText(str(parameter.default))
             widget.currentTextChanged.connect(lambda _value: self.changed.emit(self.values()))
             return widget
-        if parameter.kind == "bool":
+        if isinstance(parameter, BoolParam):
             widget = QtWidgets.QCheckBox()
             widget.setChecked(bool(parameter.default))
             if parameter.name == self._preview_bg_param:
@@ -1173,10 +1253,12 @@ class ParameterPanel(QtWidgets.QWidget):
             else:
                 widget.toggled.connect(lambda _value: self.changed.emit(self.values()))
             return widget
+        # 数值参数（IntParam / FloatParam）
+        is_int = isinstance(parameter, IntParam)
         if parameter.widget == "spin":
             # 仅数值框（无滑条）：用于截取节点的“持续秒数/帧数”等数值输入。
-            widget = QtWidgets.QSpinBox() if parameter.kind == "int" else QtWidgets.QDoubleSpinBox()
-            if not parameter.kind == "int":
+            widget = QtWidgets.QSpinBox() if is_int else QtWidgets.QDoubleSpinBox()
+            if not is_int:
                 widget.setDecimals(1)
             if parameter.minimum is not None:
                 widget.setMinimum(parameter.minimum)
@@ -1188,14 +1270,14 @@ class ParameterPanel(QtWidgets.QWidget):
             return widget
         if parameter.minimum is not None and parameter.maximum is not None:
             widget = SliderSpinBox(
-                float(parameter.minimum), float(parameter.maximum), float(parameter.default), parameter.kind == "int"
+                float(parameter.minimum), float(parameter.maximum), float(parameter.default), is_int
             )
             widget.valueChanged.connect(lambda _value: self.changed.emit(self.values()))
             # 滑条拖拽手势 → 面板手势 → MainWindow 撤销宏折叠（整个拖拽 = 一条撤销）。
             widget.gesture_begin.connect(self.gesture_begin)
             widget.gesture_end.connect(self.gesture_end)
             return widget
-        widget = QtWidgets.QSpinBox() if parameter.kind == "int" else QtWidgets.QDoubleSpinBox()
+        widget = QtWidgets.QSpinBox() if is_int else QtWidgets.QDoubleSpinBox()
         widget.setKeyboardTracking(False)  # 键盘编辑仅在提交时发值（见 SliderSpinBox 注释）
         widget.setValue(parameter.default)
         widget.valueChanged.connect(lambda _value: self.changed.emit(self.values()))

@@ -16,7 +16,7 @@
 
 - `CropNode`：`effective = manifest.crop.compose(own)`，写入 `manifest.crop`；预览应用 `own`（叠加在已裁剪的预览图上），两者结果一致。
 - `TimeTrimNode` / `FrameTrimNode`：参数为「**slider 起点百分比** + **数值持续时长**」
-  （时间截取=持续秒数 float，帧位截取=持续帧数 int，`ParamDefinition.widget="spin"` 生成纯数值框）；
+  （时间截取=持续秒数 float，帧位截取=持续帧数 int，数值参数 `widget="spin"`（FloatParam/IntParam）生成纯数值框）；
   执行时 `start = 起点% × 源总时长/总帧数`、`end = start + 持续`；**全部规格叠加生效**。
 - **截取串行合成（`compose_trim`，与 `CropSpec.compose` 同语义）**：每个截取节点的
   「开始 %」是**相对前级截取窗口**的长度百分比，`duration` 是相对该窗口的持续长度
