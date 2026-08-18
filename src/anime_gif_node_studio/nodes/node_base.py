@@ -941,7 +941,10 @@ class ColorPickerWidget(QtWidgets.QWidget):
         self.hex_label.setText(name)
 
     def _pick(self) -> None:
-        color = QtWidgets.QColorDialog.getColor(self._color, None, "选择背景色")
+        color = QtWidgets.QColorDialog.getColor(
+            self._color, None, "选择颜色",
+            # QtWidgets.QColorDialog.ColorDialogOption.ShowAlphaChannel  # colordialog的透明控件就一个spinbox，简陋，交由透明通道合并节点进行透明度叠加
+        )
         if color.isValid():
             self.setValue(color.name())
             self.changed.emit(self.value())

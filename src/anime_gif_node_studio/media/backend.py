@@ -1433,7 +1433,7 @@ class MediaBackend:
         output = self._job_dir("blank")
 
         def process(index: int) -> Image.Image:
-            return Image.new("RGBA", (width, height), (255, 255, 255, 255))
+            return Image.new("RGB", (width, height), color)
 
         paths = self._parallel_pil_export(frames, output, "生成空白序列", process)
         return SequenceArtifact(paths, width, height, False, str(output))

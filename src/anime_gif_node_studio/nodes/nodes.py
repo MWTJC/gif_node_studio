@@ -144,7 +144,8 @@ class BlankSequenceNode(StudioNode):
                     # 这两个属性名（model.py 默认属性表），会抛 NodePropertyError。
                     IntParam("img_width", "宽度", default=256, minimum=1, maximum=10000, widget="spin"),
                     IntParam("img_height", "高度", default=256, minimum=1, maximum=10000, widget="spin"),
-                    IntParam("frames", "帧数", default=6, minimum=1, maximum=100000, widget="spin"),
+                    IntParam("frames", "帧数", default=1, minimum=1, maximum=100000, widget="spin"),
+                    ColorParam("key_color", "背景色", default="#ffffff"),
                 ),
             ),
             help=(
@@ -165,6 +166,7 @@ class BlankSequenceNode(StudioNode):
             width=int(params["img_width"]),
             height=int(params["img_height"]),
             frames=int(params["frames"]),
+            color=params["key_color"],
         )
 
 
