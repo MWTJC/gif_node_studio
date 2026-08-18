@@ -36,11 +36,16 @@
     透明索引 / #4650 alpha_composite 丢透明），且照样要自写播放器框架——属可选
     优化，非缺陷。
 12. **颜色深度算法升级候选（P3，2026-08 黑盒结论）**：项目黑盒差分
-    （`<workspace>\ps-color-reduction-research\REPORT.md`）结论：与 PS 的家族级
-    对齐最优路径是 **kmeans 家族**——adaptive→IM `-kmeans`（内建、零新依赖；
+    （`<workspace>\ps-color-reduction-research\REPORT.md`）结论：与 PS 的
+    家族级对齐最优路径是 **kmeans 家族**——adaptive→IM `-kmeans`（内建、零新依赖；
     4K·256 色 >120s 需降采样）、perceptual→Lab 空间 kmeans（自实现或 sklearn）；
-    libimagequant 已实测排除（语义系统性偏离）。详见
+    libimagequant 已实测排除（语义系统性偏离）。⚠️ **「颜色深度」节点已过时**
+    （ADR-0076），
+    本条目作为 PS 对齐研究方向仍有效；新工作流用 IM 原生「颜色量化」节点
+    （`color_quantize`，含 `-quantize` 色彩空间/`-treedepth`/`-dither`/
+    `-ordered-dither`/`-posterize`），详见
     [PS 颜色深度对齐研究存档](research/ps-color-reduction.md#4-关键结论可复用)。
+    gifsicle/pygifsicle 补全性调研见 [research/gifsicle-evaluation.md](research/gifsicle-evaluation.md)。
 13. **空闲 CPU（已实现，见关键 ADR-0063）**：
     非前台（最小化/隐藏/失焦）时自动暂停 GIF 预览播放（QMovie/自定义播放器）并冻结
     画布重绘，恢复前台后继续——实测 800×450 1:1 GIF 播放 ≈10% CPU → 暂停后 0.00%。

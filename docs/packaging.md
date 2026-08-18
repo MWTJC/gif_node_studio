@@ -18,7 +18,7 @@ VC++ Redistributable，Nuitka 打包另在 exe 目录携带——随包只会造
 vcruntime140.dll）、`mfc140u.dll` / 滤镜模块 / `Magick++` / CLI / 安装器残留。
 
 minimal 集经 `_min_test/run_stages.py` 六阶段 + 真 app 端到端验证（GIF 导出
-MagickQuantizeImages + optimize_layers/transparency、颜色深度含自定义 diag5x5 阈值图、
+MagickQuantizeImages（原样合成，ADR-0077）、颜色深度含自定义 diag5x5 阈值图、
 web-safe remap、GIF 解码）。需要完整 coder 集合排障时，直接整目录复制 `SOURCE_DIR`
 并剔除安装器残留即可（约 50 MB）。
 

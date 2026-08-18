@@ -60,7 +60,7 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen uv run python -m anime_gif_node_studio 
   源 0,2,5,8,…）、`test_sampling_node_keeps_all_when_output_ge_input`（输出 ≥ 定义
   不抽帧）、`test_sampling_node_rejects_nonpositive_fps`；序列产物无帧率字段：
   `test_sequence_artifact_has_no_fps_field`。
-- 「颜色深度」节点（`DitherNode`，PS 式）：`test_dither_node_registered_and_panel`
+- 「颜色深度」节点（`DitherNode`，PS 式，⚠️ 已过时见 ADR-0076，保留仅为旧存档兼容；新节点「颜色量化」`ColorQuantizeNode` 的验证见根目录 `_verify_color_quantize.py`）：`test_dither_node_registered_and_panel`
   （algorithm/colors/dither/map/levels 参数结构与默认值）、
   `test_dither_sequence_reduces_colors`（可感知 + 图案 o8x8,6 → ≤216 色 + alpha 保留）、
   `test_dither_sequence_restrictive_web`（受限(Web) → 全部落在 216 web-safe 色板）、
@@ -115,8 +115,8 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen uv run python -m anime_gif_node_studio 
   RGB ⊆ 纯黑白 + 半透明/全透明 alpha 保留）；`test_color_depth_grayscale_and_bw`
   的黑白断言升级为「输出 RGB ⊆ {(0,0,0),(255,255,255)}」；
   `test_sequence_processing_category_is_separate`（序列往复/序列截取/抽帧独立为
-  「序列处理」分类）、`test_gif_export_params_slimmed` 断言帧速/尺寸%/帧优化/透明
-  优化两个独立 checkbox。
+  「序列处理」分类）、`test_gif_export_params_slimmed` 断言帧速/尺寸%/透明预览
+  三个参数（无优化参数，按输入原样合成，见 ADR-0077）。
 - `test_settings.py`：`SettingsManager` 默认值（深色主题/曲线连线/网格线背景）与
   文件落盘、读写往返（模拟重启重新构造管理器）、非法值回退默认、重置；
   `apply_theme` 按设置应用主题（Fusion + 浅色/深色/跟随系统映射）；`MainWindow`

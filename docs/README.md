@@ -11,6 +11,13 @@
 
 ## 更新记录
 
+- **2026-08（更新）**：新增 IM 原生「颜色量化」节点（-quantize/-colors/
+  -treedepth/-dither/-ordered-dither/-posterize），旧 PS 式「颜色深度」节点
+  标记**过时**（保留仅为旧存档兼容，详见关键 ADR-0076）；
+  GIF 合成**回归原样合成**——移除帧优化/透明优化参数与手写内容包围盒裁剪
+  （关键 ADR-0077），
+  文件级优化（-O3/--lossy）交由后续「GIF 优化」节点；
+  gifsicle/pygifsicle 补全性调研存档于 [research/gifsicle-evaluation.md](research/gifsicle-evaluation.md)。
 - **2026-08（更新）**：GIF 合成「帧优化/透明优化」透明丢失修复——移除
   ImageMagick `optimize_layers()`（会把透明底重建为不透明），改为 Python
   侧内容包围盒裁剪（1px 背景色边距保证量化调色板保留背景色），透明源 +

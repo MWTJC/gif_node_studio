@@ -145,9 +145,11 @@ SCALE_STRATEGY = ChoiceGroup(
     default="适合",
 )
 
-# 颜色深度节点：降低颜色深度算法（PS「存储为 Web 所用格式」同款选项；
-# 「可选择 Selective」为 Adobe 私有算法，ImageMagick 无等价物，不实现）。
-# 后端 color_reduce_sequence 直接按机器键分支。
+# 颜色深度节点（已过时，见关键 ADR-0076）：降低颜色深度算法（PS「存储为
+# Web 所用格式」同款选项；「可选择 Selective」为 Adobe 私有算法，ImageMagick
+# 无等价物，不实现）。该节点基于 PS 语义设计，与 IM 原生特性差距较大，
+# 不再建议使用——新工作流用 QUANTIZE_COLORSPACE/QUANTIZE_DITHER（颜色量化节点）。
+# 保留仅为旧存档兼容；后端 color_reduce_sequence 仍按机器键分支。
 COLOR_REDUCE_ALGORITHM = ChoiceGroup(
     "algorithm",
     (
@@ -162,7 +164,8 @@ COLOR_REDUCE_ALGORITHM = ChoiceGroup(
     default="可感知(自适应)",
 )
 
-# 颜色深度节点：仿色算法。后端 color_reduce_sequence 直接按机器键分支。
+# 颜色深度节点（已过时，见关键 ADR-0076）：仿色算法。后端 color_reduce_sequence
+# 直接按机器键分支。
 DITHER = ChoiceGroup(
     "dither",
     (
@@ -172,6 +175,48 @@ DITHER = ChoiceGroup(
         ChoiceOption("杂色", "noise"),
     ),
     default="扩散",
+)
+
+# 颜色量化节点（IM 原生，见关键 ADR-0076）：量化分桶色彩空间，直接映射
+# ImageMagick `-quantize <space>`（wand COLORSPACE_TYPES 子集；键 = 枚举名，
+# 后端经 COLORSPACE_TYPES.index(key) 取索引）。
+# 特殊语义：gray = 先转灰度再量化（等价 `-colorspace gray -colors N`）；
+# transparent = 把 Alpha 纳入量化（GIF 1-bit 透明语义，等价 `-quantize transparent`）。
+QUANTIZE_COLORSPACE = ChoiceGroup(
+    "colorspace",
+    (
+        ChoiceOption("sRGB", "srgb"),
+        ChoiceOption("RGB", "rgb"),
+        ChoiceOption("灰度", "gray"),
+        ChoiceOption("透明(含Alpha)", "transparent"),
+        ChoiceOption("Lab", "lab"),
+        ChoiceOption("Luv", "luv"),
+        ChoiceOption("LCH", "lch"),
+        ChoiceOption("HCL", "hcl"),
+        ChoiceOption("YCbCr", "ycbcr"),
+        ChoiceOption("HSB", "hsb"),
+        ChoiceOption("HSV", "hsv"),
+        ChoiceOption("HSL", "hsl"),
+        ChoiceOption("HWB", "hwb"),
+        ChoiceOption("CMYK", "cmyk"),
+        ChoiceOption("XYZ", "xyz"),
+        ChoiceOption("Log", "log"),
+    ),
+    default="sRGB",
+)
+
+# 颜色量化节点（IM 原生）：量化仿色方法，直接映射 MagickQuantizeImages 的
+# dither 参数（wand DITHER_METHODS 子集，键 = 枚举名）。默认 floyd_steinberg
+# 与 IM CLI `-colors` 默认一致；「图案/杂色」等 PS 式仿色不属于 IM 原生，
+# 由有序仿色（-ordered-dither）与海报化（-posterize）参数承载。
+QUANTIZE_DITHER = ChoiceGroup(
+    "dither",
+    (
+        ChoiceOption("扩散(Floyd-Steinberg)", "floyd_steinberg"),
+        ChoiceOption("Riemersma", "riemersma"),
+        ChoiceOption("无仿色", "no"),
+    ),
+    default="扩散(Floyd-Steinberg)",
 )
 
 # 画面裁剪节点：裁剪框纵横比锁定。传参值 = 宽/高 比值（None = 自由拖拽）。

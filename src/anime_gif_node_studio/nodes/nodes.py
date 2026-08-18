@@ -43,6 +43,8 @@ from ..core.options import (
     CROP_ASPECT,
     DITHER,
     LENGTH_ALIGN_METHOD,
+    QUANTIZE_COLORSPACE,
+    QUANTIZE_DITHER,
     RESAMPLE,
     SCALE_STRATEGY,
 )
@@ -1013,20 +1015,18 @@ class GifExportNode(SequenceNode):
                 params=(
                     FloatParam("fps", "帧速", default=12.0, minimum=0.1, maximum=100),
                     IntParam("size_percent", "尺寸 %", default=100, minimum=1, maximum=100),
-                    # 用户实测：帧优化/透明优化默认不勾选（默认导出未经优化的完整帧）。
-                    BoolParam("optimize_layers", "帧优化", default=False),
-                    BoolParam("optimize_transparency", "透明优化", default=False),
                     # 纯显示选项（与「图片1:1分辨率查看」的「透明背景」一致）：
                     # 勾选后预览框改用绿幕/品红色，便于观察透明通道，不触发运行。
                     BoolParam("transparent_preview", "透明预览", default=False),
                 ),
             ),
             help=(
-                "输入图片序列\n合并图片序列为gif文件；\n"
-                "帧优化：合并帧间未变化区域，\n透明优化：把帧间未变化的像素置为透明；"
-                "\n两项优化默认不勾选（导出未经优化的完整帧），互相独立。\n"
+                "输入图片序列\n"
+                "合并图片序列为 gif 文件（按输入**原样合成**："
+                "不做帧优化/透明优化，帧间未变化区域全幅存储；"
+                "颜色数/仿色由上游「颜色量化」节点控制）；\n"
                 "可导出到本地文件；\n"
-                "另输出格式化清单（生成的 gif），供 gif优化分析 节点查看优化实际情况"
+                "另输出格式化清单（生成的 gif），供 gif优化分析 节点查看存储情况"
             ),
         )
 
@@ -1049,8 +1049,6 @@ class GifExportNode(SequenceNode):
         path = backend.export_gif(
             artifact, backend.workspace / cls.CACHE_FILENAME,
             fps=float(params["fps"]),
-            optimize_layers=bool(params["optimize_layers"]),
-            optimize_transparency=bool(params["optimize_transparency"]),
             width_percent=int(params["size_percent"]),
         )
         # 清单输出端口：携带生成的 gif 文件路径（gif优化分析 按文件结构解码）。
@@ -1084,6 +1082,11 @@ class DitherNode(SequenceNode):
                 ),
             ),
             help=(
+                "⚠️ 已过时：本节点按 PS「存储为 Web 所用格式」语义设计，"
+                "与 ImageMagick 原生特性差距较大（固定色板/取色方式为手写补丁），"
+                "不建议新工作流使用；请改用「颜色量化」节点"
+                "（IM 原生 -quantize/-colors/-treedepth/-dither/-ordered-dither/-posterize）。"
+                "\n（以下为旧说明，仅存档参考）\n"
                 "输入图片序列\n降低颜色深度并仿色（仿ps但效果欠佳）"
                 "可感知=octree 量化（sRGB）；\n"
                 "随样性=Lab 感知空间量化；\n"
@@ -1109,6 +1112,77 @@ class DitherNode(SequenceNode):
             dither=DITHER.key_of(params["dither"]),
             map_name=params["map"],
             levels=params["levels"],
+        )
+
+
+class ColorQuantizeNode(SequenceNode):
+    """颜色量化节点：IM 原生颜色减少（序列→序列）。
+
+    参数直接映射 ImageMagick 操作符（见[关键 ADR-0076]）：``-quantize`` 量化
+    色彩空间、``-colors`` 颜色数、``-treedepth`` 树深度、``-dither`` 量化仿色、
+    ``-ordered-dither`` 有序仿色预处理、``-posterize`` 海报化。不做 PS「存储为
+    Web 所用格式」语义对齐，不携带旧「颜色深度」节点的固定色板/取色补丁。
+    """
+
+    NODE_NAME = "颜色量化"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "color_quantize", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    # 选项唯一源头：options.QUANTIZE_COLORSPACE / QUANTIZE_DITHER。
+                    ChoiceParam("colorspace", "量化色彩空间", options=QUANTIZE_COLORSPACE),
+                    IntParam("colors", "颜色数", default=256, minimum=2, maximum=256),
+                    IntParam("treedepth", "树深度", default=0, minimum=0, maximum=8),
+                    # 量化仿色与有序仿色互斥：勾选「有序仿色」后置灰（IM CLI 中
+                    # -ordered-dither 与 -dither 是两个独立操作，叠加会双重仿色）。
+                    ChoiceParam("dither", "仿色", options=QUANTIZE_DITHER,
+                                enabled_when=("use_ordered", (False,))),
+                    BoolParam("use_ordered", "有序仿色", default=False),
+                    ChoiceParam("ordered_map", "阈值图", default="o8x8",
+                                choices=ordered_dither_map_names(),
+                                enabled_when=("use_ordered", (True,))),
+                    ChoiceParam("levels", "均匀色阶", default="13", choices=POSTERIZE_LEVELS,
+                                enabled_when=("use_ordered", (True,))),
+                    IntParam("posterize_levels", "海报化色阶(0=关)", default=0,
+                             minimum=0, maximum=256, widget="spin"),
+                ),
+            ),
+            help=(
+                "输入图片序列\n"
+                "按 ImageMagick 原生特性降低颜色数（共享调色板）：\n"
+                "量化色彩空间=-quantize 分桶空间（sRGB 默认；灰度=先转灰度再量化；"
+                "透明=把 Alpha 纳入量化）；\n"
+                "颜色数=-colors（2–256，整条序列共享一个调色板）；\n"
+                "树深度=-treedepth（0=自动）；\n"
+                "仿色=-dither（扩散/无仿色/Riemersma）；\n"
+                "有序仿色=-ordered-dither 预处理（阈值图+均匀色阶，勾选后仿色置灰）；\n"
+                "海报化色阶=-posterize 每通道均匀色阶（0=关闭）。\n"
+                "Alpha：透明空间纳入量化；其余空间保留原 Alpha 精确不变。\n"
+                "输出图片序列。"
+            ),
+        )
+
+    def create_panel(self):
+        # 与格式化节点一致：可拖动滑条逐帧预览序列图片。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.color_quantize_sequence(
+            cls.sequence(inputs),
+            # 标签 → 机器键（后端按机器键分支，稳定不随显示名漂移）。
+            colorspace=QUANTIZE_COLORSPACE.key_of(params["colorspace"]),
+            colors=int(params["colors"]),
+            treedepth=int(params["treedepth"]),
+            dither=QUANTIZE_DITHER.key_of(params["dither"]),
+            use_ordered=bool(params["use_ordered"]),
+            ordered_map=params["ordered_map"],
+            levels=params["levels"],
+            posterize_levels=int(params["posterize_levels"]),
         )
 
 
@@ -1520,6 +1594,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     IconComposeNode,
     GifExportNode,
     DitherNode,
+    ColorQuantizeNode,
     SamplingNode,
     ChannelSplitNode,
     ChannelMergeNode,

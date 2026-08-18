@@ -51,15 +51,18 @@ PNG_CACHE_COMPRESS_LEVEL = 1
 ICON_SIZES: tuple[int, ...] = (16, 24, 32, 48, 64, 128, 256, 512, 1024)
 
 
-def _wand_quantize_all(wand, number_colors: int, dither_index: int, colorspace: str = "srgb") -> None:
+def _wand_quantize_all(
+    wand, number_colors: int, dither_index: int, colorspace: str = "srgb", treedepth: int = 0
+) -> None:
     """对整个图像序列做共享调色板量化（等价 CLI 的 `-colors`）。
 
     wand 高层 `Image.quantize` 只作用于当前帧；`MagickQuantizeImages` 才对
     列表内全部帧建立统一调色板，避免逐帧独立调色板导致的闪烁/偏色。
 
-    ``colorspace`` 是量化分桶的色彩空间（PS「降低颜色深度算法」的实现载体）：
-    ``srgb``（自适应，默认）/ ``lab``（感知）/ ``gray``（灰度）等，取值见
-    wand ``COLORSPACE_TYPES``。等价 CLI ``-quantize <space> -colors N``。
+    ``colorspace`` 是量化分桶的色彩空间（IM `-quantize <space>`）：``srgb``
+    （默认）/ ``lab`` / ``gray`` / ``transparent`` 等，取值见 wand
+    ``COLORSPACE_TYPES``。``treedepth`` 是 octree 树深度（``0`` = 由
+    ImageMagick 自动确定，IM `-treedepth`）。
     """
     from wand.api import library
     from wand.image import COLORSPACE_TYPES
@@ -78,7 +81,7 @@ def _wand_quantize_all(wand, number_colors: int, dither_index: int, colorspace: 
         ctypes.c_void_p(wand),
         number_colors,
         colorspace_index,
-        0,  # treedepth：由 ImageMagick 自行确定
+        int(treedepth),
         dither_index,
         0,  # measure_error
     )
@@ -1415,7 +1418,7 @@ class MediaBackend:
         paths = self._parallel_pil_export(total, output, "纵横比挤压", process)
         return SequenceArtifact(paths, target_w, target_h, artifact.has_alpha, str(output))
 
-    def blank_sequence(self, width: int, height: int, frames: int) -> SequenceArtifact:
+    def blank_sequence(self, width: int, height: int, frames: int, color:str) -> SequenceArtifact:
         """空白序列（无输入 → 序列）：生成纯白不透明 RGBA 序列。
 
         ``width``/``height`` 分辨率与 ``frames`` 帧数均为正整数；每帧
@@ -1454,18 +1457,19 @@ class MediaBackend:
         fps: float | None = None,
         colors: int = 256,
         dither: str = "FloydSteinberg",
-        optimize_layers: bool = True,
-        optimize_transparency: bool = True,
         loop: int = 0,
         width_percent: int = 100,
     ) -> Path:
         """GIF 导出（Wand，无 CLI 子进程）。
 
-        流程：逐帧载入（含缩放/dispose）→ MagickQuantizeImages 共享调色板量化
-        →（可选 optimize_layers 帧优化 / optimize_transparency 透明优化）
+        流程：逐帧载入（含缩放）→ MagickQuantizeImages 共享调色板量化
         → 重设帧延迟 → loop → 保存。
-        与旧 CLI 命令 `-delay -dispose frames -resize -dither -colors -loop
-        -coalesce -layers Optimize` 行为对齐。
+
+        按输入**原样合成**（见[关键 ADR-0077]）：不做帧优化/透明优化，
+        帧间未变化区域全幅存储（旧版 optimize_layers/optimize_transparency
+        参数及其内容包围盒裁剪已移除，优化交由后续「GIF 优化」节点/
+        gifsicle 承担）。与旧 CLI 命令 `-delay -dispose frames -resize
+        -dither -colors -loop` 行为对齐。
         """
         require_wand(self.imagemagick, "GIF 导出")
         import wand.image as wand_image
@@ -1491,7 +1495,6 @@ class MediaBackend:
             artifact, path, delay=delay,
             target_width=target_width, target_height=target_height,
             colors=colors, dither_index=dither_method,
-            optimize_layers=optimize_layers, optimize_transparency=optimize_transparency,
             loop=loop,
         )
 
@@ -1624,6 +1627,122 @@ class MediaBackend:
         finally:
             if fixed_palette is not None:
                 fixed_palette.close()
+        return SequenceArtifact(
+            tuple(paths), artifact.width, artifact.height,
+            artifact.has_alpha, str(output),
+        )
+
+    def color_quantize_sequence(
+        self,
+        artifact: SequenceArtifact,
+        *,
+        colorspace: str = "srgb",
+        colors: int = 256,
+        treedepth: int = 0,
+        dither: str = "floyd_steinberg",
+        use_ordered: bool = False,
+        ordered_map: str = "o8x8",
+        levels: str = "",
+        posterize_levels: int = 0,
+    ) -> SequenceArtifact:
+        """IM 原生颜色量化（序列→序列），输出新的 RGBA PNG 序列。
+
+        参数直接映射 ImageMagick 操作符（见[关键 ADR-0076]，设计上不做 PS 语义
+        对齐、不携带旧颜色深度节点的固定色板/取色补丁）：
+
+        - ``colorspace``：``-quantize <space>`` 量化分桶色彩空间（srgb/lab/
+          gray/transparent 等，wand ``COLORSPACE_TYPES``）；``gray`` 同时把帧
+          转为灰度再量化（等价 ``-colorspace gray -colors N``）；``transparent``
+          把 Alpha 纳入量化（GIF 1-bit 透明语义）；
+        - ``colors``：``-colors`` 目标颜色数（2–256），整条序列共享调色板
+          （``MagickQuantizeImages``，避免逐帧独立调色板闪烁/偏色）；
+        - ``treedepth``：``-treedepth`` octree 树深度（0 = 自动）；
+        - ``dither``：``-dither`` 量化仿色（no / floyd_steinberg / riemersma）；
+        - ``use_ordered``/``ordered_map``/``levels``：``-ordered-dither``
+          逐帧有序仿色预处理（map 可选 `,levels` 后缀），误差扩散之外的原生
+          仿色方式（与量化仿色互斥，面板置灰）；
+        - ``posterize_levels``：``-posterize`` 每通道均匀色阶（0 = 关闭）。
+
+        Alpha 语义：``transparent`` 空间下 Alpha 参与量化（逐帧预摘 Alpha 的
+        掩码机制不适用）；其余空间先摘出 Alpha 掩码、量化 RGB 后回填——保持
+        原 Alpha 逐像素精确（IM 对灰度内容/gray 空间量化会破坏 alpha，见旧
+        节点注释与[ADR-0056]）。
+        """
+        require_wand(self.imagemagick, "颜色量化")
+        from wand.image import Image as WandImage
+
+        alpha_in_quantize = colorspace == "transparent"
+        gray = colorspace == "gray"
+        dither_index = {"no": 1, "riemersma": 2, "floyd_steinberg": 3}.get(dither, 3)
+        map_spec = f"{ordered_map},{levels}" if levels else ordered_map
+        output = self._job_dir("quantize")
+        paths: list[str] = []
+        total = len(artifact.frames)
+        # 非 transparent 空间的 alpha 掩码（与帧一一对应，None=无 alpha）：
+        # 量化前摘出、量化后回填（见方法 docstring 的 Alpha 语义）。
+        alpha_masks: list = []
+        try:
+            with WandImage() as sequence:
+                # 1) 逐帧预处理（灰度转换/有序仿色/海报化/摘 alpha），装入序列。
+                for index, source in enumerate(artifact.frames):
+                    with WandImage(filename=source) as frame:
+                        if gray:
+                            frame.transform_colorspace("gray")
+                        if use_ordered:
+                            frame.ordered_dither(
+                                map_spec,
+                                channel="gray" if gray else "rgb",
+                            )
+                        if posterize_levels > 0:
+                            frame.posterize(posterize_levels, dither="no")
+                        if not alpha_in_quantize and frame.alpha_channel:
+                            alpha_mask = frame.clone()
+                            alpha_mask.alpha_channel = "extract"
+                            frame.alpha_channel = "off"
+                            alpha_masks.append(alpha_mask)
+                        else:
+                            alpha_masks.append(None)
+                        sequence.sequence.append(frame)
+                    self._progress((index + 1) / total, "颜色量化")
+                # 2) 共享调色板量化（整条序列一个调色板）。
+                self._progress(None, "量化调色板")
+                _wand_quantize_all(
+                    sequence.wand,
+                    max(2, min(256, int(colors))),
+                    dither_index,
+                    colorspace=colorspace,
+                    treedepth=treedepth,
+                )
+                # 量化只作用于 RGB（transparent 空间已含 alpha，无掩码），
+                # 把预摘出的 alpha 掩码回填到各帧。
+                for frame, alpha_mask in zip(sequence.sequence, alpha_masks):
+                    if alpha_mask is not None:
+                        frame.composite(alpha_mask, operator="copy_alpha")
+                        alpha_mask.close()
+                self._progress(1.0, "量化调色板")
+                # 3) 逐帧克隆并行导出 PNG（与颜色深度节点同一套并行编码）。
+                clones = [sequence.sequence[index].clone() for index in range(len(sequence.sequence))]
+                try:
+                    targets = [output / f"frame_{index:06d}.png" for index in range(len(clones))]
+                    with ThreadPoolExecutor(max_workers=PNG_EXPORT_WORKERS) as pool:
+                        futures = {
+                            pool.submit(_save_wand_png, clone, target): index
+                            for index, (clone, target) in enumerate(zip(clones, targets))
+                        }
+                        for future in as_completed(futures):
+                            future.result()  # 保存异常在此抛出
+                            self._progress((futures[future] + 1) / total, "导出序列")
+                finally:
+                    for clone in clones:
+                        clone.close()
+                paths = [str(target) for target in targets]
+        finally:
+            for alpha_mask in alpha_masks:
+                if alpha_mask is not None:
+                    try:
+                        alpha_mask.close()
+                    except Exception:
+                        pass
         return SequenceArtifact(
             tuple(paths), artifact.width, artifact.height,
             artifact.has_alpha, str(output),
@@ -1973,29 +2092,14 @@ class MediaBackend:
         target_height: int,
         colors: int,
         dither_index: int,
-        optimize_layers: bool,
-        optimize_transparency: bool,
         loop: int,
-        prep=None,
-        prep_label: str = "载入帧",
     ) -> Path:
-        """GIF 组装公共流程：逐帧载入（可选逐帧预处理/内容裁剪）→ 共享调色板量化
+        """GIF 组装公共流程：逐帧载入（含缩放）→ 共享调色板量化
         → 重设帧延迟 → loop → 保存。
 
-        ``prep(frame)`` 在帧 append 前调用，可对帧做逐帧颜色/仿色处理。
-
-        「帧优化 / 透明优化」用**内容包围盒裁剪**在 Python 侧实现（替代
-        ImageMagick 的 ``optimize_layers()`` / ``optimize_transparency()``——
-        实测 ``optimize_layers()`` 会把透明底重建为不透明背景色，破坏透明源
-        的透明度，见[关键 ADR-0075]）：
-        - 帧优化（``optimize_layers``）：每帧裁剪到非背景内容的包围盒
-          （背景 = 透明源的 alpha 0 / 不透明源的纯白），未裁剪区域由
-          ``dispose=background`` 呈现为背景——「合并帧间未变化区域」；
-        - 透明优化（``optimize_transparency``）：透明源同样裁剪（去除透明
-          边距，未变化像素以透明呈现）；不透明源无透明可优化（保持整帧，
-          与历史行为一致）；
-        - 裁剪后设置 ``page`` 偏移，GIF 写入器按局部帧坐标保存；
-          该语义下裁剪**无损**（coalesce 合成 == 源帧像素一致）。
+        按输入**原样合成**（见[关键 ADR-0077]）：不做帧优化/透明优化，
+        帧间未变化区域全幅存储（旧版内容包围盒裁剪及其 1px 背景色边距
+        机制已移除，优化交由后续「GIF 优化」节点/gifsicle 承担）。
         """
         require_wand(self.imagemagick, "GIF 导出")
         from wand.image import Image as WandImage
@@ -2003,22 +2107,14 @@ class MediaBackend:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         total = len(artifact.frames)
-        # 透明优化对不透明源无透明可优化（历史行为：整帧不裁剪）。
-        optimize_crop = optimize_layers or (optimize_transparency and artifact.has_alpha)
         with WandImage() as gif:
             for index, frame_path in enumerate(artifact.frames):
                 with WandImage(filename=frame_path) as frame:
                     if frame.width != target_width or frame.height != target_height:
                         frame.resize(target_width, target_height)
-                    if prep is not None:
-                        prep(frame)
-                    if optimize_crop:
-                        self._crop_frame_to_content(
-                            frame, artifact.has_alpha, target_width, target_height
-                        )
                     frame.dispose = "background"
                     gif.sequence.append(frame)
-                self._progress((index + 1) / total, prep_label)
+                self._progress((index + 1) / total, "载入帧")
 
             # 说明：进度不再依赖 MagickSetImageProgressMonitor（与 wand 组合存在
             # 随机性原生崩溃，见 _format_animated_image 注释）；各阶段用显式
@@ -2034,50 +2130,6 @@ class MediaBackend:
             gif.save(filename=str(path))
             self._progress(1.0, "导出完成")
         return path
-
-    @staticmethod
-    def _crop_frame_to_content(
-        frame,
-        has_alpha: bool,
-        canvas_width: int,
-        canvas_height: int,
-    ):
-        """把 wand 帧裁剪到内容包围盒（帧/透明优化共用，dispose=background 语义无损）。
-
-        内容判定：透明源 → alpha > 0 的像素；不透明源 → 非纯白像素
-        （与应用「不透明序列=白底」约定一致；内容铺满画布时自然不裁剪）。
-        空内容帧（整帧背景）→ 1×1 背景像素，保持帧数与延迟。
-
-        裁剪时保留 **1px 背景色边距**（透明源的透明 / 不透明源的纯白）：
-        - 裁剪帧自身必须含背景色像素，ImageMagick 的 GIF 写入器才会在量化
-          调色板中保留背景色，并把背景色索引指向它——否则背景色只在画布
-          上、不在任何帧数据里，量化后调色板缺失背景色，未存储区域渲染为
-          错误颜色（实测白底裁剪帧无白边距 → 背景索引落到红色上，旧帧
-          内容泄漏，见[关键 ADR-0075]）；
-        - 透明源的透明边距同时让写入器创建透明索引。
-        裁剪后设置 ``page`` 偏移，使 GIF 写入器保留局部帧坐标。
-        """
-        raw, width, height = _wand_rgba_bytes(frame)
-        array = np.frombuffer(raw, dtype=np.uint8).reshape(height, width, 4)
-        if has_alpha:
-            mask = array[..., 3] > 0
-        else:
-            mask = (array[..., :3] != 255).any(axis=2)
-        if not mask.any():
-            frame.crop(0, 0, 1, 1)
-            left = top = 0
-        else:
-            ys, xs = np.where(mask)
-            left, right = int(xs.min()), int(xs.max()) + 1
-            top, bottom = int(ys.min()), int(ys.max()) + 1
-            # 1px 背景色边距（钳制到画布内）：保证背景色存在于帧数据。
-            left = max(0, left - 1)
-            top = max(0, top - 1)
-            right = min(width, right + 1)
-            bottom = min(height, bottom + 1)
-            frame.crop(left, top, right, bottom)
-        frame.page = (canvas_width, canvas_height, left, top)
-        return frame
 
     # ------------------------------------------------------------------
     # 缓存管理
