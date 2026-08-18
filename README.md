@@ -10,9 +10,9 @@
 - 序列处理：**序列截取**（起始帧/结束帧 int，数值防呆）、**往复**、**抽帧**（按定义帧速/输出帧速比值取帧，帧滑条预览）、**序列长度统一**（按序列A长度统一序列B，延长方式可选：循环复制/均匀采样，帧滑条预览）
 - 一般处理：亮度、饱和度、色相、RGB 色彩平衡、**二值化**（阈值滑条）、**灰度化**、**对比度调整**、**颜色量化节点**（IM 原生 `-quantize/-colors/-treedepth/-dither/-ordered-dither/-posterize`，序列→序列；旧「颜色深度」节点已过时，见 ADR-0076）
 - 分析：**gif调色板查看**（GIF 颜色表与元数据一致、序列统计像素，>256 色报错不支持，禁视频）、**图片1:1分辨率查看**（1:1 不缩放，GIF 直接播放动画）、**gif优化分析**（按文件实际存储结构特殊解码，逐帧 1:1 查看帧优化/透明优化的真实形态，存储帧/合成帧对照）、**ico分辨率查看**（把 ico 各分辨率帧合成为 1:1 拼贴图显示）
-- 输出：GIF 合成、ico合成与 PNG 序列输出（GIF 合成 / ico合成 均含「导出…」按钮：GIF 合成写缓存 preview.gif；ico合成 写缓存 preview.ico，<256 用 32bpp BMP、≥256 用 PNG 的 Vista 式 .ico 容器；两者另输出「格式化清单」端口，供 gif优化分析 / ico分辨率查看 使用）
+- 输出：GIF 合成、GIF 优化、ico合成与 PNG 序列输出（GIF 合成 / GIF 优化 / ico合成 均含「导出…」按钮：GIF 合成与 GIF 优化写缓存 preview.gif；ico合成 写缓存 preview.ico，<256 用 32bpp BMP、≥256 用 PNG 的 Vista 式 .ico 容器；合成节点另输出「格式化清单」端口，供 gif优化分析 / ico分辨率查看 使用）
 
-GIF 合成节点仅保留帧速、尺寸百分比——按输入**原样合成**（见 ADR-0077：不做帧优化/透明优化，帧间未变化区域全幅存储；共享调色板量化固定 256 色 + FloydSteinberg，对已仿色的 ≤256 色序列误差为零；颜色数/仿色由上游「颜色量化」节点控制）。运行后写入缓存 GIF，「导出…」按钮弹出保存框（默认 `output.gif`）直接保存缓存结果，预览框按 GIF 原始尺寸 1:1 显示。「颜色量化节点」是序列→序列的独立处理节点（IM 原生特性，见 ADR-0076）：量化色彩空间（-quantize，sRGB 默认/灰度/透明(含Alpha)/Lab/Luv 等）+ 颜色数（-colors 2–256，整条序列共享调色板）+ 树深度（-treedepth）+ 仿色（-dither：扩散/Riemersma/无仿色）+ 有序仿色（-ordered-dither 阈值图+均匀色阶，勾选后仿色置灰）+ 海报化色阶（-posterize）。旧「颜色深度」节点按 PS「存储为 Web 所用格式」语义设计、与 IM 特性差距较大，已标记**过时**（保留仅为旧存档兼容）。GIF 的 LZW 是格式本身的压缩方式，因此没有放置一个虚假的“LZW 优化”开关；有损 LZW 与更强的帧优化需要 gifsicle/giflossy 等额外后端（[调研存档](docs/research/gifsicle-evaluation.md)，待独立实现「GIF 优化」节点）。
+GIF 合成节点仅保留帧速、尺寸百分比——按输入**原样合成**（见 ADR-0077：不做帧优化/透明优化，帧间未变化区域全幅存储；共享调色板量化固定 256 色 + FloydSteinberg，对已仿色的 ≤256 色序列误差为零；颜色数/仿色由上游「颜色量化」节点控制）。运行后写入缓存 GIF，「导出…」按钮弹出保存框（默认 `output.gif`）直接保存缓存结果，预览框按 GIF 原始尺寸 1:1 显示。「颜色量化节点」是序列→序列的独立处理节点（IM 原生特性，见 ADR-0076）：量化色彩空间（-quantize，sRGB 默认/灰度/透明(含Alpha)/Lab/Luv 等）+ 颜色数（-colors 2–256，整条序列共享调色板）+ 树深度（-treedepth）+ 仿色（-dither：扩散/Riemersma/无仿色）+ 有序仿色（-ordered-dither 阈值图+均匀色阶，勾选后仿色置灰）+ 海报化色阶（-posterize）。旧「颜色深度」节点按 PS「存储为 Web 所用格式」语义设计、与 IM 特性差距较大，已标记**过时**（保留仅为旧存档兼容）。「GIF 优化」节点（gifsicle 后处理，见 ADR-0078）对 GIF 合成输出的 GIF 文件做**文件级优化**：优化级别 -O1/-O2/-O3、有损压缩 --lossy 0–200、GIF 级再降色（--colors+--color-method+--dither+--use-colormap 固定色板）、--careful 兼容模式；gifsicle 1.96 随包放于 `runtime/gifsicle/`（CLI 子进程调用，[调研存档](docs/research/gifsicle-evaluation.md)）。GIF 的 LZW 是格式本身的压缩方式，因此没有放置一个虚假的“LZW 优化”开关。
 
 ## 运行
 
@@ -62,7 +62,7 @@ PYTHONPATH=src uv run python -m anime_gif_node_studio
 
 ## 文档
 
-完整技术文档（架构、预览/合成语义、70 条关键决策记录、测试与打包说明）见 **[docs/ 文档中心](docs/README.md)**。
+完整技术文档（架构、预览/合成语义、78 条关键决策记录、测试与打包说明）见 **[docs/ 文档中心](docs/README.md)**。
 
 ## 测试
 

@@ -180,6 +180,14 @@ class SaveGifParam(FileParam):
 
 
 @dataclass(frozen=True)
+class PaletteFileParam(FileParam):
+    """gifsicle 固定色板文件（GIF 优化节点）：文本色板（每行 ``r g b`` 或
+    ``#rrggbb``）或 GIF 文件的全局色表。"""
+
+    filter: ClassVar[str] = "色板文件 (*.txt *.gif);;文本色板 (*.txt);;GIF (*.gif)"
+
+
+@dataclass(frozen=True)
 class NodeDefinition:
     kind: str
     title: str

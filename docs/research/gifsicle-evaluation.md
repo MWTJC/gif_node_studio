@@ -5,6 +5,16 @@
 > 另行实现独立节点（见关键 ADR-0076）。
 > 最后更新：2026-08-18。
 
+> ✅ **已实施（2026-08，关键 ADR-0078）**：
+> 按本文 §3 集成建议落地「GIF 优化」节点（`gif_optimize`，输入=格式化清单，
+> 输出=优化后 GIF 清单）：优化级别 -O1/-O2/-O3、有损度 --lossy、GIF 级降色
+> （--colors+--color-method+--dither+--use-colormap 固定色板）、--careful；
+> gifsicle 1.96 已本机编译（见 §4 风险表的 Windows 版本缺口——自编译补上
+> oklab/atkinson/use-exact-colormap）并随包放于 `runtime/gifsicle/`；
+> **未采用 pygifsicle**——它本质是 subprocess 包装（零额外价值），且其
+> Windows 二进制仍停留在 eternallybored 1.95；设置「关于」页新增 gifsicle
+> 版本探测。验证：`_verify_gif_optimize.py`。
+
 ---
 
 ## 0. 调研对象与事实速览

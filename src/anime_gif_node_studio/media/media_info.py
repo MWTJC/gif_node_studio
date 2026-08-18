@@ -421,6 +421,7 @@ def describe_output(output: Any) -> dict[str, Any]:
                             pass
                     else:
                         info[f"{name} 文件"] = first.name
+        info.update(output.metadata or {})
         return info
     if isinstance(output, AnalysisResult):
         # 分析类节点：合并预览文件信息与附加元数据（颜色数/分辨率等）。

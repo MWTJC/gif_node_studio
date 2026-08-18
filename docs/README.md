@@ -11,6 +11,14 @@
 
 ## 更新记录
 
+- **2026-08（更新）**：新增「GIF 优化」节点（gifsicle 后处理，
+  关键 ADR-0078）：
+  对 GIF 合成输出的 GIF 文件做**文件级优化**——优化级别 -O1/-O2/-O3、有损压缩
+  --lossy、GIF 级再降色（--colors+--color-method+--dither+--use-colormap
+  固定色板）、--careful 兼容模式；gifsicle 1.96 已本机编译并随包放于
+  `runtime/gifsicle/`（直接 CLI 子进程调用，不采用 pygifsicle 包装）；
+  设置「关于」页新增 gifsicle 版本探测；输出清单端口供 gif优化分析
+  目检优化效果。
 - **2026-08（更新）**：新增 IM 原生「颜色量化」节点（-quantize/-colors/
   -treedepth/-dither/-ordered-dither/-posterize），旧 PS 式「颜色深度」节点
   标记**过时**（保留仅为旧存档兼容，详见关键 ADR-0076）；
@@ -114,12 +122,12 @@
 
 ### 3. 决策记录（复盘时间线）
 
-70 条关键决策按时间线整理，每条一个锚点小节，可被其它页面直接链接：
+78 条关键决策按时间线整理，每条一个锚点小节，可被其它页面直接链接：
 
 - [决策记录总览](decisions/README.md)
   - ADR-0001–ADR-0017：架构地基与 GIF/仿色后端成型
   - ADR-0018–ADR-0033：分析节点、预览细化、UI 交互、日志
-  - ADR-0034–ADR-0055：2026-08 密集迭代（导出/设置/并行/单一源头）
+  - ADR-0034–ADR-0078：2026-08 密集迭代（导出/设置/并行/单一源头）
 
 > 其它页面中的「§10 第 N 条」一律对应「关键决策 #N」。
 
@@ -135,10 +143,11 @@
 
 | 页面 | 内容 | 原文档 |
 |---|---|---|
-| [节点清单](node-list.md) | 37 个节点（`NODE_CLASSES` 顺序） | 附录 |
+| [节点清单](node-list.md) | 39 个节点（`NODE_CLASSES` 顺序） | 附录 |
 | [运存缓存可行性评估](research/memory-cache-evaluation.md) | 中间产物磁盘缓存改运存的收益/风险/分档方案/工作量（未实施） | 2026-08 |
 | [缓存管理增强可行性评估](research/cache-management-evaluation.md) | 缓存总大小限制（默认 4G）+ 可调缓存路径的可行性与工作量（已实施，见关键 ADR-0053） | 2026-08 |
 | [PS 颜色深度对齐研究存档](research/ps-color-reduction.md) | 已回退实验（调色板先行 / 取色方式）；含 2026-08 黑盒差分结论（libimagequant 已排除、kmeans 家族为对齐最优） | `RESEARCH_PS_COLOR_REDUCTION.md` |
+| [gifsicle/pygifsicle 补全性调研存档](research/gifsicle-evaluation.md) | wand 四领域缺口 vs gifsicle 补全（--lossy/-O3/取色/仿色/固定色板）；落地形态 = 「GIF 优化」节点（已实施，见关键 ADR-0078） | 2026-08 |
 
 ---
 

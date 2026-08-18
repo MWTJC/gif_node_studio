@@ -1,8 +1,8 @@
-# 节点清单（37 个，`NODE_CLASSES` 顺序）
+# 节点清单（39 个，`NODE_CLASSES` 顺序）
 
 > 原文档章节：`TECHNICAL.md` 附录。
 
-> 节点库除下列 37 个节点外，另有「背景」分组的**背景框**按钮（NodeGraphQt
+> 节点库除下列 39 个节点外，另有「背景」分组的**背景框**按钮（NodeGraphQt
 > `BackdropNode`，`kind="backdrop"`）——它不是 StudioNode，不进 `NODE_CLASSES`，
 > 无端口/参数/执行，仅作画布分组框；详见关键 ADR-0031。
 
@@ -34,6 +34,7 @@
 | `length_align` | `LengthAlignNode` | 序列处理 | 序列A/序列B→序列B | 序列长度统一：按 A 长度统一 B（B 短于 A 时按方式延长：循环复制按周期重复 [abc]→[abcab]，均匀采样重复帧均匀分布 [abcd]→[aabbccdd]、非整数倍如→[abbcdd]；B 长于 A 时截取前 len(A) 帧）；分辨率不变；供通道合并前对齐各通道长度；帧滑条预览 |
 | `ico_compose` | `IconComposeNode` | 输出 | 序列1..序列6→序列+清单 | ico合成（输出类，含「导出…」按钮）：把若干单帧序列合成为多尺寸图标序列；每个输入序列必须为单帧（长度 ≠ 1 报清晰中文错误）；「自动分级」勾选（默认）取分辨率最高的输入，按常见 icon 分辨率阶梯（16/24/32/48/64/128/256/512/1024）逐级缩小（只缩小不放大，最小保证 16×16，源小于 16×16 报错；非方形源按「适合」等比缩放居中贴方形透明画布不拉伸）；不勾选按端口顺序原样输出各输入单帧（手动提供各尺寸）；输出序列每帧=一个尺寸等级（升序）；运行写缓存 preview.ico（<256 用 32bpp BMP DIB、≥256 用 PNG 的 Vista 式容器），「导出…」弹框保存（默认 output.ico）；帧滑条预览；另输出「格式化清单」端口（各分辨率帧），供 ico分辨率查看 使用 |
 | `gif_export` | `GifExportNode` | 输出 | 序列→序列+清单 | 帧速/尺寸%（按输入**原样合成**，见 ADR-0077：不做帧优化/透明优化，帧间未变化区域全幅存储；颜色数/仿色由上游「颜色量化」节点控制）；「透明预览」勾选（纯显示，绿幕/品红/棋盘格背景，便于观察透明通道）；运行写缓存 preview.gif，「导出…」弹框保存（默认 output.gif）；预览框 1:1（与图片1:1分辨率查看一致，按 GIF 原始尺寸显示）；另输出「格式化清单」端口（生成的 gif 文件），供 gif优化分析 节点查看存储情况 |
+| `gif_optimize` | `GifOptimizeNode` | 输出 | 清单→清单 | GIF 优化节点（gifsicle 后处理，见 ADR-0078）：对 GIF 合成输出的 GIF 文件做**文件级优化**——优化级别（-O1 只存变化区域/-O2 另做透明优化/-O3 多策略择优，默认）+ 有损度（--lossy 0–200，0=关闭，数值越大体积越小伪影越明显）+ GIF 级降色（--colors+--color-method：diversity 严格子集/blend-diversity 混合/median-cut 中位切割，配合仿色 --dither：Floyd-Steinberg/Atkinson/ro64/o3/o4/o8/有序，与固定色板 --use-colormap：web 216 色/灰度/黑白/自定义文本色板或 GIF 色表）+ 兼容模式（--careful）；不保证缩小（罕见变大），--lossy/--colors 不可逆重复优化累积伪影；运行写缓存 preview.gif（优化后），「导出…」弹框保存；预览框 1:1；输出「格式化清单」端口（优化后的 gif），供 gif优化分析 目检优化效果（存储帧视图） |
 | `dither` | `DitherNode` | 一般处理 | 序列→序列 | ⚠️ **已过时**（见 ADR-0076）：颜色深度节点（PS「存储为 Web 所用格式」式，不实现「可选择」）——降低颜色深度算法（可感知(自适应)/随样性(感知)/受限(Web)/灰度/黑白/Windows/Mac OS）+ 仿色算法（扩散/无仿色/图案/杂色）+ 颜色数 + 图案阈值图/均匀色阶；互斥控件置灰（颜色数仅可感知/随样性/灰度可用，阈值图/均匀色阶仅图案时可用）；黑白输出只有纯黑/纯白；Windows/Mac OS 走 data/palettes/ 系统色板 PNG（可替换）；帧滑条预览。保留仅为旧存档兼容，新工作流用「颜色量化」 | 
 | `color_quantize` | `ColorQuantizeNode` | 一般处理 | 序列→序列 | 颜色量化节点（IM 原生，见 ADR-0076）：量化色彩空间（-quantize：sRGB/RGB/灰度/透明(含Alpha)/Lab/Luv/LCH/HCL/YCbCr/HSB/HSV/HSL/HWB/CMYK/XYZ/Log）+ 颜色数（-colors 2–256，整条序列共享调色板）+ 树深度（-treedepth 0=自动）+ 仿色（-dither：扩散(Floyd-Steinberg)/Riemersma/无仿色）+ 有序仿色（-ordered-dither：阈值图+均匀色阶，勾选后仿色置灰）+ 海报化色阶（-posterize 每通道均匀色阶，0=关闭）；灰度空间=先转灰度再量化（等价 -colorspace gray -colors N）；透明空间=Alpha 纳入量化（GIF 1-bit 透明语义），其余空间保留原 Alpha 精确不变；帧滑条预览 |
 | `sampling` | `SamplingNode` | 序列处理 | 序列→序列 | 抽帧：定义帧速/输出帧速（int，纯数值框，由用户输入）按比值抽帧（间隔=定义/输出，目标帧驱动，如 30→12 取源 0、2、5、8…）；输出 ≥ 定义时不抽帧；帧滑条预览 |

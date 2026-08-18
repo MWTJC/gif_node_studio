@@ -51,3 +51,11 @@
     画布重绘，恢复前台后继续——实测 800×450 1:1 GIF 播放 ≈10% CPU → 暂停后 0.00%。
     剩余空转开销：5s 心跳定时器（faulthandler 卡死检测，<0.1%）与 Qt 事件循环
     本身，无法再降（检测机制的有意取舍）。
+14. **GIF 优化节点依赖 gifsicle CLI 子进程（2026-08 已实现，见关键 ADR-0078）**：
+    「GIF 优化」节点通过 subprocess 调用随包 `runtime/gifsicle/gifsicle.exe`
+    （GPL v2——随包分发需附其源码与 LICENSE，不感染宿主应用）。这与第 7 条的
+    「纯 ctypes Wand、不派生 magick.exe」决策不同：gifsicle 无官方库/ctypes
+    绑定、Python 生态无等价替代，只能做文件进/文件出的单次有界子进程调用。
+    运行时缺失时该节点报清晰中文错误；设置「关于」页显示 gifsicle 版本探测
+    结果。优化语义边界：`-O` 不保证缩小（罕见变大）；`--lossy/--colors`
+    不可逆，重复优化累积伪影。

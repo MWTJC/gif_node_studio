@@ -5,6 +5,7 @@ import io
 import os
 import re
 import shutil
+import subprocess
 import threading
 import time
 import uuid
@@ -17,6 +18,12 @@ import numpy as np
 from PIL import Image, ImageEnhance
 
 from ..core.domain import CropSpec, MediaKind, MediaManifest, SequenceArtifact
+from .gifsicle import (
+    GIFSICLE_TIMEOUT_S,
+    build_gifsicle_args,
+    configure_gifsicle,
+    require_gifsicle,
+)
 from .imagemagick import ImageMagickRuntime, configure_imagemagick, require_wand
 from .media_info import (
     gif_native_fps,
@@ -1497,6 +1504,106 @@ class MediaBackend:
             colors=colors, dither_index=dither_method,
             loop=loop,
         )
+
+    def optimize_gif(
+        self,
+        manifest: MediaManifest,
+        path: str | Path,
+        *,
+        optimize: str = "o3",
+        lossy: int = 0,
+        recolor: bool = False,
+        colors: int = 128,
+        color_method: str = "diversity",
+        dither: str = "floyd-steinberg",
+        colormap: str = "none",
+        colormap_file: str | None = None,
+        careful: bool = False,
+    ) -> tuple[MediaManifest, int, int]:
+        """gifsicle 后处理：GIF 文件级优化（文件进/文件出，一次有界子进程调用）。
+
+        对应[关键 ADR-0078]的「GIF 优化」节点后端：输入为 GIF 文件清单
+        （GIF 合成节点的「格式化清单」输出），输出为优化后的 GIF 文件——
+        wand 管像素质量（合成），gifsicle 管文件体积（-O3 帧优化 /
+        --lossy 有损压缩 / GIF 级再降色 / 固定色板），职责互补，不破坏
+        wand 组装的共享调色板。
+
+        参数（机器键，见 ``options.GIFSICLE_*`` 与 ``gifsicle.build_gifsicle_args``）：
+        ``optimize`` = none/o1/o2/o3；``lossy`` = 0–200（0=不启用有损）；
+        ``recolor`` 开启 GIF 级再降色后，``colors``（2–256）/``color_method``
+        （diversity/blend-diversity/median-cut）/``dither``（none/…）/
+        ``colormap``（none/web/gray/bw/file）与 ``colormap_file`` 生效；
+        ``careful`` = --careful 兼容模式。
+
+        返回 ``(新清单, 优化前字节数, 优化后字节数)``；输出先写临时文件
+        再原子替换到 ``path``（失败不破坏旧缓存）。
+        """
+        runtime = configure_gifsicle()
+        require_gifsicle(runtime, "GIF 优化")
+        if manifest is None or not manifest.sources:
+            raise ValueError("GIF 优化：节点无输入")
+        source = Path(manifest.sources[0])
+        if not source.is_file() or source.suffix.lower() != ".gif":
+            raise ValueError(f"GIF 优化：输入清单必须指向 GIF 文件（{source}）")
+        palette_path: Path | None = None
+        if colormap == "file":
+            if not colormap_file:
+                raise ValueError("GIF 优化：固定色板选择「自定义文件」但未提供色板文件")
+            palette_path = Path(colormap_file)
+            if not palette_path.is_file():
+                raise ValueError(f"GIF 优化：色板文件不存在：{palette_path}")
+
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(f"{path.name}.tmp")
+        args = build_gifsicle_args(
+            source,
+            temp,
+            optimize=optimize,
+            lossy=lossy,
+            recolor=recolor,
+            colors=colors,
+            color_method=color_method,
+            dither=dither,
+            colormap=colormap,
+            colormap_file=str(palette_path) if palette_path is not None else None,
+            careful=careful,
+        )
+        before = source.stat().st_size
+        # 单次子进程调用（gifsicle 无进度 API）；期间进度为不确定态，
+        # 停止落在下一个检查点（与 wand 长调用的限制一致）。
+        self._progress(None, "gifsicle 优化中")
+        try:
+            proc = subprocess.run(
+                [str(runtime.exe), *args],
+                capture_output=True,
+                text=True,
+                timeout=GIFSICLE_TIMEOUT_S,
+                errors="replace",
+            )
+        except subprocess.TimeoutExpired:
+            self._remove_path(temp)
+            raise ValueError(
+                f"gifsicle 优化超时（超过 {GIFSICLE_TIMEOUT_S} 秒），"
+                "请降低优化级别或减小 GIF"
+            ) from None
+        if proc.returncode != 0:
+            self._remove_path(temp)
+            detail = (proc.stderr or proc.stdout or "").strip()
+            raise ValueError(
+                f"gifsicle 优化失败（exit {proc.returncode}）：{detail[:300]}"
+            )
+        if not temp.is_file() or temp.stat().st_size == 0:
+            self._remove_path(temp)
+            raise ValueError("gifsicle 优化失败：未生成输出文件")
+        try:
+            os.replace(temp, path)
+        except OSError:
+            self._remove_path(temp)
+            raise
+        after = path.stat().st_size
+        self._progress(1.0, "优化完成")
+        return MediaManifest(MediaKind.ANIMATED_IMAGE, (str(path),)), before, after
 
     def color_reduce_sequence(
         self,

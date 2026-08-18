@@ -253,3 +253,65 @@ LENGTH_ALIGN_METHOD = ChoiceGroup(
     ),
     default="循环复制",
 )
+
+# GIF 优化节点（gifsicle 后处理，见关键 ADR-0078）：优化级别映射 gifsicle
+# `-O1/-O2/-O3`（-O1 只存变化区域；-O2 另做透明优化；-O3 多策略择优，
+# 不保证缩小、罕见变大）；「无」不传 -O。
+GIFSICLE_OPTIMIZE = ChoiceGroup(
+    "optimize",
+    (
+        ChoiceOption("无", "none"),
+        ChoiceOption("O1(基础)", "o1"),
+        ChoiceOption("O2(透明)", "o2"),
+        ChoiceOption("O3(择优)", "o3"),
+    ),
+    default="O3(择优)",
+)
+
+# GIF 优化节点：GIF 级再降色的取色方法（--color-method）。
+# diversity（xv 算法，默认）= 从现有颜色取**严格子集**（不产生原图不存在
+# 的中间色）；blend-diversity = 对色群取混合色；median-cut = Heckbert 经典
+# 中位切割。仅配合 --colors 生效。
+GIFSICLE_COLOR_METHOD = ChoiceGroup(
+    "color_method",
+    (
+        ChoiceOption("diversity(严格子集)", "diversity"),
+        ChoiceOption("blend-diversity(混合)", "blend-diversity"),
+        ChoiceOption("median-cut(中位切割)", "median-cut"),
+    ),
+    default="diversity(严格子集)",
+)
+
+# GIF 优化节点：GIF 级再降色的仿色方法（--dither）。floyd-steinberg 为
+# gifsicle 默认；atkinson 为 1.96 新增（局部化图案，适合大片纯色）；
+# ro64/o3/o4/o8/ordered 为有序模式（专为避免动画帧间闪烁伪影设计，
+# 1.77 起）。仅配合 --colors/--use-colormap 生效。
+GIFSICLE_DITHER = ChoiceGroup(
+    "dither",
+    (
+        ChoiceOption("无仿色", "none"),
+        ChoiceOption("Floyd-Steinberg", "floyd-steinberg"),
+        ChoiceOption("Atkinson", "atkinson"),
+        ChoiceOption("ro64", "ro64"),
+        ChoiceOption("o3", "o3"),
+        ChoiceOption("o4", "o4"),
+        ChoiceOption("o8", "o8"),
+        ChoiceOption("有序(ordered)", "ordered"),
+    ),
+    default="Floyd-Steinberg",
+)
+
+# GIF 优化节点：固定色板（--use-colormap）。web=内建 216 色 Web-safe 色板；
+# gray/bw=灰度/黑白内建色板；自定义文件=文本色板（每行 `r g b` 或
+# `#rrggbb`）或 GIF 文件的全局色表；配合 --colors N 可取色板子集。
+GIFSICLE_COLORMAP = ChoiceGroup(
+    "colormap",
+    (
+        ChoiceOption("不使用", "none"),
+        ChoiceOption("web(216色)", "web"),
+        ChoiceOption("灰度(gray)", "gray"),
+        ChoiceOption("黑白(bw)", "bw"),
+        ChoiceOption("自定义文件", "file"),
+    ),
+    default="不使用",
+)

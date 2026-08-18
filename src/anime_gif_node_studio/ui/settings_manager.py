@@ -22,6 +22,7 @@ from typing import Any
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..media.gifsicle import configure_gifsicle
 from ..media.imagemagick import configure_imagemagick
 from ..core.paths import app_root_dir
 
@@ -460,7 +461,7 @@ class SettingsDialog(QtWidgets.QDialog):
 
         about_layout.addSpacing(6)
         stack = QtWidgets.QLabel(
-            "技术栈：PySide6 · NodeGraphQt · PyAV · Pillow · Wand (ImageMagick)"
+            "技术栈：PySide6 · NodeGraphQt · PyAV · Pillow · Wand (ImageMagick) · gifsicle"
         )
         stack.setWordWrap(True)
         about_layout.addWidget(stack)
@@ -475,6 +476,17 @@ class SettingsDialog(QtWidgets.QDialog):
             QtCore.Qt.TextInteractionFlag.TextSelectableByMouse
         )
         about_layout.addWidget(im_runtime)
+
+        about_layout.addSpacing(6)
+        gifsicle_title = QtWidgets.QLabel("gifsicle（GIF 优化后端）")
+        gifsicle_title.setStyleSheet("font-weight:bold")
+        about_layout.addWidget(gifsicle_title)
+        gifsicle_runtime = QtWidgets.QLabel(self._gifsicle_runtime_text())
+        gifsicle_runtime.setWordWrap(True)
+        gifsicle_runtime.setTextInteractionFlags(
+            QtCore.Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        about_layout.addWidget(gifsicle_runtime)
 
         settings_location = QtWidgets.QLabel(f"设置文件：{self.settings.path}")
         settings_location.setWordWrap(True)
@@ -526,6 +538,29 @@ class SettingsDialog(QtWidgets.QDialog):
         ]
         if runtime.home is None:
             lines.append("随包运行时 runtime/imagemagick/ 未找到，当前由系统解析。")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _gifsicle_runtime_text() -> str:
+        """关于页的 gifsicle 运行时摘要：随包 gifsicle.exe 路径与版本探测。
+
+        通过 ``configure_gifsicle()``（幂等，进程内只探测一次）拿到可执行
+        文件路径与 ``--version`` 解析的版本号；运行时缺失时明确提示，
+        避免用户误以为 GIF 优化节点可用。
+        """
+        runtime = configure_gifsicle()
+        if not runtime.available or runtime.exe is None:
+            return (
+                "依赖文件：未找到（runtime/gifsicle/gifsicle.exe）\n"
+                "版本：—\n"
+                "GIF 优化节点不可用（CLI 子进程后端缺失）。"
+            )
+        lines = [
+            f"依赖文件：{runtime.exe}",
+            f"版本：{runtime.version or '（未知）'}",
+        ]
+        if runtime.version_line:
+            lines.append(runtime.version_line)
         return "\n".join(lines)
 
     # --- 事件 ---

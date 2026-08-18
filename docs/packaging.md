@@ -1,6 +1,8 @@
-# 发行打包：需随程序携带的 ImageMagick 运行时
+# 发行打包：需随程序携带的运行时（ImageMagick + gifsicle）
 
 > 原文档章节：`TECHNICAL.md` §13。
+
+## ImageMagick 运行时（Wand 后端）
 
 Wand 通过 ctypes 绑定 MagickWand/MagickCore 动态库，因此**发行包必须包含 ImageMagick 运行时文件**（`magick.exe` CLI 不需要）。运行时目录唯一约定为 `app_root_dir()/runtime/imagemagick/`：打包后（Nuitka standalone / PyInstaller）`app_root_dir()` = exe 所在目录，即 exe 旁 `runtime/imagemagick/`；开发态 `app_root_dir()` 返回**包目录** `src/anime_gif_node_studio`（见 `core/paths.py`），项目根 `runtime/imagemagick/` 不会被探测（见下「运行时发现与回退」）。运行时由 `scripts/prepare_imagemagick_runtime.py` 生成（约 10 MB；源目录 = 脚本顶部 `SOURCE_DIR` 变量，可用环境变量 `IMAGEMAGICK_SOURCE_DIR` 覆盖），清单见下表：
 
@@ -45,6 +47,27 @@ IMAGEMAGICK_SOURCE_DIR="$IM_DIR" python scripts/prepare_imagemagick_runtime.py
 > 脚本默认写入 `src/anime_gif_node_studio/runtime/imagemagick/`（开发态 `app_root_dir()` 所指）；
 > 发行版探测的是 exe 旁 `runtime/imagemagick/`——`__main__.py` 的
 > `--include-data-dir={MAIN_DIRECTORY}/runtime/=./runtime/` 把它随包携带。
+
+## gifsicle 运行时（GIF 优化后端，2026-08 新增）
+
+「GIF 优化」节点（关键 ADR-0078）
+通过 CLI 子进程调用 gifsicle（GPL v2）。运行时唯一约定为
+`app_root_dir()/runtime/gifsicle/`（exe 旁或开发态包目录下），当前为
+**本机编译的 1.96**（`gifsicle.exe` + `gifdiff.exe`，PE32+ x64，
+`--version` = "LCDF Gifsicle 1.96 (Windows)"；编译步骤与 Makefile.w32 的
+`kcolor.obj` 修复见 `media/gifsicle.py` 注释引用的调研存档/技能）。
+eternallybored 移植版只有 1.95（缺 1.96 的 `--gamma=oklab` /
+`--dither=atkinson` / `--use-exact-colormap`），本项目不使用。
+
+- 探测：`media/gifsicle.py` 的 `configure_gifsicle()` 只认
+  `runtime/gifsicle/`（glob `gifsicle.exe`），幂等缓存；缺失时「GIF 优化」
+  节点报清晰错误，设置「关于」页显示未找到。
+- 随包：与 ImageMagick 运行时同一 `--include-data-dir={MAIN_DIRECTORY}/runtime/`
+  规则，整目录进 dist（约 0.7 MB）；**无额外 DLL 依赖**（静态链接的
+  PE32+，VC 运行库由系统提供）。
+- 合规：gifsicle 为 **GPL v2**——随发行包分发 gifsicle.exe 需附其源码与
+  LICENSE（不感染宿主应用；与 ImageMagick 运行时的 License.txt/NOTICE.txt
+  模式并存）。
 
 ## Nuitka standalone 打包（2026-08 修正：exe 启动报错排查）
 

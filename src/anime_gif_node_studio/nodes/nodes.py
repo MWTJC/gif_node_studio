@@ -21,7 +21,7 @@ from ..core.domain import (
     SequenceArtifact,
     compose_trim,
 )
-from ..media.media_info import source_frame_count, video_duration_seconds
+from ..media.media_info import format_bytes, source_frame_count, video_duration_seconds
 from .node_base import (
     BoolParam,
     ChoiceParam,
@@ -32,6 +32,7 @@ from .node_base import (
     IntParam,
     NodeCategory,
     NodeDefinition,
+    PaletteFileParam,
     ParameterPanel,
     PortDefinition,
     PortType,
@@ -42,6 +43,10 @@ from ..core.options import (
     COLOR_REDUCE_ALGORITHM,
     CROP_ASPECT,
     DITHER,
+    GIFSICLE_COLORMAP,
+    GIFSICLE_COLOR_METHOD,
+    GIFSICLE_DITHER,
+    GIFSICLE_OPTIMIZE,
     LENGTH_ALIGN_METHOD,
     QUANTIZE_COLORSPACE,
     QUANTIZE_DITHER,
@@ -1058,6 +1063,103 @@ class GifExportNode(SequenceNode):
         return MultiOutput({"序列图片": artifact, "格式化清单": manifest})
 
 
+class GifOptimizeNode(StudioNode):
+    """GIF 优化节点：gifsicle 后处理（GIF 文件级优化，见[关键 ADR-0078]）。
+
+    输入为 GIF 文件清单（GIF 合成节点的「格式化清单」输出端口），输出
+    更新后的清单指向优化后的 GIF——wand 管像素质量（合成），gifsicle 管
+    文件体积（-O3 帧优化 / --lossy 有损压缩 / GIF 级再降色 / 固定色板），
+    职责互补，不破坏 wand 组装的共享调色板。
+    """
+
+    NODE_NAME = "GIF 优化（gifsicle）"
+
+    # 导出终端节点的框架契约：与 GIF 合成节点一致——固定缓存 preview.gif，
+    # 导出按钮把优化后的 GIF 复制到用户路径（ui.py 按 EXPORT_KIND 分派）。
+    EXPORT_KIND = "gif"
+    CACHE_FILENAME = "preview.gif"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "gif_optimize", self.NODE_NAME, NodeCategory.OUTPUT,
+                inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
+                outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
+                params=(
+                    # 选项唯一源头：options.GIFSICLE_*（机器键 = gifsicle
+                    # CLI 选项，后端经 key_of 分支）。
+                    ChoiceParam("optimize", "优化级别", options=GIFSICLE_OPTIMIZE),
+                    IntParam("lossy", "有损度(0=关)", default=0, minimum=0, maximum=200),
+                    # GIF 级再降色总开关：勾选后颜色数/取色方法/仿色/固定色板
+                    # 可用（gifsicle 的 --dither/--color-method/--use-colormap
+                    # 仅配合 --colors 生效，未勾选时这些参数不参与命令行）。
+                    BoolParam("recolor", "GIF 级降色", default=False),
+                    IntParam("colors", "颜色数", default=128, minimum=2, maximum=256,
+                             enabled_when=("recolor", (True,))),
+                    ChoiceParam("color_method", "取色方法", options=GIFSICLE_COLOR_METHOD,
+                                enabled_when=("recolor", (True,))),
+                    ChoiceParam("dither", "仿色", options=GIFSICLE_DITHER,
+                                enabled_when=("recolor", (True,))),
+                    ChoiceParam("colormap", "固定色板", options=GIFSICLE_COLORMAP,
+                                enabled_when=("recolor", (True,))),
+                    PaletteFileParam("colormap_file", "色板文件",
+                                     enabled_when=("colormap", ("自定义文件",))),
+                    BoolParam("careful", "兼容模式(--careful)", default=False),
+                ),
+            ),
+            help=(
+                "输入格式化清单（GIF 合成节点生成的 GIF 文件）\n"
+                "用 gifsicle 做 GIF 文件级优化（不改变像素合成，只压缩文件体积）：\n"
+                "优化级别=-O1（只存变化区域）/-O2（另做透明优化）/-O3（多策略择优，默认）；\n"
+                "有损度=--lossy 0–200（0=关闭；数值越大体积越小、伪影越明显）；\n"
+                "GIF 级降色=--colors+--color-method 对 GIF 再降色（diversity 从现有颜色\n"
+                "取严格子集，不产生中间色；blend-diversity 混合色；median-cut 中位切割），\n"
+                "配合仿色（--dither：Floyd-Steinberg/Atkinson/ro64/o3/o4/o8/有序）与\n"
+                "固定色板（--use-colormap：web 216 色/灰度/黑白/自定义文本色板或 GIF 色表）；\n"
+                "兼容模式=--careful（极小化 GIF 兼容老 Java/IE 播放器）；\n"
+                "不保证缩小（罕见变大）；--lossy/--colors 不可逆，重复优化累积伪影。\n"
+                "输出格式化清单（优化后的 GIF），可导出到本地文件；\n"
+                "优化效果可用 gif优化分析 节点目检（存储帧视图）"
+            ),
+        )
+
+    def create_panel(self):
+        # 与 GIF 合成节点一致：导出按钮 + 预览框按 GIF 原始像素 1:1 显示。
+        return ParameterPanel(self.definition, export_enabled=True, preview_1to1=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        manifest = cls.require_input(inputs)
+        if not isinstance(manifest, MediaManifest):
+            raise ValueError("GIF 优化：输入必须是格式化清单")
+        # 无路径参数：始终写入本节点工作区的固定缓存文件 preview.gif，
+        # 导出按钮把该文件复制到用户选择的路径。
+        path = backend.workspace / cls.CACHE_FILENAME
+        optimized, before, after = backend.optimize_gif(
+            manifest,
+            path,
+            # 标签 → 机器键（后端按机器键分支，稳定不随显示名漂移）。
+            optimize=GIFSICLE_OPTIMIZE.key_of(params["optimize"]),
+            lossy=int(params["lossy"]),
+            recolor=bool(params["recolor"]),
+            colors=int(params["colors"]),
+            color_method=GIFSICLE_COLOR_METHOD.key_of(params["color_method"]),
+            dither=GIFSICLE_DITHER.key_of(params["dither"]),
+            colormap=GIFSICLE_COLORMAP.key_of(params["colormap"]),
+            colormap_file=params.get("colormap_file") or None,
+            careful=bool(params["careful"]),
+        )
+        ratio = f"{after / before * 100:.1f}%" if before > 0 else "—"
+        return MultiOutput(
+            {"格式化清单": optimized},
+            metadata={
+                "优化前大小": format_bytes(before),
+                "优化后大小": format_bytes(after),
+                "压缩率": ratio,
+            },
+        )
+
+
 class DitherNode(SequenceNode):
     """颜色深度节点：序列→序列（PS「存储为 Web 所用格式」式降低颜色深度 + 仿色）。"""
 
@@ -1595,6 +1697,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     LengthAlignNode,
     IconComposeNode,
     GifExportNode,
+    GifOptimizeNode,
     DitherNode,
     ColorQuantizeNode,
     SamplingNode,
