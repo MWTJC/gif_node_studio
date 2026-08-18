@@ -1061,7 +1061,7 @@ class GifExportNode(SequenceNode):
 class DitherNode(SequenceNode):
     """颜色深度节点：序列→序列（PS「存储为 Web 所用格式」式降低颜色深度 + 仿色）。"""
 
-    NODE_NAME = "颜色深度"
+    NODE_NAME = "颜色深度（已过时）"
 
     def __init__(self):
         super().__init__(
@@ -1126,7 +1126,7 @@ class ColorQuantizeNode(SequenceNode):
     Web 所用格式」语义对齐，不携带旧「颜色深度」节点的固定色板/取色补丁。
     """
 
-    NODE_NAME = "颜色量化"
+    NODE_NAME = "颜色量化（IM）"
 
     def __init__(self):
         super().__init__(
