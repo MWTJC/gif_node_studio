@@ -10,9 +10,12 @@
    如需即时适配，可在重命名路径主动调用 `node.view.draw_node()`（未实现）。
 3. **目录构建需 QApplication**：`_definitions_by_class()` 实例化全部节点类（约 57 ms），
    只能在 QApplication 存在时调用；无 GUI 的脚本场景需先建 Qt 应用。
-4. **旧预设不兼容**：`TrimNode`/`kind="trim"` 已移除；且截取节点参数已从秒/帧号 → 百分比（0–100%）
+4. **旧预设数值级迁移**：`TrimNode`/`kind="trim"` 已移除；且截取节点参数已从秒/帧号 → 百分比（0–100%）
    又改为「起点 % + 持续秒数/帧数」（`start`/`duration`），旧预设中的 `start`/`end` 数值
    会被重新解释或丢失，需重建（无迁移实现；如需兼容，可注册 `TrimNode` 别名类并映射到 `time_trim`）。
+   自 ADR-0080起，旧存档**可以读取**：已删除的
+   参数/节点类型会被丢弃并弹窗提示（不再抛 `NodePropertyError` 崩溃），缺失参数回落默认值；
+   但旧数值不会被换算为新的参数语义。
 5. **`runner/engine.py` 未使用**：`ExecutionGraph`/`RuntimeNode` 无任何引用（历史遗留）。
    建议：删除，或作为框架无关引擎恢复用于无 GUI 测试/批处理。
 6. **视频首帧提取成本**：`extract_first_frame` 用 PyAV 解码至首个关键帧（首个 GOP），

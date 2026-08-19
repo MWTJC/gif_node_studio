@@ -6,6 +6,8 @@ import random
 import shutil
 import tempfile
 import time
+from copy import deepcopy
+from dataclasses import dataclass, field
 from pathlib import Path
 from loguru import logger
 
@@ -19,7 +21,14 @@ from ..nodes.backdrop import BACKDROP_DEFINITION, BACKDROP_HELP, EditableBackdro
 from ..core.domain import AnalysisResult, MediaKind, MediaManifest, MultiOutput, SequenceArtifact
 from ..core.logging_setup import add_faulthandler_observer, heartbeat, setup_logging
 from ..media.media_info import describe_output, display_metadata, format_bytes
-from ..nodes.node_base import ParameterPanel, PortType, SliderSpinBox, StudioNode
+from ..nodes.node_base import (
+    ChoiceParam,
+    NodeDefinition,
+    ParameterPanel,
+    PortType,
+    SliderSpinBox,
+    StudioNode,
+)
 from ..nodes.nodes import NODE_CLASSES, NodeCategory, node_class_by_kind, node_definitions, node_help_by_kind
 from .settings_manager import (
     SettingsDialog,
@@ -67,6 +76,120 @@ def save_session_clean(graph, path) -> None:
             node_data.pop(key, None)
     with open(path, "w", encoding="utf-8") as file_out:
         json.dump(data, file_out, indent=2, separators=(",", ":"))
+
+
+# ---------------------------------------------------------------------------
+# 旧存档兼容读取：按当前节点定义清洗会话数据（ADR-0080）
+# ---------------------------------------------------------------------------
+# NodeGraphQt 的 _deserialize 对每个节点 custom 字典里的每个键调用
+# model.set_property，未知键直接抛 NodePropertyError——旧存档因节点参数
+# 变更（如 ADR-0077 移除 GIF 合成的 optimize_layers/optimize_transparency）必然
+# 命中，导致整个方案无法读取且界面上无任何提示。方案 = 反序列化前按
+# 节点 type_ 清洗 custom：丢弃当前节点不存在的键、choice 取值回退默认值；
+# 缺失的参数键无需处理（NodeGraphQt 对缺失属性保持模型默认值，加载后的
+# 模型→面板同步也按当前参数定义重建）。
+
+
+@dataclass
+class SessionLoadReport:
+    """旧存档兼容读取的调整报告（供加载/导入后的用户提示）。"""
+
+    dropped_params: list[tuple[str, str, tuple[str, ...]]] = field(default_factory=list)
+    # (节点标题, type_, 被丢弃的参数键) —— 节点里已不存在的参数
+    unknown_types: list[tuple[str, str]] = field(default_factory=list)
+    # (type_, 节点标题) —— 当前未注册的节点类型（NodeGraphQt 静默跳过该节点）
+    reset_choices: list[tuple[str, str, str]] = field(default_factory=list)
+    # (节点标题, 参数名, 旧值) —— choice 取值已不在当前选项内，回退到默认值
+
+    def has_adjustments(self) -> bool:
+        return bool(self.dropped_params or self.unknown_types or self.reset_choices)
+
+
+# type_ → (该节点类型当前接受的自定义属性名集合, 参数定义或 None)。按
+# type_ 记忆化：一个进程内节点注册是静态的，同一类型只需实例化一次。
+_NODE_COMPAT_CACHE: dict[str, tuple[frozenset[str], NodeDefinition | None]] = {}
+
+
+def _node_compat_info(identifier: str, factory) -> tuple[frozenset[str], NodeDefinition | None] | None:
+    """返回 ``(allowed_custom_keys, definition)``，未注册类型返回 None。
+
+    allowed 派生自节点实例模型（``model.properties`` ∪
+    ``model.custom_properties``），与 NodeGraphQt _deserialize 里
+    ``model.set_property`` 的合法键判定完全一致——参数、内嵌面板属性
+    （node_parameters）以及未来任何新增自定义属性都会自动包含，不随
+    StudioNode 的参数声明方式漂移。
+    """
+    cached = _NODE_COMPAT_CACHE.get(identifier)
+    if cached is not None:
+        return cached
+    node_class = factory.nodes.get(identifier)
+    if node_class is None:
+        return None
+    node = node_class()  # 无参构造是 NodeGraphQt 契约；面板为 Qt 控件，需已存在 QApplication
+    cached = (
+        frozenset(node.model.properties) | frozenset(node.model.custom_properties),
+        getattr(node, "definition", None),
+    )
+    _NODE_COMPAT_CACHE[identifier] = cached
+    return cached
+
+
+def sanitize_session_data(data: dict, factory) -> SessionLoadReport:
+    """旧存档兼容清洗：过滤当前节点类不支持的参数/取值，返回调整报告。
+
+    在 ``graph.load_session``/``import_session`` 之前对解析出的会话字典逐
+    节点处理（存档文件本身不改写）：
+
+    - ``custom`` 中不在当前节点模型属性集合里的键：丢弃并记录（否则
+      NodeGraphQt 抛 ``NodePropertyError``，整个方案读不出来）；
+    - choice 参数的存档取值已不在当前选项内：回退为该参数默认值并记录
+      （QComboBox.setCurrentText 对未知文本静默保持原索引，不回退会导致
+      ``node.params`` 与面板控件值分歧）。旧存档 custom 里冗余的
+      ``node_parameters`` 内嵌字典同样回退——反序列化期间面板
+      ``set_values`` 先于加载后的模型同步执行，未知 aspect 类标签会抛
+      ``KeyError``；
+    - 存档节点类型未注册：NodeGraphQt 静默跳过该节点及其连线，记录以便
+      加载后提示用户。
+    """
+    report = SessionLoadReport()
+
+    def _coerce_choices(container: dict, definition: NodeDefinition, title: str, reported: set[str]) -> None:
+        for param in definition.params:
+            if not isinstance(param, ChoiceParam) or not param.choices:
+                continue
+            value = container.get(param.name)
+            if isinstance(value, str) and value not in param.choices:
+                container[param.name] = deepcopy(param.default)
+                if param.name not in reported:
+                    reported.add(param.name)
+                    report.reset_choices.append((title, param.name, value))
+
+    for n_id, n_data in data.get("nodes", {}).items():
+        if not isinstance(n_data, dict):
+            continue
+        identifier = n_data.get("type_")
+        title = str(n_data.get("name") or identifier or n_id)
+        info = _node_compat_info(identifier, factory) if isinstance(identifier, str) else None
+        if info is None:
+            if identifier is not None:
+                report.unknown_types.append((str(identifier), title))
+            continue
+        allowed, definition = info
+        custom = n_data.get("custom")
+        if not isinstance(custom, dict):
+            continue
+        dropped = [key for key in custom if key not in allowed]
+        if dropped:
+            report.dropped_params.append((title, str(identifier), tuple(dropped)))
+            for key in dropped:
+                custom.pop(key)
+        if definition is not None:
+            reported: set[str] = set()
+            _coerce_choices(custom, definition, title, reported)
+            nested = custom.get("node_parameters")
+            if isinstance(nested, dict):
+                _coerce_choices(nested, definition, title, reported)
+    return report
 
 
 class HelpWidget(QtWidgets.QWidget):
@@ -639,9 +762,11 @@ class MainWindow(QtWidgets.QMainWindow):
         """导入节点方案：把磁盘方案合并进当前画布（不清空现有节点）。
 
         预设文件即 NodeGraphQt session JSON（save_session_clean 落盘），
-        ``graph.import_session`` 以 clear_session=False 反序列化合并；导入的
-        新节点不触发 node_created，需手动绑定面板并同步参数（与 load_preset
-        相同，但只处理新增节点——已绑定的节点跳过）。
+        先经 ``sanitize_session_data`` 做旧存档兼容清洗（丢弃节点里已不
+        存在的参数、choice 取值回退默认值），再以 clear_session=False
+        反序列化合并；导入的新节点不触发 node_created，需手动绑定面板并
+        同步参数（与 load_preset 相同，但只处理新增节点——已绑定的节点
+        跳过）。
         """
         if self.worker.busy:
             self.statusBar().showMessage("节点运行中，暂不能导入方案")
@@ -649,7 +774,15 @@ class MainWindow(QtWidgets.QMainWindow):
         path, _ = QtWidgets.QFileDialog.getOpenFileName(None, "导入节点预设", "", "节点方案 (*.json)")
         if not path:
             return
-        self.graph.import_session(path)
+        data, report = self._read_session_compat(path)
+        if data is None:
+            return
+        try:
+            self.graph.deserialize_session(data, clear_session=False, clear_undo_stack=True)
+        except Exception as exc:
+            logger.exception("导入方案失败: %s", path)
+            QtWidgets.QMessageBox.critical(self, "无法导入方案", f"导入 {path} 失败：{exc}")
+            return
         imported = 0
         for node in self.graph.all_nodes():
             if not isinstance(node, StudioNode) or node.id in self.panels:
@@ -664,7 +797,7 @@ class MainWindow(QtWidgets.QMainWindow):
             node.set_status("dirty")
             imported += 1
         self._session_dirty = True  # 导入 = 合并进当前方案，属未保存更改
-        self.statusBar().showMessage(f"已导入 {imported} 个节点")
+        self._show_load_report(report, f"已导入 {imported} 个节点")
 
     def clear_session_prompt(self, *_args):
         """清空当前方案：确认后移除全部节点并清理面板/缓存。"""
@@ -1702,12 +1835,27 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.worker.busy: self.statusBar().showMessage("节点运行中，暂不能读取预设"); return
         path, _ = QtWidgets.QFileDialog.getOpenFileName(None, "读取节点预设", "", "节点方案 (*.json)")
         if not path: return
+        data, report = self._read_session_compat(path)
+        if data is None:
+            return
         old_nodes = [node for node in self.graph.all_nodes() if isinstance(node, StudioNode)]
         self._release_previews(old_nodes)
         for node in old_nodes:
             self.backend.for_node(node.id).clear_cache()
             self.panels.pop(node.id, None)
-        self.graph.load_session(path)
+        try:
+            self.graph.deserialize_session(data, clear_session=True, clear_undo_stack=True)
+        except Exception as exc:
+            # 清洗已拦截「节点参数变更」类失败（NodePropertyError）；这里兜底
+            # 其它意外（损坏 JSON 结构等）。load_session 的 clear_session 已在
+            # 反序列化前执行，画布可能已被清空——提示用户不要覆盖原文件。
+            logger.exception("读取方案失败: %s", path)
+            QtWidgets.QMessageBox.critical(
+                self,
+                "无法读取方案",
+                f"读取 {path} 失败：{exc}\n\n画布可能已被清空，请勿保存覆盖原文件。",
+            )
+            return
         for node in self.graph.all_nodes():
             if isinstance(node, StudioNode):
                 self._bind_node(node)
@@ -1720,6 +1868,51 @@ class MainWindow(QtWidgets.QMainWindow):
                 node.set_status("dirty")
         self._session_path = Path(path)
         self._session_dirty = False
+        self._show_load_report(report, f"已读取：{path}")
+
+    def _read_session_compat(self, path: str) -> tuple[dict | None, SessionLoadReport | None]:
+        """读取方案 JSON 并按当前节点定义做旧存档兼容清洗。
+
+        返回 ``(清洗后的数据, 调整报告)``；文件读取失败返回 ``(None, None)``
+        （已弹出错误框）。清洗只改内存中的数据，不改写磁盘上的存档文件。
+        """
+        try:
+            with open(path, "r", encoding="utf-8") as file_in:
+                data = json.load(file_in)
+        except (OSError, ValueError) as exc:
+            QtWidgets.QMessageBox.critical(self, "无法读取方案", f"无法读取文件：{exc}")
+            return None, None
+        report = sanitize_session_data(data, self.graph.node_factory)
+        return data, report
+
+    def _show_load_report(self, report: SessionLoadReport, ok_message: str) -> None:
+        """旧存档兼容读取后向用户提示被丢弃/回退/跳过的内容。
+
+        无调整时仅显示成功状态栏消息；有调整时状态栏提示 + 弹窗明细
+        （丢弃参数 = 存档数据与当前节点定义不符，用户应知道发生了什么）。
+        """
+        if not report.has_adjustments():
+            self.statusBar().showMessage(ok_message)
+            return
+        lines: list[str] = []
+        if report.unknown_types:
+            titles = "、".join(title for _type_, title in report.unknown_types[:5])
+            more = "…" if len(report.unknown_types) > 5 else ""
+            lines.append(
+                f"跳过 {len(report.unknown_types)} 个当前不存在的节点类型：{titles}{more}（相关连线一并忽略）"
+            )
+        if report.dropped_params:
+            for title, type_, keys in report.dropped_params[:8]:
+                lines.append(f"「{title}」({type_})：丢弃过时参数 {', '.join(keys)}")
+            if len(report.dropped_params) > 8:
+                lines.append(f"…另有 {len(report.dropped_params) - 8} 个节点丢弃了过时参数")
+        if report.reset_choices:
+            for title, param, old in report.reset_choices[:8]:
+                lines.append(f"「{title}」参数「{param}」取值 {old!r} 已不存在，恢复为默认值")
+            if len(report.reset_choices) > 8:
+                lines.append(f"…另有 {len(report.reset_choices) - 8} 个参数恢复默认值")
+        self.statusBar().showMessage("方案已读取，部分旧参数不兼容（详见提示）")
+        QtWidgets.QMessageBox.warning(self, "旧存档兼容", "\n".join(lines))
 
     def clear_cache(self, *_args):
         if self.worker.busy: self.statusBar().showMessage("运行中不能清理缓存"); return

@@ -62,7 +62,7 @@ PYTHONPATH=src uv run python -m anime_gif_node_studio
 
 ## 文档
 
-完整技术文档（架构、预览/合成语义、78 条关键决策记录、测试与打包说明）见 **[docs/ 文档中心](docs/README.md)**。
+完整技术文档（架构、预览/合成语义、80 条关键决策记录、测试与打包说明）见 **[docs/ 文档中心](docs/README.md)**。
 
 ## 测试
 
