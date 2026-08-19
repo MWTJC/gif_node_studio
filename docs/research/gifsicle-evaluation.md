@@ -13,7 +13,7 @@
 > oklab/atkinson/use-exact-colormap）并随包放于 `runtime/gifsicle/`；
 > **未采用 pygifsicle**——它本质是 subprocess 包装（零额外价值），且其
 > Windows 二进制仍停留在 eternallybored 1.95；设置「关于」页新增 gifsicle
-> 版本探测。验证：`_verify_gif_optimize.py`。
+> 版本探测。验证结论见关键 ADR-0078。
 
 ---
 

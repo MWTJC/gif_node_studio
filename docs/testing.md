@@ -7,6 +7,17 @@
 docstring/注释中，不再以测试断言固化（2026-08 精简；旧详细测试的覆盖点见文末
 「历史验证清单」，代码在 git 历史可查，tests/ 已入库）。
 
+## 开发约定
+
+> 测试成果可固化于文档，但临时验证脚本请不要囤积。
+
+- 功能验证的结论（覆盖点、项数、结果）写入决策记录 / 本文档，成为长期可查的
+  设计沉淀；验证脚本本身是**一次性**的——验证完毕即删除，结论仍留在决策记录中。
+- 2026-08 起已执行：根目录 `_verify_*.py` / `_bench_*.py` / `_check_doc_links.py`
+  等临时验证脚本与 `artifacts/`、`temp/` 临时材料已整体清理，不再新增囤积；
+  历史决策条目中提及的验证脚本名均指当时的临时脚本，现已删除。
+- 仅保留需要反复使用的冒烟脚本（如 `prototypes/` 无头端到端冒烟）。
+
 ## 快速验证
 
 ```bash
@@ -60,7 +71,7 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen uv run python -m anime_gif_node_studio 
   源 0,2,5,8,…）、`test_sampling_node_keeps_all_when_output_ge_input`（输出 ≥ 定义
   不抽帧）、`test_sampling_node_rejects_nonpositive_fps`；序列产物无帧率字段：
   `test_sequence_artifact_has_no_fps_field`。
-- 「颜色深度」节点（`DitherNode`，PS 式，⚠️ 已过时见 ADR-0076，保留仅为旧存档兼容；新节点「颜色量化」`ColorQuantizeNode` 的验证见根目录 `_verify_color_quantize.py`）：`test_dither_node_registered_and_panel`
+- 「颜色深度」节点（`DitherNode`，PS 式，⚠️ 已过时见 ADR-0076，保留仅为旧存档兼容；新节点「颜色量化」`ColorQuantizeNode` 的验证结论见 ADR-0076）：`test_dither_node_registered_and_panel`
   （algorithm/colors/dither/map/levels 参数结构与默认值）、
   `test_dither_sequence_reduces_colors`（可感知 + 图案 o8x8,6 → ≤216 色 + alpha 保留）、
   `test_dither_sequence_restrictive_web`（受限(Web) → 全部落在 216 web-safe 色板）、

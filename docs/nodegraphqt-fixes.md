@@ -56,11 +56,10 @@
 按完整内容重排（若内容确实变化，板随内容正确增减），放大后组件与板始终
 吻合；全尺寸行为与非 proxy 完全一致（两个谓词在非 proxy 时退化为原判断）。
 
-验证：`_verify_proxy_mode_layout.py`（直接驱动 `set_proxy_mode` +
-`geometry_changed → sync_geometry → draw_node` 链路，断言 proxy 下
-`calc_size()` 与组件可见时一致、无 160×60 塌缩、板包得住组件、恢复后正确）
-与 `_verify_proxy_zoom_e2e.py`（真实 `viewer.set_zoom` 缩放路径触发 paint →
-proxy 模式，同一套断言）。
+验证：直接驱动 `set_proxy_mode` + `geometry_changed → sync_geometry →
+draw_node` 链路，断言 proxy 下 `calc_size()` 与组件可见时一致、无 160×60
+塌缩、板包得住组件、恢复后正确；另以真实 `viewer.set_zoom` 缩放路径触发
+paint → proxy 模式复验同一套断言。
 
 ## 内嵌下拉框弹出列表脱离节点飞向上方（已修复，`StudioComboBox`）
 
@@ -101,10 +100,9 @@ NodeGraphQt 示例的 `add_combo_menu` 节点（同样扩展列表长度）**不
 > QStyleSheetStyle（qwidget.cpp:2682），生命周期更复杂。手动移位最简且无
 > 所有权风险。
 
-真实平台 A/B 实测（`_min_test/popup_compare_real.py`，屏幕中央）：修复前裸
-QComboBox 列表顶部在控件上方 379 px；修复后列表顶部 = 控件底部（贴合）。
-回归：`_min_test/popup_verify_real.py`（真实平台）+ `popup_verify_fix.py`
-（offscreen，检查「贴合」而非仅「在屏内」）。
+真实平台 A/B 实测（屏幕中央）：修复前裸 QComboBox 列表顶部在控件上方
+379 px；修复后列表顶部 = 控件底部（贴合）。回归：真实平台 + offscreen 双
+路径（检查「贴合」而非仅「在屏内」）。
 
 **NodeComboBox 同样受影响**：NodeGraphQt 的 `NodeComboBox` 是同一机制
 （QGraphicsProxyWidget + 裸 QComboBox），在 Fusion 主题下选中靠后项同样会飞；
