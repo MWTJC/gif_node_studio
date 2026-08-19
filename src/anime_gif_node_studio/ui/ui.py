@@ -645,6 +645,10 @@ class MainWindow(QtWidgets.QMainWindow):
         # 更新（视图自带撤销/重做菜单项已在 __init__ 移除，避免同键歧义）。
         undo_stack = self.graph.undo_stack()
         undo_stack.indexChanged.connect(self._update_undo_redo_actions)
+        # 撤销/重做后把模型属性同步回 node.params 与参数面板（PropertyChangedCmd
+        # 只更新模型数据，面板/params 不会自动恢复，见 _on_undo_index_changed）。
+        undo_stack.indexChanged.connect(self._on_undo_index_changed)
+        self._last_undo_pos = (undo_stack.count(), undo_stack.index())
         self._update_undo_redo_actions()
         # 停止按钮初始禁用（仅运行中可用）。
         self.stop_action.setEnabled(False)
@@ -991,6 +995,11 @@ class MainWindow(QtWidgets.QMainWindow):
         stack = gesture["stack"]
         if stack is not None:
             stack.end_undo()
+            # 栈顶宏入栈时 index 已就位（宏内首个 push 即 count+1/index+1），
+            # endMacro 后 index 不再变化，indexChanged 路径（_on_undo_index_changed）
+            # 因 pos==prev 会跳过同步——这里显式对齐一次模型→参数→面板，
+            # 覆盖手势最后 tick 与面板控件不一致的残留场景。
+            self._sync_params_from_model()
 
     # --- 顶栏/菜单共用操作（复用 hotkey_functions 的 graph 级功能函数） ---
     # 方法统一接受 ``*_args``：画布右键菜单的 GraphAction.executed 会发出
@@ -1179,6 +1188,55 @@ class MainWindow(QtWidgets.QMainWindow):
         except RuntimeError:
             # 窗口/撤销栈销毁过程中（C++ 侧对象已删除）忽略，避免退出时异常。
             pass
+
+    def _on_undo_index_changed(self, *_args):
+        """撤销/重做后把模型属性回读同步到 node.params 与参数面板。
+
+        NodeGraphQt 的 PropertyChangedCmd 撤销/重做只更新模型数据（view.widgets
+        仅覆盖 NodeGraphQt 原生属性控件，本项目参数面板是自定义 ParameterPanel，
+        不在其中），node.params 与面板控件都不会恢复——表现为「撤销参数无效果」。
+        这里监听撤销栈 index 变化并按 (count, index) 区分路径：
+
+        - count 不变、index 变化：undo / redo / QUndoView 点击（setIndex）/
+          endMacro —— 需要全量对齐模型→params→面板；
+        - count 增加：普通 push（set_property），参数已在 _params_changed 同步，
+          跳过（避免滑条拖拽逐 tick 全量刷新）；
+        - count 归零：清空撤销栈，跳过。
+        """
+        try:
+            stack = self.graph.undo_stack()
+        except RuntimeError:
+            # 窗口/撤销栈销毁过程中（C++ 侧对象已删除）忽略，避免退出时异常。
+            return
+        pos = (stack.count(), stack.index())
+        prev = getattr(self, "_last_undo_pos", None)
+        self._last_undo_pos = pos
+        if prev is None or pos == prev or pos[0] != prev[0]:
+            return
+        self._sync_params_from_model()
+
+    def _sync_params_from_model(self) -> None:
+        """把各 StudioNode 模型属性回读为 params，刷新参数面板并标记下游脏。
+
+        仅在实际变化的节点上更新（撤销/重做通常只影响一个节点）。面板
+        set_values 触发的 changed→_params_changed 因值与模型一致不会向撤销栈
+        压入新命令（set_property 值相同直接返回），同步过程不会污染撤销历史。
+        """
+        for node in self.graph.all_nodes():
+            if not isinstance(node, StudioNode):
+                continue
+            params = {name: node.get_property(name) for name in node.params}
+            # 模型值、node.params、面板控件三者一致才跳过：撤销/重做只改模型，
+            # node.params 可能已由 _params_changed 同步而面板控件仍滞后（如手势
+            # 结束的宏内路径），必须三处对齐。
+            if params == node.params and params == node.panel.values():
+                continue
+            node.params = params
+            node.panel.set_values(params)
+            self._mark_dirty(node)
+            if self.auto_mode:
+                self._request_auto_run(node)
+        self._session_dirty = True
 
     # --- 窗口可见性/激活变化 → 暂停预览动画与画布重绘（空闲 CPU 优化） ---
 
