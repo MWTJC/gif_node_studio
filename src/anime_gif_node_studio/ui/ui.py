@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
+from loguru import logger
 
 from NodeGraphQt import NodeGraph, BackdropNode
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -298,7 +299,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.worker.step_succeeded.connect(self._step_succeeded)
         self.worker.operation_timing.connect(lambda request_id, elapsed: self.operation_elapsed.__setitem__(request_id, elapsed))
         self.worker.progress.connect(self._on_progress)
-        self.statusBar().showMessage(f"临时工作区：{self.backend.workspace}")
+        self.statusBar().showMessage(f"缓存：{self.backend.workspace}")
+        logger.info(f"缓存：{self.backend.workspace}")
         # 空格键 = 切换自动模式（全局事件过滤器；焦点在数值/文本输入框或弹窗打开时放行）。
         app = QtWidgets.QApplication.instance()
         if app is not None:

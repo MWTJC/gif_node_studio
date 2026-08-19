@@ -182,11 +182,11 @@ def setup_logging() -> None:
         rotation="1 MB",
         retention=1,
         encoding="utf-8",
-        enqueue=True,
-        format="{time:YYYY-MM-DD HH:MM:SS.SSS} | {level: <8} | {name}:{function}:{line} | {message}",
+        # enqueue=True,
+        # format="{time:YYYY-MM-DD HH:MM:SS.SSS} | {level: <8} | {name}:{function}:{line} | {message}",
     )
     _configured = True
-    logger.info("日志已初始化：{}", logs_dir() / "app.log")
+    logger.success("日志：{}", logs_dir() / "app.log")
 
 
 def install_hang_diagnostics() -> None:
@@ -215,8 +215,8 @@ def install_hang_diagnostics() -> None:
             target=_watchdog_loop, name="faulthandler-watchdog", daemon=True
         )
         _fh_thread.start()
-        logger.info(
-            "faulthandler 卡死诊断已安装：每 {}s 转储线程栈（带时间戳）→ logs/faulthandler.log",
+        logger.success(
+            "faulthandler： {}s → logs/faulthandler.log",
             DUMP_INTERVAL_SECONDS,
         )
     except Exception:
