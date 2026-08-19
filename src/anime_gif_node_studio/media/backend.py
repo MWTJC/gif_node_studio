@@ -2204,18 +2204,10 @@ class MediaBackend:
         montage = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
         draw = ImageDraw.Draw(montage)
         font = ImageFont.load_default()
-        # 棋盘格瓦片（10×10，含 5px 双格）：透明区域透出棋盘格底纹。
-        tile = Image.new("RGBA", (10, 10), (150, 150, 158, 255))
-        tile_draw = ImageDraw.Draw(tile)
-        tile_draw.rectangle([0, 0, 4, 4], fill=(40, 40, 44))
-        tile_draw.rectangle([5, 5, 9, 9], fill=(40, 40, 44))
         y = pad
         for row_index, items_in_row in enumerate(rows):
             x = pad
             for _source, width, height, rgba in items_in_row:
-                for yy in range(y, y + height, 10):
-                    for xx in range(x, x + width, 10):
-                        montage.paste(tile, (xx, yy))
                 montage.alpha_composite(rgba, (x, y))
                 draw.text((x, y + height + 2), f"{width}*{height}", fill=(200, 205, 215), font=font)
                 x += width + gap
