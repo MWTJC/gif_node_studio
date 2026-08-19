@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ctypes
 import io
+import math
 import os
 import re
 import shutil
@@ -15,7 +16,7 @@ from pathlib import Path
 
 import av
 import numpy as np
-from PIL import Image, ImageEnhance
+from PIL import Image, ImageEnhance, ImageColor
 
 from ..core.domain import CropSpec, MediaKind, MediaManifest, SequenceArtifact
 from .gifsicle import (
@@ -1443,6 +1444,48 @@ class MediaBackend:
             return Image.new("RGB", (width, height), color)
 
         paths = self._parallel_pil_export(frames, output, "生成空白序列", process)
+        return SequenceArtifact(paths, width, height, False, str(output))
+
+    def gradient_sequence(self, width: int, height: int, frames: int,
+                          start_color: str, end_color: str, angle: float = 0.0) -> SequenceArtifact:
+        """渐变序列（无输入 → 序列）：生成线性渐变的不透明 RGB 序列。
+
+        ``width``/``height`` 分辨率与 ``frames`` 帧数均为正整数；``angle`` 为渐变
+        方向（度），0° 从左到右、逆时针为正（90° 自下而上）。每帧内容相同，可作
+        「序列相加」「分辨率统一」等多输入节点的对齐基准/背景或渐变蒙版素材。
+        """
+        width, height, frames = int(width), int(height), int(frames)
+        if width <= 0 or height <= 0:
+            raise ValueError(f"渐变序列分辨率必须为正整数（当前 {width}×{height}）")
+        if frames <= 0:
+            raise ValueError(f"渐变序列帧数必须为正整数（当前 {frames}）")
+
+        c0 = np.asarray(ImageColor.getrgb(start_color)[:3], dtype=np.float32)
+        c1 = np.asarray(ImageColor.getrgb(end_color)[:3], dtype=np.float32)
+
+        # 屏幕坐标 y 轴向下，取负号让正角度表现为逆时针（数学习惯）。
+        rad = math.radians(float(angle))
+        dx, dy = math.cos(rad), -math.sin(rad)
+        xs = np.arange(width, dtype=np.float32) - (width - 1) / 2.0
+        ys = np.arange(height, dtype=np.float32) - (height - 1) / 2.0
+        proj = xs[None, :] * dx + ys[:, None] * dy
+
+        span = float(proj.max() - proj.min())
+        if span <= 1e-6:  # 1×1 之类的退化尺寸
+            ratio = np.zeros((height, width), dtype=np.float32)
+        else:
+            ratio = (proj - proj.min()) / span
+
+        rgb = c0 + ratio[..., None] * (c1 - c0)
+        base = Image.fromarray(np.clip(rgb + 0.5, 0, 255).astype(np.uint8), "RGB")
+
+        output = self._job_dir("gradient")
+
+        def process(index: int) -> Image.Image:
+            # 每帧内容一致，复制一份避免多线程共享同一 PIL 对象。
+            return base.copy()
+
+        paths = self._parallel_pil_export(frames, output, "生成渐变序列", process)
         return SequenceArtifact(paths, width, height, False, str(output))
 
     def export_pngs(self, artifact: SequenceArtifact, directory: str | Path, prefix: str = "frame_") -> tuple[Path, ...]:

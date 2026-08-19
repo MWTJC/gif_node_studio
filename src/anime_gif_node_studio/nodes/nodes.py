@@ -174,6 +174,51 @@ class BlankSequenceNode(StudioNode):
             color=params["key_color"],
         )
 
+class GradientSequenceNode(StudioNode):
+    """渐变序列：无输入 → 输出线性渐变 RGB 序列（用户定义分辨率、两端颜色、角度与帧数）。
+
+    与「空白序列」同属生成型输入节点，可作「序列相加」「分辨率统一」等多输入
+    节点的对齐基准/背景，也可直接作为渐变蒙版素材。
+    """
+
+    NODE_NAME = "渐变序列"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "gradient_sequence", self.NODE_NAME, NodeCategory.INPUT,
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    # 同「空白序列」：参数名不能叫 width/height（NodeGraphQt 模型保留）。
+                    IntParam("img_width", "宽度", default=256, minimum=1, maximum=10000, widget="spin"),
+                    IntParam("img_height", "高度", default=256, minimum=1, maximum=10000, widget="spin"),
+                    IntParam("frames", "帧数", default=1, minimum=1, maximum=100000, widget="spin"),
+                    ColorParam("start_color", "起点颜色", default="#000000"),
+                    ColorParam("end_color", "终点颜色", default="#ffffff"),
+                    FloatParam("angle", "渐变角度", default=0, minimum=-180, maximum=180, widget="slider"),
+                ),
+            ),
+            help=(
+                "无输入\n"
+                "生成线性渐变图片序列\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与「空白序列」一致：可拖动滑条逐帧预览序列图片。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.gradient_sequence(
+            width=int(params["img_width"]),
+            height=int(params["img_height"]),
+            frames=int(params["frames"]),
+            start_color=params["start_color"],
+            end_color=params["end_color"],
+            angle=float(params["angle"]),
+        )
 
 class ManifestNode(StudioNode):
     """清单族基类：只拥有共享的输入校验。"""
@@ -1675,6 +1720,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     ImageSequenceInputNode,
     GifInputNode,
     BlankSequenceNode,
+    GradientSequenceNode,
     TimeTrimNode,
     FrameTrimNode,
     CropNode,
