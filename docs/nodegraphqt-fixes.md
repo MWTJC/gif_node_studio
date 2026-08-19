@@ -20,6 +20,48 @@
 - 修复：无条件 `x = rect.center().x() - widget宽/2` 且 `setTitleAlign('center')`。
 - 实测：修复前 输出型 −53.5 px、输入型 +53.5 px；修复后均为 0。
 
+## 视野缩小（proxy 模式）时运行节点 → 节点板塌缩（已修复）
+
+**现象**：把视图缩小到节点开始略去内嵌组件（proxy 模式）后，运行任一节点
+（或改参数/刷新预览），**所有被略去组件的节点板塌缩成 160×60 极小尺寸**；
+再放大视图，组件重新显示但节点板无法恢复。复现（`samples/存档/logo.json`）：
+先全尺寸运行「ico分辨率查看」让节点变大，缩小视图到有节点略去组件，重连
+渐变序列使全部节点 dirty，再点「ico分辨率查看」运行键即可看到塌缩。
+
+**根因**（NodeGraphQt 0.6.44）：缩小视图时 `paint()` → `auto_switch_mode()` →
+`set_proxy_mode(True)`（qgraphics/node_base.py:729-785）把内嵌 widget、
+端口标签、标题、图标**设为不可见**——这只是显示层降级，组件的真实几何
+（`boundingRect()`）保持原尺寸。但尺寸/对齐计算按 `isVisible()` 跳过不可见
+组件：
+
+- `_calc_size_horizontal`：`not widget.isVisible()` 跳过 widget、`not
+  text.isVisible()` 跳过端口标签 → 算出的节点尺寸只剩「标题+端口」；
+- `_align_widgets_horizontal`：同样跳过不可见 widget。
+
+而 `draw_node()` 的触发远不止缩放：`set_property`（自定义属性）、
+`sync_geometry()`（内嵌面板每次 `geometry_changed`——运行节点、状态文本、
+耗时/缓存信息、1:1 预览尺寸变化都会发）都会重排。于是**缩小时运行节点** →
+`sync_geometry` → `draw_node` → `_set_base_size` 用塌缩尺寸重写
+`_width/_height`；放大视图时 `set_proxy_mode(False)` 只恢复可见性、**不重排**，
+塌缩永久化。
+
+**修复**（`StudioNodeItem`）：布局计算不区分「被 proxy 隐藏」与「真不可见」：
+
+- widget：`laid_out = self._proxy_mode or widget.isVisible()`（proxy 模式下
+  widget 全部按真实几何参与尺寸与对齐；非 proxy 保持原语义）；
+- 端口标签：`text.isVisible() or (self._proxy_mode and port.display_name)`
+  （proxy 只隐藏「本来会显示」的标签，宽度计算按 display_name 门控）。
+
+端口本身不被 proxy 隐藏，端口循环无需改动。修复后缩小时运行节点：节点板
+按完整内容重排（若内容确实变化，板随内容正确增减），放大后组件与板始终
+吻合；全尺寸行为与非 proxy 完全一致（两个谓词在非 proxy 时退化为原判断）。
+
+验证：`_verify_proxy_mode_layout.py`（直接驱动 `set_proxy_mode` +
+`geometry_changed → sync_geometry → draw_node` 链路，断言 proxy 下
+`calc_size()` 与组件可见时一致、无 160×60 塌缩、板包得住组件、恢复后正确）
+与 `_verify_proxy_zoom_e2e.py`（真实 `viewer.set_zoom` 缩放路径触发 paint →
+proxy 模式，同一套断言）。
+
 ## 内嵌下拉框弹出列表脱离节点飞向上方（已修复，`StudioComboBox`）
 
 **现象**：新建带下拉框的节点（画面裁剪/颜色深度等），选中下拉列表**最底部一项**后

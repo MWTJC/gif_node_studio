@@ -1732,11 +1732,34 @@ class StudioNodeItem(NodeItem):
       才撑大节点，而不是把标题宽度无条件累加进总宽（否则标题每多一个字，
       节点就等宽变宽一点，尽管标题两侧还有大量空白）；
     - 内嵌 widget 水平方向恒居中，即使节点只有输入或只有输出
-      （NodeGraphQt 默认把 widget 贴到无端口的一侧，造成视觉偏移）。
+      （NodeGraphQt 默认把 widget 贴到无端口的一侧，造成视觉偏移）；
+    - 内嵌组件的尺寸/对齐计算不受视野缩放（proxy 模式）隐藏的影响：
+      NodeGraphQt 缩小视图时会隐藏内嵌组件，但那只是显示层降级，组件的
+      真实几何（boundingRect）依然存在；若尺寸计算按 isVisible() 跳过它们，
+      运行节点/参数变更/预览刷新在缩小时触发 draw_node() 会把节点板缩成
+      「标题+端口」的极小尺寸（160×60），放大视图后组件重新显示、节点板
+      却无法恢复（本 bug 根因）。
 
     通过 ``StudioNode.__init__`` 的 ``qgraphics_item=`` 注入，属于
     NodeGraphQt 官方的继承扩展点，不需要 monkeypatch。
     """
+
+    def _widget_laid_out(self, widget) -> bool:
+        """内嵌组件是否参与布局（尺寸计算/对齐）。
+
+        非 proxy 模式维持原语义（显式隐藏的组件不参与布局）；
+        proxy 模式下组件是被视野缩放隐藏的，仍必须按真实内容参与布局。
+        """
+        return self._proxy_mode or widget.isVisible()
+
+    def _port_text_laid_out(self, port, text) -> bool:
+        """端口标签是否参与宽度计算。
+
+        非 proxy 模式维持原语义（不可见的标签不计）；
+        proxy 模式下标签是被视野缩放隐藏的（draw_node 里还会按
+        ``display_name`` 重新显示），宽度计算须按完整内容计。
+        """
+        return text.isVisible() or (self._proxy_mode and port.display_name)
 
     def _calc_size_horizontal(self):
         # width, height from node name text.
@@ -1755,7 +1778,7 @@ class StudioNodeItem(NodeItem):
             if not port_width:
                 port_width = port.boundingRect().width()
             t_width = text.boundingRect().width()
-            if text.isVisible() and t_width > p_input_text_width:
+            if self._port_text_laid_out(port, text) and t_width > p_input_text_width:
                 p_input_text_width = text.boundingRect().width()
             p_input_height += port.boundingRect().height()
         for port, text in self._output_items.items():
@@ -1764,7 +1787,7 @@ class StudioNodeItem(NodeItem):
             if not port_width:
                 port_width = port.boundingRect().width()
             t_width = text.boundingRect().width()
-            if text.isVisible() and t_width > p_output_text_width:
+            if self._port_text_laid_out(port, text) and t_width > p_output_text_width:
                 p_output_text_width = text.boundingRect().width()
             p_output_height += port.boundingRect().height()
 
@@ -1774,7 +1797,7 @@ class StudioNodeItem(NodeItem):
         widget_width = 0.0
         widget_height = 0.0
         for widget in self._widgets.values():
-            if not widget.isVisible():
+            if not self._widget_laid_out(widget):
                 continue
             w_width = widget.boundingRect().width()
             w_height = widget.boundingRect().height()
@@ -1806,7 +1829,7 @@ class StudioNodeItem(NodeItem):
         rect = self.boundingRect()
         y = rect.y() + v_offset
         for widget in self._widgets.values():
-            if not widget.isVisible():
+            if not self._widget_laid_out(widget):
                 continue
             widget_rect = widget.boundingRect()
             # 修复点：恒居中。原实现是 仅输出→贴左、仅输入→贴右、
