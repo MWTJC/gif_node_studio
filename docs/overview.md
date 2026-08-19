@@ -15,22 +15,35 @@
       派生 `labels` / `keys` / `values` / 默认值；`RESAMPLE`、`SCALE_STRATEGY`、
       `COLOR_REDUCE_ALGORITHM`、`DITHER` 四个选项组定义于此（详见关键 ADR-0051）。
     - `paths.py` / `logging_setup.py` — 软件根目录解析（开发=包目录，打包=exe 目录）与 loguru 文件日志初始化（`logs/app.log`，1 MB 覆盖、只保留最新一份）。
-  - `media/` — 媒体后端（mediaclass）：
-    - `backend.py` — `MediaBackend`：首帧提取、裁剪预览、**流式**格式化解码（视频 seek+早停+逐帧写盘）、颜色处理、Wand GIF/PNG 导出、**并行逐帧 PNG 导出**（`PNG_EXPORT_WORKERS`，见关键 ADR-0043）、缓存管理；所有长操作经 `progress_callback` 上报进度。
+  - `media/` — 媒体后端（mediaclass，2026-08 按职责拆分为组合类 + mixin，见关键 ADR-0082）：
+    - `backend.py` — `MediaBackend` 组合类（实例状态 + 各职责 mixin 汇总）。
+    - `backend_format.py` / `backend_color.py` / `backend_sequence.py` / `backend_export.py` / `backend_quantize.py` / `backend_analysis.py` / `backend_cache.py` — MediaBackend 各职责 mixin（解码格式化、颜色处理、序列结构、ico/GIF/PNG 导出、颜色量化、分析、缓存管理）。
+    - `palettes.py` — 调色板/阈值图/系统色板辅助（`ORDERED_DITHER_MAPS` / `POSTERIZE_LEVELS` / `system_palette_blob` 等）。
+    - `image_utils.py` — wand/PIL 像素与字节转换、缓存 PNG 压缩常量（`PNG_EXPORT_WORKERS` / `_wand_rgba_bytes` 等）。
     - `imagemagick.py` — ImageMagick 运行时探测与环境变量注入（仅 Wand：定位 DLL 目录并验证可用性，不派生 CLI）。
     - `media_info.py` — 输出元数据描述（GIF 探测、视频探测、格式化显示）；截取换算用探测（`video_duration_seconds` / `source_frame_count`）。
     - `sequence.py` — 文件名连续数字序列发现。
-  - `nodes/` — 节点类（nodeclass）：
-    - `node_base.py` — 领域无关 UI 基座：`StudioNode`、`StudioNodeItem`、`ParameterPanel`、`EmbeddedPanelWidget` 等。
-    - `nodes.py` — 全部具体节点类 + 唯一注册表 `NODE_CLASSES` + 派生目录函数。
+  - `nodes/` — 节点类（nodeclass，2026-08 拆分，见关键 ADR-0082）：
+    - `definitions.py` — 纯声明层：`PortType` / `NodeCategory` / `PortDefinition` / `ParamDefinition` 及全部参数子类 / `NodeDefinition`（与 Qt 无关）。
+    - `node_base.py` — 领域无关节点基座：`StudioNode` / `StudioNodeItem` / `EmbeddedPanelWidget`。
+    - `widgets.py` — 输入控件（`SliderSpinBox` / `StudioComboBox` / `FilePathWidget` / `ColorPickerWidget`）。
+    - `crop_overlay.py` — `CropOverlayWidget` 裁剪可视化。
+    - `preview_widgets.py` — `GifPreviewPlayer` GIF 逐帧播放器 + `CheckerPreviewLabel` 棋盘格透明预览。
+    - `parameter_panel.py` — `ParameterPanel` 节点参数面板。
+    - `input_nodes.py` / `manifest_nodes.py` / `sequence_nodes.py` / `process_nodes.py` / `channel_nodes.py` / `export_nodes.py` / `analysis_nodes.py` — 按类别分组的全部具体节点类。
+    - `registry.py` — **唯一注册表 `NODE_CLASSES`**（40 类）+ 派生目录函数（`node_definitions` / `node_class_by_kind` / `node_help_by_kind` / `definition_by_kind`）。
     - `backdrop.py` — 项目版背景框（`EditableBackdropNode`，见关键 ADR-0067）。
   - `runner/` — 执行编排：
     - `async_worker.py` — 异步执行 worker（`AsyncExecutionWorker`，QtAsyncio 运行中循环编排 + 守护线程池执行重活 + 单步看门狗超时恢复），并在每个节点执行处写 loguru 日志（开始/完成/失败，含 kind 与参数）。
     - `executors.py` — `execute_node(kind, ...)` 兼容边界（当前无调用方，保留给持久化 kind 场景）。
     - `engine.py` — 框架无关的 `ExecutionGraph`/`RuntimeNode`，**当前无任何模块引用**（历史遗留，见[已知限制](limitations.md)）。
     - `async_runner.py` — QtAsyncio 迁移原型（`AsyncPlanRunner` / `PlanStep`）。
-  - `ui/` — UI 适配层：
-    - `ui.py` — 主窗口、节点库、执行计划、预览/元数据绑定、预设存取。
+  - `ui/` — UI 适配层（2026-08 拆分，见关键 ADR-0082）：
+    - `ui.py` — `MainWindow` 组合类（实例状态 + 六个职责 mixin 汇总 + `__init__` 信号接线）。
+    - `main_window_menus.py` / `main_window_node.py` / `main_window_view.py` / `main_window_execution.py` / `main_window_preview.py` / `main_window_session.py` — MainWindow 六个职责 mixin（菜单/节点库构建、节点创建绑定、视图操作、执行计划运行、预览导出、预设存取）。
+    - `session.py` — 节点方案存档保存/旧存档兼容清洗（`save_session_clean` / `sanitize_session_data` / `SessionLoadReport`）。
+    - `widgets.py` — 节点说明面板（`HelpWidget`）/ 节点库按钮（`LibraryButton`）/ 底部状态栏（`StatusBar`）。
+    - `theme.py` — 全局主题应用（`apply_theme`）。
     - `actions.py` — 动作定义唯一登记处（见关键 ADR-0065）。
     - `settings_manager.py` — 设置管理器（QSettings，软件根目录 `settings.ini`）、主题/连线/网格应用函数与设置对话框（`SettingsDialog`）；
       设置项以 `SettingGroup`（`SettingOption`：显示标签/存储值/运行时载荷）为**唯一源头**，

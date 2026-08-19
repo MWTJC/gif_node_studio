@@ -8,7 +8,8 @@ from PySide6 import QtAsyncio, QtWidgets
 
 from .core.logging_setup import install_hang_diagnostics, setup_logging
 from .ui.settings_manager import SettingsManager
-from .ui.ui import MainWindow, apply_theme
+from .ui.theme import apply_theme
+from .ui.ui import MainWindow
 
 
 def main(argv: list[str] | None = None) -> int:

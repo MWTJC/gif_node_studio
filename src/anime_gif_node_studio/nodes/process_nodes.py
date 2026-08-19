@@ -1,0 +1,562 @@
+"""一般处理节点：颜色调整/二值化/灰度/反相/超级键/旋转/纵横比挤压/量化。"""
+
+from __future__ import annotations
+
+import math
+
+from PIL import Image
+
+from ..core.domain import SequenceArtifact
+from ..core.options import COLOR_REDUCE_ALGORITHM, DITHER, QUANTIZE_COLORSPACE, QUANTIZE_DITHER
+from ..media.palettes import POSTERIZE_LEVELS, ordered_dither_map_names
+from .definitions import (
+    BoolParam,
+    ChoiceParam,
+    ColorParam,
+    FloatParam,
+    IntParam,
+    NodeCategory,
+    NodeDefinition,
+    PortDefinition,
+    PortType,
+)
+from .parameter_panel import ParameterPanel
+from .sequence_nodes import SequenceNode
+
+class ColorAdjustmentNode(SequenceNode):
+    CHANNEL: str
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.adjust_color(cls.sequence(inputs), **{cls.CHANNEL: float(params["amount"])})
+
+
+
+
+class BrightnessNode(ColorAdjustmentNode):
+    NODE_NAME = "亮度调整"
+    CHANNEL = "brightness"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "brightness", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(FloatParam("amount", "亮度", default=0.0, minimum=-100, maximum=100),),
+            ),
+            help="输入图片序列\n调整亮度。\n输出图片序列",
+        )
+
+
+
+
+class SaturationNode(ColorAdjustmentNode):
+    NODE_NAME = "饱和度调整"
+    CHANNEL = "saturation"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "saturation", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(FloatParam("amount", "饱和度", default=0.0, minimum=-100, maximum=200),),
+            ),
+            help="输入图片序列\n调整饱和度。\n输出图片序列",
+        )
+
+
+
+
+class HueNode(ColorAdjustmentNode):
+    NODE_NAME = "色相调整"
+    CHANNEL = "hue"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "hue", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(FloatParam("amount", "色相", default=0.0, minimum=-180, maximum=180),),
+            ),
+            help="输入图片序列\n旋转色相。\n输出图片序列",
+        )
+
+
+
+
+class ColorBalanceNode(SequenceNode):
+    NODE_NAME = "色彩平衡调整"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "color_balance", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    FloatParam("red", "红", default=0.0, minimum=-100, maximum=100),
+                    FloatParam("green", "绿", default=0.0, minimum=-100, maximum=100),
+                    FloatParam("blue", "蓝", default=0.0, minimum=-100, maximum=100),
+                ),
+            ),
+            help="输入图片序列\n分别缩放红、绿、蓝通道，不处理 Alpha。\n输出图片序列",
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        artifact = cls.sequence(inputs)
+        output = backend._job_dir("balance")
+        paths = []
+        factors = tuple(max(0, 1 + float(params[name]) / 100) for name in ("red", "green", "blue"))
+        for index, source in enumerate(artifact.frames):
+            image = Image.open(source).convert("RGBA")
+            red, green, blue, alpha = image.split()
+            channels = [
+                channel.point(lambda value, factor=factor: min(255, round(value * factor)))
+                for channel, factor in zip((red, green, blue), factors)
+            ]
+            target = output / f"frame_{index:06d}.png"
+            Image.merge("RGBA", (*channels, alpha)).save(target)
+            paths.append(str(target))
+        return SequenceArtifact(tuple(paths), artifact.width, artifact.height, True, str(output))
+
+
+
+
+class BinarizeNode(SequenceNode):
+    NODE_NAME = "二值化"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "binarize", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(IntParam("threshold", "阈值", default=128, minimum=0, maximum=255),),
+            ),
+            help=(
+                "输入图片序列\n"
+                "转灰度后按阈值二值化。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.binarize_sequence(cls.sequence(inputs), threshold=int(params["threshold"]))
+
+
+
+
+class GrayscaleNode(SequenceNode):
+    NODE_NAME = "灰度化"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "grayscale", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+            ),
+            help="输入图片序列\n转灰度（R==G==B），Alpha 保留。\n输出图片序列",
+        )
+
+    def create_panel(self):
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.grayscale_sequence(cls.sequence(inputs))
+
+
+
+
+class ContrastNode(SequenceNode):
+    NODE_NAME = "对比度调整"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "contrast", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(FloatParam("amount", "对比度", default=0.0, minimum=-100, maximum=100),),
+            ),
+            help="输入图片序列\n调整对比度（正值增强、负值减弱），Alpha 保留。\n输出图片序列",
+        )
+
+    def create_panel(self):
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.contrast_sequence(cls.sequence(inputs), amount=float(params["amount"]))
+
+
+
+
+class InvertNode(SequenceNode):
+    NODE_NAME = "反相"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "invert", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+            ),
+            help=(
+                "输入图片序列\n"
+                "把每帧颜色反相，Alpha 保留。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与其它一般处理节点一致：可拖动滑条逐帧预览序列图片。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.invert_sequence(cls.sequence(inputs))
+
+
+
+
+class SuperKeyNode(SequenceNode):
+    """超级键：按用户选取的背景色抠像（PR 颜色键/超级键式），边缘处理强弱可调。"""
+
+    NODE_NAME = "超级键"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "super_key", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    # 背景色由 QColorDialog 选取（ColorParam 色块按钮控件）；
+                    # 默认绿幕色（与设置「透明背景色」默认一致）。
+                    ColorParam("key_color", "背景色", default="#00ff00"),
+                    FloatParam("edge_strength", "边缘处理强弱 %", default=50.0, minimum=0, maximum=100),
+                ),
+            ),
+            help=(
+                "输入图片序列\n"
+                "按选定的背景色抠像（颜色键/超级键）：颜色接近背景色的像素变为透明；\n"
+                "背景色：点击色块从 QColorDialog 选取；\n"
+                "边缘处理强弱：0% 硬边二值抠像，100% 大范围柔和过渡（羽化边缘）。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与其它一般处理节点一致：可拖动滑条逐帧预览序列图片。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        # '#rrggbb' → (r, g, b) 三元组（hex 字符串为预设持久化格式）。
+        hex_color = str(params["key_color"])
+        key_color = tuple(int(hex_color[index:index + 2], 16) for index in (1, 3, 5))
+        return backend.color_key_sequence(
+            cls.sequence(inputs),
+            key_color=key_color,
+            edge_strength=float(params["edge_strength"]),
+        )
+
+
+
+
+class RotateNode(SequenceNode):
+    """旋转：输入序列 → 输出序列，按角度旋转每帧，空隙用全透明像素填充。
+
+    边界策略：
+    - 不勾选「内接最大矩形裁剪」（默认）：按最小外接矩形确定画布，
+      旋转造成的三角空隙为全透明像素；
+    - 勾选：把旋转结果居中裁剪为旋转后内容的最大轴对齐内接矩形，
+      画布更小、内容完整无空隙。
+    """
+
+    NODE_NAME = "旋转"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "rotate", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    FloatParam("angle", "角度", default=0.0, minimum=-180.0, maximum=180.0),
+                    BoolParam("inscribe", "内接最大矩形裁剪", default=False),
+                ),
+            ),
+            help=(
+                "输入图片序列\n"
+                "按角度旋转每帧（正角度逆时针），空隙用全透明像素填充。\n"
+                "不勾选「内接最大矩形裁剪」（默认）：按最小外接矩形确定画布边界，四角为透明空隙。\n"
+                "勾选「内接最大矩形裁剪」：裁剪为旋转后内容的最大轴对齐内接矩形（画布更小、无空隙）。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与其它一般处理节点一致：可拖动滑条逐帧预览序列图片。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @staticmethod
+    def _rotated_size(width: int, height: int, angle: float) -> tuple[int, int]:
+        """最小外接矩形画布尺寸——与 PIL ``rotate(expand=True)`` 完全一致。
+
+        PIL 用「绕中心旋转后四角坐标的 ceil(max)−floor(min)」计算画布，
+        比纯几何外接矩形（W|c|+H|s| 四舍五入）在亚像素上可能大 1px；
+        必须复刻同一算法，输出画布尺寸才与实际帧一致。
+        """
+        w, h = float(width), float(height)
+        a = -math.radians(angle % 360.0)
+        ca = round(math.cos(a), 15)
+        sa = round(math.sin(a), 15)
+        cx, cy = w / 2.0, h / 2.0
+        # 绕中心旋转的平移项（与 PIL matrix[2]/[5] 相同）
+        tx = ca * -cx + sa * -cy + cx
+        ty = -sa * -cx + ca * -cy + cy
+        xx, yy = [], []
+        for x, y in ((0.0, 0.0), (w, 0.0), (w, h), (0.0, h)):
+            xx.append(ca * x + sa * y + tx)
+            yy.append(-sa * x + ca * y + ty)
+        return math.ceil(max(xx)) - math.floor(min(xx)), math.ceil(max(yy)) - math.floor(min(yy))
+
+    @staticmethod
+    def _inscribed_size(width: int, height: int, angle: float) -> tuple[int, int]:
+        """最大轴对齐内接矩形尺寸（向下取整，保证内容完整不被裁到）。"""
+        theta = math.radians(angle)
+        c, s = abs(math.cos(theta)), abs(math.sin(theta))
+        if s < 1e-9:  # 0°/±180°：无旋转效果
+            return width, height
+        if c < 1e-9:  # ±90°/±270°：旋转后无空隙
+            return height, width
+        denom = c * c - s * s
+        if abs(denom) > 1e-9:
+            w = (width * c - height * s) / denom
+            h = (height * c - width * s) / denom
+            if w > 0 and h > 0:
+                return max(1, math.floor(w)), max(1, math.floor(h))
+        candidates: list[tuple[float, float]] = []
+        # 约束 w·s + h·c ≤ H 单独收紧（旋转后细边主导）
+        w, h = height / (2 * s), height / (2 * c)
+        if w * c + h * s <= width + 1e-9:
+            candidates.append((w, h))
+        # 约束 w·c + h·s ≤ W 单独收紧
+        w, h = width / (2 * c), width / (2 * s)
+        if w * s + h * c <= height + 1e-9:
+            candidates.append((w, h))
+        if candidates:
+            w, h = max(candidates, key=lambda pair: pair[0] * pair[1])
+            return max(1, math.floor(w)), max(1, math.floor(h))
+        # 兜底（理论不可达）：退回外接矩形
+        return RotateNode._rotated_size(width, height, angle)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        artifact = cls.sequence(inputs)
+        angle = float(params["angle"])
+        inscribe = bool(params.get("inscribe", False))
+        if inscribe:
+            canvas_w, canvas_h = cls._inscribed_size(artifact.width, artifact.height, angle)
+        else:
+            canvas_w = canvas_h = None
+        output = backend._job_dir("rotate")
+        paths = []
+        for index, source in enumerate(artifact.frames):
+            image = Image.open(source).convert("RGBA")
+            rotated = image.rotate(
+                angle,
+                resample=Image.Resampling.BICUBIC,
+                expand=True,
+                fillcolor=(0, 0, 0, 0),
+            )
+            if not inscribe and canvas_w is None:
+                # 外接模式画布以实际旋转帧为准（与 PIL expand=True 一致，
+                # 避免亚像素取整差异导致 SequenceArtifact 尺寸与帧不符）。
+                canvas_w, canvas_h = rotated.size
+            if inscribe:
+                left = max(0, (rotated.width - canvas_w) // 2)
+                top = max(0, (rotated.height - canvas_h) // 2)
+                rotated = rotated.crop((left, top, left + canvas_w, top + canvas_h))
+            target = output / f"frame_{index:06d}.png"
+            rotated.save(target)
+            paths.append(str(target))
+        return SequenceArtifact(tuple(paths), canvas_w, canvas_h, True, str(output))
+
+
+
+class AspectRatioNode(SequenceNode):
+    """纵横比挤压：输入序列 → 输出序列，按因子非等比缩放帧宽控制纵横比。"""
+
+    NODE_NAME = "纵横比挤压"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "aspect_squeeze", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(FloatParam("factor", "挤压程度", default=1.0, minimum=0.2, maximum=5.0),),
+            ),
+            help=(
+                "输入图片序列\n"
+                "按因子非等比缩放帧宽（高度不变）控制纵横比：\n"
+                "1.0 = 不变；小于 1 横向压扁（更窄），大于 1 横向拉宽（更扁）。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与其它一般处理节点一致：可拖动滑条逐帧预览序列图片。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.squeeze_aspect_sequence(
+            cls.sequence(inputs), factor=float(params["factor"])
+        )
+
+
+
+
+class DitherNode(SequenceNode):
+    """颜色深度节点：序列→序列（PS「存储为 Web 所用格式」式降低颜色深度 + 仿色）。"""
+
+    NODE_NAME = "颜色深度（已过时）"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "dither", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    # 选项唯一源头：options.COLOR_REDUCE_ALGORITHM / options.DITHER；
+                    # enabled_when 的允许取值同样由选项组派生（labels_of_keys），
+                    # 互斥规则不再手写标签串（防止与选项组漂移）。
+                    ChoiceParam("algorithm", "降低颜色深度算法", options=COLOR_REDUCE_ALGORITHM),
+                    IntParam("colors", "颜色数", default=256, minimum=2, maximum=256,
+                             enabled_when=("algorithm", COLOR_REDUCE_ALGORITHM.labels_of_keys("adaptive", "perceptual", "grayscale"))),
+                    ChoiceParam("dither", "仿色算法", options=DITHER),
+                    ChoiceParam("map", "图案阈值图", default="o8x8", choices=ordered_dither_map_names(),
+                                enabled_when=("dither", DITHER.labels_of_keys("pattern"))),
+                    ChoiceParam("levels", "均匀色阶", default="13", choices=POSTERIZE_LEVELS,
+                                enabled_when=("dither", DITHER.labels_of_keys("pattern"))),
+                ),
+            ),
+            help=(
+                "⚠️ 已过时：本节点按 PS「存储为 Web 所用格式」语义设计，"
+                "与 ImageMagick 原生特性差距较大（固定色板/取色方式为手写补丁），"
+                "不建议新工作流使用；请改用「颜色量化」节点"
+                "（IM 原生 -quantize/-colors/-treedepth/-dither/-ordered-dither/-posterize）。"
+                "\n（以下为旧说明，仅存档参考）\n"
+                "输入图片序列\n降低颜色深度并仿色（仿ps但效果欠佳）"
+                "可感知=octree 量化（sRGB）；\n"
+                "随样性=Lab 感知空间量化；\n"
+                "受限(Web)=216 色 web-safe 固定色板；\n"
+                "灰度/黑白=先转灰度再量化（黑白固定 2 色）；\n"
+                "Windows/Mac OS=映射系统色板 PNG\n"
+                "只作用于 RGB，保留 Alpha。\n"
+                "输出图片序列。"
+            ),
+        )
+
+    def create_panel(self):
+        # 与格式化节点一致：可拖动滑条逐帧预览序列图片。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.color_reduce_sequence(
+            cls.sequence(inputs),
+            # 标签 → 机器键（后端按机器键分支，稳定不随显示名漂移）。
+            algorithm=COLOR_REDUCE_ALGORITHM.key_of(params["algorithm"]),
+            colors=int(params["colors"]),
+            dither=DITHER.key_of(params["dither"]),
+            map_name=params["map"],
+            levels=params["levels"],
+        )
+
+
+
+
+class ColorQuantizeNode(SequenceNode):
+    """颜色量化节点：IM 原生颜色减少（序列→序列）。
+
+    参数直接映射 ImageMagick 操作符（见[关键 ADR-0076]）：``-quantize`` 量化
+    色彩空间、``-colors`` 颜色数、``-treedepth`` 树深度、``-dither`` 量化仿色、
+    ``-ordered-dither`` 有序仿色预处理、``-posterize`` 海报化。不做 PS「存储为
+    Web 所用格式」语义对齐，不携带旧「颜色深度」节点的固定色板/取色补丁。
+    """
+
+    NODE_NAME = "颜色量化（IM）"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "color_quantize", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    # 选项唯一源头：options.QUANTIZE_COLORSPACE / QUANTIZE_DITHER。
+                    ChoiceParam("colorspace", "量化色彩空间", options=QUANTIZE_COLORSPACE),
+                    IntParam("colors", "颜色数", default=256, minimum=2, maximum=256),
+                    IntParam("treedepth", "树深度", default=0, minimum=0, maximum=8),
+                    # 量化仿色与有序仿色互斥：勾选「有序仿色」后置灰（IM CLI 中
+                    # -ordered-dither 与 -dither 是两个独立操作，叠加会双重仿色）。
+                    ChoiceParam("dither", "仿色", options=QUANTIZE_DITHER,
+                                enabled_when=("use_ordered", (False,))),
+                    BoolParam("use_ordered", "有序仿色", default=False),
+                    ChoiceParam("ordered_map", "阈值图", default="o8x8",
+                                choices=ordered_dither_map_names(),
+                                enabled_when=("use_ordered", (True,))),
+                    ChoiceParam("levels", "均匀色阶", default="13", choices=POSTERIZE_LEVELS,
+                                enabled_when=("use_ordered", (True,))),
+                    IntParam("posterize_levels", "海报化色阶(0=关)", default=0,
+                             minimum=0, maximum=256, widget="spin"),
+                ),
+            ),
+            help=(
+                "输入图片序列\n"
+                "按 ImageMagick 原生特性降低颜色数（共享调色板）：\n"
+                "量化色彩空间=-quantize 分桶空间（sRGB 默认；灰度=先转灰度再量化；"
+                "透明=把 Alpha 纳入量化）；\n"
+                "颜色数=-colors（2–256，整条序列共享一个调色板）；\n"
+                "树深度=-treedepth（0=自动）；\n"
+                "仿色=-dither（扩散/无仿色/Riemersma）；\n"
+                "有序仿色=-ordered-dither 预处理（阈值图+均匀色阶，勾选后仿色置灰）；\n"
+                "海报化色阶=-posterize 每通道均匀色阶（0=关闭）。\n"
+                "Alpha：透明空间纳入量化；其余空间保留原 Alpha 精确不变。\n"
+                "输出图片序列。"
+            ),
+        )
+
+    def create_panel(self):
+        # 与格式化节点一致：可拖动滑条逐帧预览序列图片。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.color_quantize_sequence(
+            cls.sequence(inputs),
+            # 标签 → 机器键（后端按机器键分支，稳定不随显示名漂移）。
+            colorspace=QUANTIZE_COLORSPACE.key_of(params["colorspace"]),
+            colors=int(params["colors"]),
+            treedepth=int(params["treedepth"]),
+            dither=QUANTIZE_DITHER.key_of(params["dither"]),
+            use_ordered=bool(params["use_ordered"]),
+            ordered_map=params["ordered_map"],
+            levels=params["levels"],
+            posterize_levels=int(params["posterize_levels"]),
+        )

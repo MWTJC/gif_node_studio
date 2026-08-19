@@ -31,7 +31,7 @@ from NodeGraphQt.qgraphics.node_backdrop import BackdropNodeItem
 from NodeGraphQt.qgraphics.node_text_item import NodeTextItem
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from .node_base import NodeCategory, NodeDefinition
+from .definitions import NodeCategory, NodeDefinition
 
 # 背景框定义与说明：由「节点库按钮」与 create_backdrop 共享（按钮悬停显示说明、
 # 创建时用其标题作节点名），故作为本模块的公共常量；节点类型字符串在

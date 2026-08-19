@@ -1,0 +1,274 @@
+"""序列处理节点：序列族基类 SequenceNode + 序列处理分类节点。"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ..core.domain import SequenceArtifact
+from ..core.options import LENGTH_ALIGN_METHOD, RESAMPLE, SCALE_STRATEGY
+from .definitions import (
+    ChoiceParam,
+    IntParam,
+    NodeCategory,
+    NodeDefinition,
+    PortDefinition,
+    PortType,
+)
+from .node_base import StudioNode
+from .parameter_panel import ParameterPanel
+
+class SequenceNode(StudioNode):
+    """序列族基类：只拥有共享的输入校验。"""
+
+    @classmethod
+    def sequence(cls, inputs: list[Any]) -> SequenceArtifact:
+        return cls.require_input(inputs)
+
+
+
+
+class PingPongNode(SequenceNode):
+    NODE_NAME = "序列倒带"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "ping_pong", self.NODE_NAME, NodeCategory.SEQUENCE,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+            ),
+            help=(
+                "输入图片序列\n"
+                "把序列倒序输出（倒带）\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与格式化节点一致：可拖动滑条逐帧预览序列图片。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.rewind_sequence(cls.sequence(inputs))
+
+
+
+
+class SequenceAddNode(SequenceNode):
+    """序列相加：输入序列A/序列B，以 A 分辨率为基准缩放 B 后追加到 A 末尾。"""
+
+    NODE_NAME = "序列相加"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "sequence_add", self.NODE_NAME, NodeCategory.SEQUENCE,
+                inputs=(
+                    PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
+                ),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    # 选项唯一源头：options.RESAMPLE / options.SCALE_STRATEGY
+                    # （标签/默认值/机器键派生，修改选项只改 options.py 一处）。
+                    ChoiceParam("resample", "缩放算法", options=RESAMPLE),
+                    ChoiceParam("strategy", "缩放策略", options=SCALE_STRATEGY),
+                ),
+            ),
+            help=(
+                "输入图片序列A、序列B\n"
+                "以 A 序列分辨率为基准，把 B 序列按所选缩放算法与缩放策略缩放后追加到 A 末尾。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        if len(inputs) < 2 or inputs[0] is None or inputs[1] is None:
+            raise ValueError("序列相加需要连接两个输入序列（序列A、序列B）")
+        a, b = inputs[0], inputs[1]
+        if not isinstance(a, SequenceArtifact) or not isinstance(b, SequenceArtifact):
+            raise ValueError("序列相加的两个输入都必须是图片序列")
+        return backend.concat_sequences(
+            a,
+            b,
+            # 标签 → 机器键（后端按机器键分支/查值，稳定不随显示名漂移）。
+            resample=RESAMPLE.key_of(params["resample"]),
+            strategy=SCALE_STRATEGY.key_of(params["strategy"]),
+        )
+
+
+
+
+class SequenceTrimNode(SequenceNode):
+    """序列截取：输入序列 → 输出序列，按用户输入的 int 起始帧/结束帧截取 [start, end)。"""
+
+    NODE_NAME = "序列截取"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "sequence_trim", self.NODE_NAME, NodeCategory.SEQUENCE,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    IntParam("start", "起始帧", default=0, minimum=0, maximum=1000000, widget="spin"),
+                    IntParam("end", "结束帧", default=0, minimum=0, maximum=1000000, widget="spin"),
+                ),
+            ),
+            help=(
+                "输入图片序列\n"
+                "截取 [起始帧, 结束帧) 区间（结束帧不包含）；\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与格式化/抽帧节点一致：可拖动滑条逐帧预览截取结果。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        artifact = cls.sequence(inputs)
+        return backend.trim_sequence(
+            artifact,
+            start=int(params["start"]),
+            end=int(params["end"]),
+        )
+
+
+
+
+class ResolutionAlignNode(SequenceNode):
+    """分辨率统一：输入序列A/序列B，以 A 分辨率为基准把 B 缩放到 A 尺寸（供通道合并前对齐）。"""
+
+    NODE_NAME = "分辨率统一"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "resolution_align", self.NODE_NAME, NodeCategory.SEQUENCE,
+                inputs=(
+                    PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
+                ),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    # 与「序列相加」完全一致的缩放选项（单一源头 options.py）。
+                    ChoiceParam("resample", "缩放算法", options=RESAMPLE),
+                    ChoiceParam("strategy", "缩放策略", options=SCALE_STRATEGY),
+                ),
+            ),
+            help=(
+                "输入图片序列A、序列B\n"
+                "以 A 序列分辨率为基准，把 B 序列按所选缩放算法与缩放策略缩放\n"
+                "输出处理后的 B 序列（帧数不变，尺寸 = A 的尺寸）。"
+            ),
+        )
+
+    def create_panel(self):
+        # 与「序列相加」一致：可拖动滑条逐帧预览处理后的 B 序列。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        if len(inputs) < 2 or inputs[0] is None or inputs[1] is None:
+            raise ValueError("分辨率统一需要连接两个输入序列（序列A、序列B）")
+        a, b = inputs[0], inputs[1]
+        if not isinstance(a, SequenceArtifact) or not isinstance(b, SequenceArtifact):
+            raise ValueError("分辨率统一的两个输入都必须是图片序列")
+        return backend.align_resolution(
+            a,
+            b,
+            # 标签 → 机器键（与「序列相加」一致）。
+            resample=RESAMPLE.key_of(params["resample"]),
+            strategy=SCALE_STRATEGY.key_of(params["strategy"]),
+        )
+
+
+
+
+class LengthAlignNode(SequenceNode):
+    """序列长度统一：输入序列A/序列B，按 A 的长度统一 B 的帧数（延长方式可选）。"""
+
+    NODE_NAME = "序列长度统一"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "length_align", self.NODE_NAME, NodeCategory.SEQUENCE,
+                inputs=(
+                    PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
+                ),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(ChoiceParam("method", "方式", options=LENGTH_ALIGN_METHOD),),
+            ),
+            help=(
+                "输入图片序列A、序列B\n"
+                "按 A 序列的长度统一 B：B 短于 A 时按所选方式延长到 A 的长度\n"
+                "方式一 循环复制：按原序列周期重复（如 B=[f0,f1,f2]、A 长 5 → [f0,f1,f2,f0,f1]）；\n"
+                "方式二 均匀采样：重复帧尽量均匀分布（整数倍时每帧均等复制，如 B=[f0,f1,f2,f3]、"
+                "A 长 8 → [f0,f0,f1,f1,f2,f2,f3,f3]；非整数倍时均匀插入，如 A 长 6 → [f0,f1,f1,f2,f3,f3]）；\n"
+                "B 长于 A 时两种方式均保留前 len(A) 帧。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与「序列截取」一致：可拖动滑条逐帧预览截取后的 B 序列。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        if len(inputs) < 2 or inputs[0] is None or inputs[1] is None:
+            raise ValueError("序列长度统一需要连接两个输入序列（序列A、序列B）")
+        a, b = inputs[0], inputs[1]
+        if not isinstance(a, SequenceArtifact) or not isinstance(b, SequenceArtifact):
+            raise ValueError("序列长度统一的两个输入都必须是图片序列")
+        return backend.align_length(
+            a,
+            b,
+            method=LENGTH_ALIGN_METHOD.key_of(params["method"]),
+        )
+
+
+
+
+class SamplingNode(SequenceNode):
+    """抽帧：按「定义帧速/输出帧速」的比值对序列抽帧（帧率转换）。"""
+
+    NODE_NAME = "抽帧"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "sampling", self.NODE_NAME, NodeCategory.SEQUENCE,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    IntParam("input_fps", "定义帧速", default=30, minimum=1, maximum=100000, widget="spin"),
+                    IntParam("output_fps", "输出帧速", default=12, minimum=1, maximum=100000, widget="spin"),
+                ),
+            ),
+            help=(
+                "输入图片序列\n按定义帧速与输出帧速的比值抽帧；"
+                "\n输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与格式化节点一致：可拖动滑条逐帧预览序列图片。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.sample_frames(
+            cls.sequence(inputs),
+            in_fps=int(params["input_fps"]),
+            out_fps=int(params["output_fps"]),
+        )

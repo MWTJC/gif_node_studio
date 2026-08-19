@@ -19,7 +19,7 @@
 
 ## 0. 调研对象与事实速览
 
-**项目现状**（读源码确认）：GIF 链路全走 Wand（`media/backend.py`）——解码
+**项目现状**（读源码确认）：GIF 链路全走 Wand（`media/backend_export.py`）——解码
 `coalesce()`、组装 `_assemble_gif`（共享 `MagickQuantizeImages` 量化 +
 Python 侧内容包围盒裁剪替代 IM 的 optimize_layers/transparency，[ADR-0075]）、
 颜色深度节点 `color_reduce_sequence`（octree sRGB / Lab 感知量化 + 固定色板
@@ -133,7 +133,7 @@ IM 自己的文档都承认 LZW 优化层面 gifsicle 更优、建议极端压�
 PNG 序列 → [颜色量化 wand] → [GIF 合成 wand] → preview.gif → [GIF 优化 gifsicle] → 优化后 GIF + 清单
 ```
 - 输入取「格式化清单」（与现有 `gif优化分析` 节点同输入类型、天然衔接），输出
-  更新后的清单，`ui.py` 按 `EXPORT_KIND` 分派导出不变；
+  更新后的清单，`ui/main_window_preview.py` 按 `EXPORT_KIND` 分派导出不变；
 - **gif优化分析 节点的「存储帧」视图可直接目检优化效果**（bbox 裁剪、透明化、
   色表变化一目了然）——项目已有现成检视工具；
 - 参数建议：优化级别（-O1/O2/O3）、有损度（lossy 0–200）、颜色数/取色方法

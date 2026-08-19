@@ -48,13 +48,13 @@
    「单帧」变回「全部帧 × 全部中间层」**，正是早期版本被流式化修掉的痛点。
 
 2. **数据模型入侵面广**。`SequenceArtifact.frames` 是 `tuple[str, ...]`，消费方：
-   - `backend.py` 约 15 个变换方法（`adjust_color`/`rewind`/`concat`/`split`/
+   - `media/backend_*.py` 约 15 个变换方法（`adjust_color`/`rewind`/`concat`/`split`/
      `merge`/`sample`/`trim`/`binarize`/`grayscale`/`contrast`/`invert`/
      `export_pngs`/`color_reduce`/`analysis_*`）逐帧 `Image.open(路径)`；
-   - `nodes.py`：`ColorBalanceNode` 手写逐帧处理、`ResolutionViewNode` 读首帧；
-   - `ui.py`：`_feed_sequence_frames`（帧滑条喂路径）、`preview_path_for_node`
+   - `nodes/process_nodes.py`：`ColorBalanceNode` 手写逐帧处理、`nodes/analysis_nodes.py`：`ResolutionViewNode` 读首帧；
+   - `ui/main_window_preview.py`：`_feed_sequence_frames`（帧滑条喂路径）、`preview_path_for_node`
      （返回 `Path(frames[0])`）；
-   - `node_base.py`：`ParameterPanel.set_sequence_frames(list[str])`；
+   - `nodes/parameter_panel.py`：`ParameterPanel.set_sequence_frames(list[str])`；
    - 测试：大量断言直接 `Image.open(result.frames[k])` 读路径。
    需要统一的「帧提供者」抽象（路径 | PIL Image | bytes）才能平滑替换。
 

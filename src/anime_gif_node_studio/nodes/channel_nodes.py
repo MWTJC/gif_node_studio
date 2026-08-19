@@ -1,0 +1,159 @@
+"""通道处理节点：RGBA 通道分离/合并、A 通道提取/合并。"""
+
+from __future__ import annotations
+
+from ..core.domain import MultiOutput
+from .definitions import (
+    NodeCategory,
+    NodeDefinition,
+    PortDefinition,
+    PortType,
+)
+from .parameter_panel import ParameterPanel
+from .sequence_nodes import SequenceNode
+
+class ChannelSplitNode(SequenceNode):
+    """RGBA 通道分离：输入一个序列，输出红/绿/蓝/透明度四个序列（均为灰度图）。"""
+
+    NODE_NAME = "RGBA通道分离"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "channel_split", self.NODE_NAME, NodeCategory.CHANNEL,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(
+                    PortDefinition("R", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("G", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("B", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("A", PortType.SEQUENCE, show_name=True),
+                ),
+            ),
+            help=(
+                "输入图片序列\n"
+                "把 RGBA 四个通道分离为四个独立序列。\n"
+                "输出四个图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        red, green, blue, alpha = backend.split_channels(cls.sequence(inputs))
+        return MultiOutput({
+            "R": red,
+            "G": green,
+            "B": blue,
+            "A": alpha,
+        })
+
+
+
+
+class ChannelMergeNode(SequenceNode):
+    """RGBA 通道合并：红/绿/蓝/透明度四路序列 → 一个 RGBA 序列（与通道分离互逆）。"""
+
+    NODE_NAME = "RGBA通道合并"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "channel_merge", self.NODE_NAME, NodeCategory.CHANNEL,
+                inputs=(
+                    PortDefinition("R", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("G", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("B", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("A", PortType.SEQUENCE, show_name=True),
+                ),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+            ),
+            help=(
+                "输入图片序列RGBA\n"
+                "透明度通道未连接时按不透明处理（alpha=255）；\n"
+                "各通道序列长度必须一致。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与格式化/通道分离节点一致：可拖动滑条逐帧预览合并结果。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        # 输入按端口定义顺序占位（未连接为 None）：红/绿/蓝/透明度。
+        red, green, blue, alpha = (inputs + [None] * 4)[:4]
+        return backend.merge_channels(red, green, blue, alpha)
+
+
+
+
+class AlphaSplitNode(SequenceNode):
+    """A通道提取：输入 RGBA 序列 → 输出 alpha 通道灰度序列（只物化 1 份缓存）。
+
+    与「RGBA通道分离」的透明度通道语义一致，但不额外物化红/绿/蓝三份
+    通道缓存——只想提取 alpha 时无需为 RGBA 分离的 4 份缓存付账。
+    """
+
+    NODE_NAME = "A通道提取"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "alpha_split", self.NODE_NAME, NodeCategory.CHANNEL,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("透明度通道", PortType.SEQUENCE),),
+            ),
+            help=(
+                "输入图片序列\n"
+                "提取 alpha（透明度）通道为灰度序列\n"
+                "输出透明度通道序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与通道分离节点一致：可拖动滑条逐帧预览 alpha 灰度序列。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.split_alpha(cls.sequence(inputs))
+
+
+
+
+class AlphaMergeNode(SequenceNode):
+    """A通道合并：RGB 序列 + alpha 灰度序列 → RGBA 序列（与 A通道分离 互逆）。"""
+
+    NODE_NAME = "A通道合并"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "alpha_merge", self.NODE_NAME, NodeCategory.CHANNEL,
+                inputs=(
+                    PortDefinition("RGB序列", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("透明度通道", PortType.SEQUENCE, show_name=True),
+                ),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+            ),
+            help=(
+                "输入图片序列 RGB序列、透明度通道\n"
+                "把 RGB 序列的彩色通道与透明度通道的灰度值合并为 RGBA 序列\n"
+                "透明度通道未连接时按不透明处理（alpha=255）；\n"
+                "长度/帧尺寸须一致。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与通道合并节点一致：可拖动滑条逐帧预览合并结果。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        # 输入按端口定义顺序占位（未连接为 None）：RGB序列/透明度通道。
+        rgb, alpha = (inputs + [None] * 2)[:2]
+        return backend.merge_alpha(rgb, alpha)

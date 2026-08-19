@@ -87,7 +87,7 @@ NodeGraphQt 示例的 `add_combo_menu` 节点（同样扩展列表长度）**不
 滚动到当前项（qcombobox.cpp:3038 `moveTopLeft(below)`、3124 `EnsureVisible`），
 与项数无关。**示例与应用的差异 = 样式差异，不是项数。**
 
-**修复**：`node_base.StudioComboBox(QComboBox)` 在 `showPopup` 后把弹出列表
+**修复**：`nodes.widgets.StudioComboBox(QComboBox)` 在 `showPopup` 后把弹出列表
 整体移动到下拉框**下沿**（常规下拉位置），再钳制回
 `screenAt(下拉框中心).availableGeometry()`（超高截高、越界拉回；截高后滚动到
 当前项）。列表高度/渲染保持 Fusion popup 分支原样（全部项可见）。

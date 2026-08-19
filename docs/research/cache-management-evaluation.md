@@ -14,7 +14,7 @@
 | 环节 | 现状 |
 |---|---|
 | 缓存根 | `MainWindow.__init__`：`MediaBackend(workspace or app_root_dir() / "cache")`
-  （`ui.py:183`）。默认 = **软件根目录 `cache/`**（开发=项目根，打包=exe 目录，
+  （`MainWindow.__init__`）。默认 = **软件根目录 `cache/`**（开发=项目根，打包=exe 目录，
   见关键 ADR-0030） |
 | 目录结构 | `cache/nodes/<node_id>/<job>_<uuid>/frame_*.png`；导出型节点另有顶层
   固定缓存 `preview.gif`（GIF 合成）/ `preview_frames/`（PNG 输出） |
@@ -53,7 +53,7 @@
 3. **触发时机**：**每次节点执行成功后**（工作线程内，最及时，rglob 毫秒级
    开销可忽略）——在 `_execute_step` 的 `clear_previous_run` 之后调用。
    **不需要启动时触发**：`MainWindow.__init__` 本就 `clear_workspace()` 全清
-   （`ui.py:184`），启动即空，无残余可淘汰。也不做后台定时器（复杂度不值）。
+   （`MainWindow.__init__`），启动即空，无残余可淘汰。也不做后台定时器（复杂度不值）。
 4. **超限行为**：**自动淘汰**（静默 + 状态栏提示「缓存超限，已清理 N MB」），
    不阻塞运行——与「自动模式报错不弹窗」的用户体验取向一致
    （关键 ADR-0050）。
@@ -65,9 +65,9 @@
 
 ### 改动清单（A）
 
-- `backend.py`：`total_cache_size()`（root 级统计）+ `enforce_cache_limit(
+- `media/backend_cache.py`：`total_cache_size()`（root 级统计）+ `enforce_cache_limit(
   limit_bytes)`（淘汰，复用 `_remove_path`）；保护规则做成纯函数便于测试；
-- `ui.py`：`_execute_step`（工作线程）在 `clear_previous_run` 后调用
+- `ui/main_window_execution.py`：`_execute_step`（工作线程）在 `clear_previous_run` 后调用
   `enforce_cache_limit`；状态栏提示经现有信号通道（可选）；
 - `settings_manager.py`：大小限制设置项（见 §5）。
 
@@ -104,7 +104,7 @@
 
 - `settings_manager.py`：`cache_dir()` / `set_cache_dir()`（含校验/回退）；
 - `settings_manager.py`：`SettingsDialog` 加路径行 + 浏览按钮 + 提示；
-- `ui.py`：`MainWindow.__init__` 的 backend 创建改读设置
+- `ui/ui.py`：`MainWindow.__init__` 的 backend 创建改读设置
   （`MediaBackend(settings.cache_dir())`），状态栏照常显示当前工作区；
   测试注入的 `workspace` 参数保持优先（测试隔离不破坏）。
 
@@ -150,7 +150,7 @@
   `_JOB_DIR_RE = ^.+_[0-9a-f]{10}$` 区分 job 目录与固定缓存
   （`preview.gif` / `preview_frames` 不含该后缀，天然保留）；
 - **触发点**：评估说「步骤成功后 + 启动时」；实施核对发现启动本就
-  `clear_workspace()` 全清（`ui.py:184`），故只保留「每次节点执行成功后」；
+  `clear_workspace()` 全清（`MainWindow.__init__`），故只保留「每次节点执行成功后」；
 - **跨线程安全**：限额由 `run_to`（UI 线程）读入 `_active_cache_limit_bytes`，
   工作线程 `_execute_step` 只读该值，不触碰 QSettings；
 - **状态栏提示**：`_cache_eviction_note` 由工作线程写入、UI 线程在

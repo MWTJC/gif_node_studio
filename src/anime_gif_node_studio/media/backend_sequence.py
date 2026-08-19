@@ -1,0 +1,527 @@
+"""MediaBackend 序列处理 mixin：倒带/相加/对齐/通道与 alpha 拆分合并/采样/截取/空白与渐变。"""
+
+from __future__ import annotations
+
+import math
+import shutil
+
+from PIL import Image, ImageColor
+import numpy as np
+
+from ..core.domain import SequenceArtifact
+from ..core.options import RESAMPLE, SCALE_STRATEGY
+from .image_utils import PNG_CACHE_COMPRESS_LEVEL, _sample_source_indices
+
+
+class MediaBackendSequenceMixin:
+    """序列结构处理（MediaBackend 的一部分）。"""
+
+    def rewind_sequence(self, artifact: SequenceArtifact) -> SequenceArtifact:
+        """序列倒带（序列 → 序列）：把序列倒序输出（逆序播放）。
+
+        不再自行追加序列（原「序列往复」行为）：如需往复效果，由用户
+        再接「序列相加」节点把倒带结果接到原序列末尾。
+        """
+        output = self._job_dir("rewind")
+        order = list(reversed(artifact.frames))
+        paths: list[str] = []
+        total = len(order)
+        for index, source in enumerate(order):
+            target = output / f"frame_{index:06d}.png"
+            shutil.copy2(source, target)
+            paths.append(str(target))
+            self._progress((index + 1) / total, "序列倒带")
+        return SequenceArtifact(tuple(paths), artifact.width, artifact.height, artifact.has_alpha, str(output))
+
+
+
+    def concat_sequences(
+        self,
+        a: SequenceArtifact,
+        b: SequenceArtifact,
+        *,
+        resample: str = "lanczos",
+        strategy: str = "fit",
+    ) -> SequenceArtifact:
+        """序列相加（序列 → 序列）：以 A 序列分辨率为基准，缩放 B 后追加到 A 末尾。
+
+        - ``resample``（缩放算法，机器键）：nearest / bilinear / bicubic / lanczos
+          （选项唯一源头 ``options.RESAMPLE``，此处经 ``RESAMPLE.value_for_key``
+          取 PIL ``Image.resize`` 的重采样算法）；
+        - ``strategy``（缩放策略，机器键）：
+          * ``stretch``（拉伸）：不保纵横比，直接铺满 A 画布；
+          * ``fill``（填充）：保纵横比放大到**铺满**画布（cover），溢出部分
+            居中裁剪——保证画面填满；
+          * ``fit``（适合）：保纵横比缩小到**完整容纳**（contain），居中贴在
+            透明画布上，未填满区域为全透明黑 rgba(0,0,0,0)——保证画面无裁剪。
+
+        A 的帧原样复制（已处于目标分辨率，像素不变）；B 的每帧按策略缩放后
+        追加。输出分辨率 = A 的分辨率，``has_alpha`` 恒为 True（适合策略会
+        产生透明边缘，B 自身也可能带透明）。
+        """
+        if strategy not in SCALE_STRATEGY.key_set:
+            raise ValueError(f"未知缩放策略：{strategy}")
+        if resample not in RESAMPLE.key_set:
+            raise ValueError(f"未知缩放算法：{resample}")
+        if not a.frames:
+            raise ValueError("序列A为空，无法相加")
+        if not b.frames:
+            raise ValueError("序列B为空，无法相加")
+        output = self._job_dir("concat")
+        target_w, target_h = a.width, a.height
+        paths: list[str] = []
+        # 1) A 序列帧原样复制（分辨率基准，像素不变）。
+        for index, source in enumerate(a.frames):
+            target = output / f"frame_{index:06d}.png"
+            shutil.copy2(source, target)
+            paths.append(str(target))
+        # 2) B 序列帧按策略缩放 + 合成透明画布后追加。
+        resampler = RESAMPLE.value_for_key(resample)
+        for index, source in enumerate(b.frames):
+            with Image.open(source) as image:
+                rgba = image.convert("RGBA")
+            scaled = self._scale_to_canvas(rgba, target_w, target_h, strategy, resampler)
+            target = output / f"frame_{len(a.frames) + index:06d}.png"
+            scaled.save(target, "PNG", compress_level=PNG_CACHE_COMPRESS_LEVEL)
+            paths.append(str(target))
+            self._progress((index + 1) / len(b.frames), "序列相加")
+        return SequenceArtifact(tuple(paths), target_w, target_h, True, str(output))
+
+    @staticmethod
+
+
+    def _scale_to_canvas(
+        image: Image.Image,
+        width: int,
+        height: int,
+        strategy: str,
+        resampler: Image.Resampling,
+    ) -> Image.Image:
+        """把单帧缩放到 ``(width, height)`` 画布（见 ``concat_sequences`` 的策略语义）。"""
+        src_w, src_h = image.size
+        if strategy == "stretch":
+            return image.resize((width, height), resampler)
+        if strategy == "fill":
+            # cover：保纵横比放大到铺满画布，溢出部分居中裁剪。
+            scale = max(width / src_w, height / src_h)
+            new_w, new_h = max(1, round(src_w * scale)), max(1, round(src_h * scale))
+            scaled = image.resize((new_w, new_h), resampler)
+            left, top = (new_w - width) // 2, (new_h - height) // 2
+            return scaled.crop((left, top, left + width, top + height))
+        # fit：contain——保纵横比缩小到完整容纳，未填满区域为全透明黑。
+        scale = min(width / src_w, height / src_h)
+        new_w, new_h = max(1, round(src_w * scale)), max(1, round(src_h * scale))
+        scaled = image.resize((new_w, new_h), resampler)
+        canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        canvas.paste(scaled, ((width - new_w) // 2, (height - new_h) // 2), scaled)
+        return canvas
+
+
+
+    def align_resolution(
+        self,
+        a: SequenceArtifact,
+        b: SequenceArtifact,
+        *,
+        resample: str = "lanczos",
+        strategy: str = "fit",
+    ) -> SequenceArtifact:
+        """分辨率统一（序列A/序列B → 序列B）：以 A 分辨率为基准，把 B 缩放到 A 的尺寸。
+
+        缩放算法/策略与「序列相加」完全一致（``options.RESAMPLE`` /
+        ``options.SCALE_STRATEGY``，语义见 ``concat_sequences``）：stretch 拉伸
+        铺满 / fill 填充（cover，居中裁剪）/ fit 适合（contain，未填满区域
+        全透明黑）。B 的帧数不变，输出分辨率 = A 的分辨率。供通道合并前
+        对齐各通道分辨率使用。
+        """
+        if strategy not in SCALE_STRATEGY.key_set:
+            raise ValueError(f"未知缩放策略：{strategy}")
+        if resample not in RESAMPLE.key_set:
+            raise ValueError(f"未知缩放算法：{resample}")
+        if not a.frames:
+            raise ValueError("序列A为空，无法统一分辨率")
+        if not b.frames:
+            raise ValueError("序列B为空，无法统一分辨率")
+        output = self._job_dir("res_align")
+        target_w, target_h = a.width, a.height
+        resampler = RESAMPLE.value_for_key(resample)
+        paths: list[str] = []
+        total = len(b.frames)
+        for index, source in enumerate(b.frames):
+            with Image.open(source) as image:
+                rgba = image.convert("RGBA")
+            scaled = self._scale_to_canvas(rgba, target_w, target_h, strategy, resampler)
+            target = output / f"frame_{index:06d}.png"
+            scaled.save(target, "PNG", compress_level=PNG_CACHE_COMPRESS_LEVEL)
+            paths.append(str(target))
+            self._progress((index + 1) / total, "分辨率统一")
+        return SequenceArtifact(tuple(paths), target_w, target_h, True, str(output))
+
+
+
+    def split_channels(self, artifact: SequenceArtifact) -> tuple[SequenceArtifact, SequenceArtifact, SequenceArtifact, SequenceArtifact]:
+        """RGBA 通道分离（序列 → 四个序列）。
+
+        每个通道输出为**灰度图**（R==G==B，通道值复制到三通道），Alpha 恒为
+        255（不透明）——透明度通道同样以灰度图输出（灰度值 = 原 alpha 值），
+        便于直接预览与下游处理（透明像素若保留原 alpha 会在预览中不可见）。
+        返回 (红, 绿, 蓝, 透明度) 四个序列产物。
+        """
+        output = self._job_dir("channel")
+        channel_dirs = {name: output / name for name in ("red", "green", "blue", "alpha")}
+        for directory in channel_dirs.values():
+            directory.mkdir(parents=True, exist_ok=True)
+        paths: dict[str, list[str]] = {name: [] for name in channel_dirs}
+        total = len(artifact.frames)
+        for index, source in enumerate(artifact.frames):
+            with Image.open(source) as image:
+                rgba = image.convert("RGBA")
+            red, green, blue, alpha = rgba.split()
+            for name, channel in (("red", red), ("green", green), ("blue", blue), ("alpha", alpha)):
+                gray = channel.convert("L")
+                target = channel_dirs[name] / f"frame_{index:06d}.png"
+                Image.merge("RGB", (gray, gray, gray)).save(
+                    target, "PNG", compress_level=PNG_CACHE_COMPRESS_LEVEL
+                )
+                paths[name].append(str(target))
+            self._progress((index + 1) / total, "RGBA 通道分离")
+        return tuple(
+            SequenceArtifact(tuple(paths[name]), artifact.width, artifact.height, False, str(channel_dirs[name]))
+            for name in ("red", "green", "blue", "alpha")
+        )
+
+
+
+    def merge_channels(
+        self,
+        red: SequenceArtifact | None,
+        green: SequenceArtifact | None,
+        blue: SequenceArtifact | None,
+        alpha: SequenceArtifact | None,
+    ) -> SequenceArtifact:
+        """RGBA 通道合并（四路灰度序列 → 一个 RGBA 序列，与 split_channels 互逆）。
+
+        - 每个输入帧取**灰度值**（``convert(\"L\")``）作为对应通道值——通道分离
+          节点输出的正是 R==G==B 的灰度图（值即原通道值），因此 split→merge
+          往返可像素级还原；普通彩色输入则取其亮度作为该通道值；
+        - ``alpha`` 为 ``None``（未连接/占位）时按**不透明**处理（alpha=255）；
+        - 红/绿/蓝三个必填通道未连接或为空 → 抛清晰中文错误；
+        - 各通道序列**长度不一致** → raise（用户需求）；
+        - 各通道帧**尺寸不一致** → raise（``Image.merge`` 要求各通道同尺寸，
+          主动校验避免模糊的底层错误）。
+        """
+        channels = [("红通道", red), ("绿通道", green), ("蓝通道", blue), ("透明度通道", alpha)]
+        for name, artifact in channels[:3]:
+            if artifact is None:
+                raise ValueError(f"RGBA 通道合并：{name}未连接")
+            if not artifact.frames:
+                raise ValueError(f"RGBA 通道合并：{name}为空序列")
+        lengths = {
+            name: len(artifact.frames) for name, artifact in channels if artifact is not None
+        }
+        if len(set(lengths.values())) != 1:
+            detail = "、".join(f"{name}={count}" for name, count in lengths.items())
+            raise ValueError(f"RGBA 通道合并：各通道序列长度不一致（{detail}）")
+        total = lengths["红通道"]
+        sizes: dict[str, tuple[int, int]] = {}
+        for name, artifact in channels:
+            if artifact is None:
+                continue
+            with Image.open(artifact.frames[0]) as image:
+                sizes[name] = image.size
+        if len(set(sizes.values())) != 1:
+            detail = "、".join(f"{name}={w}×{h}" for name, (w, h) in sizes.items())
+            raise ValueError(f"RGBA 通道合并：各通道帧尺寸不一致（{detail}）")
+        width, height = sizes["红通道"]
+        output = self._job_dir("merge")
+
+        def process(index: int) -> Image.Image:
+            images: list[Image.Image] = []
+            for name, artifact in channels:
+                if artifact is None:
+                    continue
+                with Image.open(artifact.frames[index]) as image:
+                    images.append(image.convert("L"))
+            if alpha is None:
+                # 透明度通道未连接 → 按不透明处理（alpha=255）。
+                images.append(Image.new("L", (width, height), 255))
+            return Image.merge("RGBA", images)
+
+        paths = self._parallel_pil_export(total, output, "RGBA 通道合并", process)
+        return SequenceArtifact(paths, width, height, True, str(output))
+
+
+
+    def split_alpha(self, artifact: SequenceArtifact) -> SequenceArtifact:
+        """A通道分离（序列 → 序列）：输出 alpha 通道灰度序列（R==G==B=alpha 值，不透明）。
+
+        与 RGBA 通道分离的「透明度通道」语义一致（灰度值 = 原 alpha），但
+        只物化 1 份缓存（不额外生成 RGB 分量）——避免「只想分离 alpha」时
+        用 RGBA 分离白白占用红/绿/蓝/透明度 4 个通道的缓存。
+        """
+        output = self._job_dir("alpha")
+        total = len(artifact.frames)
+
+        def process(index: int) -> Image.Image:
+            with Image.open(artifact.frames[index]) as image:
+                rgba = image.convert("RGBA")
+                gray = rgba.getchannel("A").convert("L")
+                return Image.merge("RGB", (gray, gray, gray))
+
+        paths = self._parallel_pil_export(total, output, "A通道分离", process)
+        return SequenceArtifact(paths, artifact.width, artifact.height, False, str(output))
+
+
+
+    def merge_alpha(
+        self,
+        rgb: SequenceArtifact | None,
+        alpha: SequenceArtifact | None,
+    ) -> SequenceArtifact:
+        """A通道合并（RGB 序列 + alpha 灰度序列 → RGBA 序列，与 split_alpha 互逆）。
+
+        - ``rgb`` 必填：每帧取 RGB 通道（保留颜色，不转灰度）；
+        - ``alpha`` 可空：未连接/为空按不透明处理（alpha=255）；非空时取
+          灰度值（与 split_alpha 输出一致）；
+        - **透明度通道长度自动对齐（用户实测需求，不再报长度不一致）**：
+          短于 RGB → 循环复制延长到 RGB 长度；长于 RGB → 保留前 len(RGB)
+          帧（帧路径引用，不额外复制文件）；
+        - 帧尺寸不一致 → 抛清晰中文错误（与 RGBA 通道合并一致）。
+        """
+        if rgb is None or not rgb.frames:
+            raise ValueError("A通道合并：RGB序列未连接或为空")
+        total = len(rgb.frames)
+        # 透明度通道长度对齐：短 → 循环延长；长 → 截取。空/未连接 → 不透明。
+        alpha_frames: list[str] = []
+        if alpha is not None and alpha.frames:
+            alpha_frames = [
+                alpha.frames[index % len(alpha.frames)]
+                for index in range(total)
+            ]
+        sizes: dict[str, tuple[int, int]] = {}
+        with Image.open(rgb.frames[0]) as image:
+            sizes["RGB序列"] = image.size
+        if alpha is not None:
+            with Image.open(alpha.frames[0]) as image:
+                sizes["透明度通道"] = image.size
+        if len(set(sizes.values())) != 1:
+            detail = "、".join(f"{name}={w}×{h}" for name, (w, h) in sizes.items())
+            raise ValueError(f"A通道合并：RGB序列与透明度通道帧尺寸不一致（{detail}）")
+        width, height = sizes["RGB序列"]
+        output = self._job_dir("alpha_merge")
+
+        def process(index: int) -> Image.Image:
+            with Image.open(rgb.frames[index]) as image:
+                red, green, blue, _alpha = image.convert("RGBA").split()
+            if alpha_frames:
+                with Image.open(alpha_frames[index]) as image:
+                    alpha_band = image.convert("L")
+            else:
+                alpha_band = Image.new("L", (width, height), 255)
+            return Image.merge("RGBA", (red, green, blue, alpha_band))
+
+        paths = self._parallel_pil_export(total, output, "A通道合并", process)
+        return SequenceArtifact(paths, width, height, True, str(output))
+
+
+
+    def sample_frames(
+        self, artifact: SequenceArtifact, in_fps: int, out_fps: int
+    ) -> SequenceArtifact:
+        """按「定义帧速/输出帧速」的比值对序列抽帧（帧率转换，序列 → 序列）。
+
+        - 间隔 ``interval = in_fps / out_fps``（源帧数 / 输出帧），按**目标帧驱动**
+          选取源帧：输出第 k 帧取源 ``round(k * in_fps / out_fps)``，整数/小数比值
+          都精确（如 30→12 间隔 2.5：源 0,2,5,8,…）；
+        - ``out_fps >= in_fps`` 时不抽帧（不插值放大），保留全部帧；
+        - 定义帧速/输出帧速均由用户参数输入（序列产物不携带帧率信息）。
+        """
+        if in_fps <= 0 or out_fps <= 0:
+            raise ValueError("定义帧速与输出帧速必须为正整数")
+        total = len(artifact.frames)
+        if out_fps >= in_fps:
+            selected = list(artifact.frames)
+        else:
+            count = max(1, round(total * out_fps / in_fps))
+            selected = [
+                artifact.frames[min(round(index * in_fps / out_fps), total - 1)]
+                for index in range(count)
+            ]
+        output = self._job_dir("sampling")
+        paths: list[str] = []
+        for index, source in enumerate(selected):
+            target = output / f"frame_{index:06d}.png"
+            shutil.copy2(source, target)
+            paths.append(str(target))
+            self._progress((index + 1) / len(selected), "抽帧")
+        return SequenceArtifact(
+            tuple(paths),
+            artifact.width, artifact.height, artifact.has_alpha, str(output),
+        )
+
+
+
+    def trim_sequence(
+        self, artifact: SequenceArtifact, start: int, end: int
+    ) -> SequenceArtifact:
+        """序列截取（序列 → 序列）：保留 [start, end) 区间内的帧（半开区间）。
+
+        数值防呆：起始帧/结束帧必须为合法区间，且不得超出序列长度，
+        否则抛出清晰中文错误（不在执行时静默钳制，避免用户误以为截取生效）。
+        """
+        total = len(artifact.frames)
+        if start < 0:
+            raise ValueError(f"起始帧不能为负数（当前 {start}）")
+        if end <= start:
+            raise ValueError(
+                f"结束帧必须大于起始帧（当前 起始帧={start}，结束帧={end}），请先设置截取范围"
+            )
+        if start >= total:
+            raise ValueError(f"起始帧超出序列长度（共 {total} 帧）")
+        if end > total:
+            raise ValueError(f"结束帧超出序列长度（共 {total} 帧，最大可填 {total}）")
+        output = self._job_dir("trim")
+        paths: list[str] = []
+        selected = artifact.frames[start:end]
+        for index, source in enumerate(selected):
+            target = output / f"frame_{index:06d}.png"
+            shutil.copy2(source, target)
+            paths.append(str(target))
+            self._progress((index + 1) / len(selected), "序列截取")
+        return SequenceArtifact(
+            tuple(paths),
+            artifact.width, artifact.height, artifact.has_alpha, str(output),
+        )
+
+
+
+    def align_length(self, a: SequenceArtifact, b: SequenceArtifact, method: str = "loop") -> SequenceArtifact:
+        """序列长度统一（序列A/序列B → 序列B）：按 A 的长度统一 B 的帧数。
+
+        - 目标长度 = len(A)；
+        - ``method``：B 短于 A 时的延长方式——
+          - ``"loop"``（循环复制）：把 B 的帧**循环复制**延长到 A 的长度
+            （周期重复，如 B=[f0,f1,f2]、A 长 5 → [f0,f1,f2,f0,f1]）——
+            用户实测需求，不再报错；
+          - ``"sample"``（均匀采样）：重复帧**均匀分布**到整个序列
+            （整数倍时每帧均等复制，如 B=[f0,f1,f2,f3]、A 长 8 →
+            [f0,f0,f1,f1,f2,f2,f3,f3]；非整数倍时均匀插入，如 A 长 6 →
+            [f0,f1,f1,f2,f3,f3]）；
+        - B 长于/等于 A：两种方式均保留前 len(A) 帧（对齐 0 帧截取）；
+        - 分辨率不变（输出尺寸 = B 的尺寸）。供通道合并前对齐各通道长度使用。
+        """
+        if not a.frames:
+            raise ValueError("序列A为空，无法统一长度")
+        if not b.frames:
+            raise ValueError("序列B为空，无法统一长度")
+        target = len(a.frames)
+        total = len(b.frames)
+        if method == "loop":
+            # 循环延长：短于 A 时重复帧；长于 A 时取前 target 帧。
+            selected = [b.frames[index % total] for index in range(target)]
+        elif method == "sample":
+            selected = [b.frames[index] for index in _sample_source_indices(total, target)]
+        else:
+            raise ValueError(f"未知的序列长度统一方式：{method!r}（可选：loop/sample）")
+        output = self._job_dir("len_align")
+        paths: list[str] = []
+        for index, source in enumerate(selected):
+            target_path = output / f"frame_{index:06d}.png"
+            shutil.copy2(source, target_path)
+            paths.append(str(target_path))
+            self._progress((index + 1) / target, "序列长度统一")
+        return SequenceArtifact(tuple(paths), b.width, b.height, b.has_alpha, str(output))
+
+
+
+    def squeeze_aspect_sequence(self, artifact: SequenceArtifact, factor: float) -> SequenceArtifact:
+        """纵横比挤压（序列 → 序列）：按因子非等比缩放帧宽，高度不变。
+
+        ``factor``（滑条 0.2..5.0，1.0 = 不变）：输出宽度 = round(原宽 ×
+        factor)，输出高度 = 原高——即 新纵横比 = 原纵横比 × factor。
+        factor < 1 横向压扁（更窄），factor > 1 横向拉宽（更扁）。
+        重采样 BICUBIC（平滑）；Alpha 通道原样保留。
+        """
+        factor = float(factor)
+        if factor <= 0:
+            raise ValueError(f"纵横比挤压因子必须为正数（当前 {factor}）")
+        output = self._job_dir("aspect")
+        total = len(artifact.frames)
+        target_w = max(1, round(artifact.width * factor))
+        target_h = artifact.height
+
+        def process(index: int) -> Image.Image:
+            with Image.open(artifact.frames[index]) as image:
+                rgba = image.convert("RGBA")
+            if rgba.size != (target_w, target_h):
+                rgba = rgba.resize((target_w, target_h), Image.Resampling.BICUBIC)
+            return rgba
+
+        paths = self._parallel_pil_export(total, output, "纵横比挤压", process)
+        return SequenceArtifact(paths, target_w, target_h, artifact.has_alpha, str(output))
+
+
+
+    def blank_sequence(self, width: int, height: int, frames: int, color:str) -> SequenceArtifact:
+        """空白序列（无输入 → 序列）：生成纯白不透明 RGBA 序列。
+
+        ``width``/``height`` 分辨率与 ``frames`` 帧数均为正整数；每帧
+        rgba(255,255,255,255) 纯白不透明。供「序列相加」「分辨率统一」等
+        多输入节点作对齐基准/背景（如配合最近邻缩放实现像素画风倍数放大）。
+        """
+        width, height, frames = int(width), int(height), int(frames)
+        if width <= 0 or height <= 0:
+            raise ValueError(f"空白序列分辨率必须为正整数（当前 {width}×{height}）")
+        if frames <= 0:
+            raise ValueError(f"空白序列帧数必须为正整数（当前 {frames}）")
+        output = self._job_dir("blank")
+
+        def process(index: int) -> Image.Image:
+            return Image.new("RGB", (width, height), color)
+
+        paths = self._parallel_pil_export(frames, output, "生成空白序列", process)
+        return SequenceArtifact(paths, width, height, False, str(output))
+
+
+
+    def gradient_sequence(self, width: int, height: int, frames: int,
+                          start_color: str, end_color: str, angle: float = 0.0) -> SequenceArtifact:
+        """渐变序列（无输入 → 序列）：生成线性渐变的不透明 RGB 序列。
+
+        ``width``/``height`` 分辨率与 ``frames`` 帧数均为正整数；``angle`` 为渐变
+        方向（度），0° 从左到右、逆时针为正（90° 自下而上）。每帧内容相同，可作
+        「序列相加」「分辨率统一」等多输入节点的对齐基准/背景或渐变蒙版素材。
+        """
+        width, height, frames = int(width), int(height), int(frames)
+        if width <= 0 or height <= 0:
+            raise ValueError(f"渐变序列分辨率必须为正整数（当前 {width}×{height}）")
+        if frames <= 0:
+            raise ValueError(f"渐变序列帧数必须为正整数（当前 {frames}）")
+
+        c0 = np.asarray(ImageColor.getrgb(start_color)[:3], dtype=np.float32)
+        c1 = np.asarray(ImageColor.getrgb(end_color)[:3], dtype=np.float32)
+
+        # 屏幕坐标 y 轴向下，取负号让正角度表现为逆时针（数学习惯）。
+        rad = math.radians(float(angle))
+        dx, dy = math.cos(rad), -math.sin(rad)
+        xs = np.arange(width, dtype=np.float32) - (width - 1) / 2.0
+        ys = np.arange(height, dtype=np.float32) - (height - 1) / 2.0
+        proj = xs[None, :] * dx + ys[:, None] * dy
+
+        span = float(proj.max() - proj.min())
+        if span <= 1e-6:  # 1×1 之类的退化尺寸
+            ratio = np.zeros((height, width), dtype=np.float32)
+        else:
+            ratio = (proj - proj.min()) / span
+
+        rgb = c0 + ratio[..., None] * (c1 - c0)
+        base = Image.fromarray(np.clip(rgb + 0.5, 0, 255).astype(np.uint8), "RGB")
+
+        output = self._job_dir("gradient")
+
+        def process(index: int) -> Image.Image:
+            # 每帧内容一致，复制一份避免多线程共享同一 PIL 对象。
+            return base.copy()
+
+        paths = self._parallel_pil_export(frames, output, "生成渐变序列", process)
+        return SequenceArtifact(paths, width, height, False, str(output))
