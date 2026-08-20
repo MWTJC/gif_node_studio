@@ -55,7 +55,7 @@ class MainWindow(
 
     def __init__(self, workspace=None, settings: SettingsManager | None = None):
         super().__init__()
-        # 设置管理器（QSettings，软件根目录 settings.ini）：应用启动时恢复
+        # 设置管理器（QSettings，用户数据目录 settings.ini）：应用启动时恢复
         # 保存的颜色主题/连线样式/背景网格；测试可注入临时路径的管理器。
         self.settings = settings if settings is not None else SettingsManager()
         # 底部状态栏使用继承重写的 StatusBar：未指定持续时间时统一
@@ -75,11 +75,11 @@ class MainWindow(
         self._heartbeat_timer.setInterval(5000)
         self._heartbeat_timer.timeout.connect(heartbeat)
         self._heartbeat_timer.start()
-        # 日志初始化（进程内幂等）：节点执行日志写入软件根目录 logs/app.log。
+        # 日志初始化（进程内幂等）：节点执行日志写入用户数据目录 logs/app.log。
         setup_logging()
         self.setWindowTitle("GIF Node Studio")
         self.setWindowIcon(qta.icon('mdi.animation', color='grey'))
-        # 临时缓存目录：默认软件根目录下 cache/（打包后为 exe 目录下 cache/），
+        # 临时缓存目录：默认用户数据目录下 cache/（打包后为 LOCALAPPDATA），
         # 可在设置中修改（下次启动生效）；workspace 参数（测试注入）优先。
         self.backend = MediaBackend(workspace or self.settings.cache_dir())
         self.backend.clear_workspace()

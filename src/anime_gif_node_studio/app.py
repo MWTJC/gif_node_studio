@@ -7,6 +7,7 @@ from pathlib import Path
 from PySide6 import QtAsyncio, QtWidgets
 
 from .core.logging_setup import install_hang_diagnostics, setup_logging
+from .core.paths import APP_NAME, ORG_NAME
 from .ui.settings_manager import SettingsManager
 from .ui.theme import apply_theme
 from .ui.ui import MainWindow
@@ -23,14 +24,14 @@ def main(argv: list[str] | None = None) -> int:
     selftest = "--test" in argv
     if selftest:
         argv = [arg for arg in argv if arg != "--test"]
-    # 日志先行：节点执行日志写入软件根目录 logs/app.log（1 MB 覆盖）。
+    # 日志先行：节点执行日志写入用户数据目录 logs/app.log（1 MB 覆盖）。
     setup_logging()
     # 卡死诊断（日志先行后安装）：进程挂起 30s 后自动把全部线程的
     # Python 栈转储到 logs/faulthandler.log，用于定位节点运行莫名卡死。
     install_hang_diagnostics()
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(argv)
-    app.setApplicationName("GIF Node Studio")
-    app.setOrganizationName("Ghooost")
+    app.setApplicationName(APP_NAME)
+    app.setOrganizationName(ORG_NAME)
     apply_theme(app)
     if selftest:
         tmp = Path(tempfile.mkdtemp(prefix="agif_selftest_"))

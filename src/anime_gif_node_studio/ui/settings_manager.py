@@ -1,8 +1,10 @@
-"""设置管理器（QSettings，INI 文件存储于软件根目录）与设置对话框。
+"""设置管理器（QSettings，INI 文件存储于用户数据目录）与设置对话框。
 
 - ``SettingsManager``：QSettings（``Format.IniFormat``）封装的读写入口，
-  设置文件固定为**软件根目录** ``settings.ini``（开发=项目根，打包=exe 目录，
-  与 ``paths.app_root_dir()`` 一致）；构造时可传入自定义路径（测试用）。
+  设置文件固定为**用户数据目录** ``settings.ini``（开发=包目录，打包=
+  ``%LOCALAPPDATA%\\Ghooost\\GIF Node Studio``，与 ``paths.user_data_dir()``
+  一致，见关键 ADR-0084——程序目录对非管理员只读）；构造时可传入自定义
+  路径（测试用）。
 - 设定项：
   * 颜色主题（``ui/theme``）：浅色 / 深色 / 跟随系统，对应
     ``app.styleHints().setColorScheme(QtGui.Qt.ColorScheme.Dark/Light/Unknown)``；
@@ -24,7 +26,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..media.gifsicle import configure_gifsicle
 from ..media.imagemagick import configure_imagemagick
-from ..core.paths import app_root_dir
+from ..core.paths import user_data_dir
 
 # ---------------------------------------------------------------------------
 # 设定项取值
@@ -119,11 +121,12 @@ ALPHA_BG = SettingGroup(
 # ---------------------------------------------------------------------------
 # 缓存管理设置（自由值，不走 SettingGroup——那是枚举类选项的唯一源头）
 # ---------------------------------------------------------------------------
-# - cache/dir：临时缓存根目录。默认 = 软件根目录 cache/（与 MainWindow 现状
-#   一致；开发=项目根，打包=exe 目录）；可在设置对话框修改，下次启动生效。
+# - cache/dir：临时缓存根目录。默认 = 用户数据目录 cache/（与 MainWindow
+#   现状一致；开发=包目录，打包=%LOCALAPPDATA%，见 paths.user_data_dir）；
+#   可在设置对话框修改，下次启动生效。
 # - cache/limit_mb：缓存总大小上限（MB）。默认 4 GB，钳制到 [64, 102400]；
 #   超限时自动淘汰最旧中间缓存（见 backend.enforce_cache_limit）。
-DEFAULT_CACHE_DIR = str(app_root_dir() / "cache")
+DEFAULT_CACHE_DIR = str(user_data_dir() / "cache")
 CACHE_LIMIT_MIN_MB = 64
 CACHE_LIMIT_MAX_MB = 102400
 DEFAULT_CACHE_LIMIT_MB = 4096
@@ -161,7 +164,7 @@ def default_cache_usage_bytes(settings: "SettingsManager") -> int:
 
 
 class SettingsManager:
-    """QSettings 驱动的设置管理器；设置文件为软件根目录 settings.ini。"""
+    """QSettings 驱动的设置管理器；设置文件为用户数据目录 settings.ini。"""
 
     # 默认设置（用户约定）：Dark 主题、网格线背景（GRID_DISPLAY_LINES）、
     # 曲线连线样式（PipeLayoutEnum.CURVED）。
@@ -176,7 +179,7 @@ class SettingsManager:
     DEFAULT_CACHE_LIMIT_MB = DEFAULT_CACHE_LIMIT_MB
 
     def __init__(self, path: str | Path | None = None):
-        self.path = Path(path) if path is not None else app_root_dir() / "settings.ini"
+        self.path = Path(path) if path is not None else user_data_dir() / "settings.ini"
         self._settings = QtCore.QSettings(str(self.path), QtCore.QSettings.Format.IniFormat)
         self._settings.setFallbacksEnabled(False)
 
@@ -511,11 +514,11 @@ class SettingsDialog(QtWidgets.QDialog):
     @staticmethod
     def _version() -> str:
         try:
-            from importlib.metadata import version
-
-            return version("anime-gif-node-studio")
+            from .. import version_info
+            text = f"{version_info.__version__} {version_info.__build__ if version_info.__build__ else '非发行'}"
+            return text
         except Exception:
-            return "0.1.0"
+            return "err"
 
     @staticmethod
     def _im_runtime_text() -> str:

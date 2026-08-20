@@ -14,7 +14,7 @@
       choice 参数的三元组「显示标签 / 机器键 / 实际传参值」绑定为一个对象，
       派生 `labels` / `keys` / `values` / 默认值；`RESAMPLE`、`SCALE_STRATEGY`、
       `COLOR_REDUCE_ALGORITHM`、`DITHER` 四个选项组定义于此（详见关键 ADR-0051）。
-    - `paths.py` / `logging_setup.py` — 软件根目录解析（开发=包目录，打包=exe 目录）与 loguru 文件日志初始化（`logs/app.log`，1 MB 覆盖、只保留最新一份）。
+    - `paths.py` / `logging_setup.py` — 路径解析（`app_root_dir` 只读程序文件 / `user_data_dir` 可写用户数据，见关键 ADR-0084）与 loguru 文件日志初始化（`logs/app.log`，1 MB 覆盖、只保留最新一份，目录不可写时降级仅终端）。
   - `media/` — 媒体后端（mediaclass，2026-08 按职责拆分为组合类 + mixin，见关键 ADR-0082）：
     - `backend.py` — `MediaBackend` 组合类（实例状态 + 各职责 mixin 汇总）。
     - `backend_format.py` / `backend_color.py` / `backend_sequence.py` / `backend_export.py` / `backend_quantize.py` / `backend_analysis.py` / `backend_cache.py` — MediaBackend 各职责 mixin（解码格式化、颜色处理、序列结构、ico/GIF/PNG 导出、颜色量化、分析、缓存管理）。
@@ -45,7 +45,7 @@
     - `widgets.py` — 节点说明面板（`HelpWidget`）/ 节点库按钮（`LibraryButton`）/ 底部状态栏（`StatusBar`）。
     - `theme.py` — 全局主题应用（`apply_theme`）。
     - `actions.py` — 动作定义唯一登记处（见关键 ADR-0065）。
-    - `settings_manager.py` — 设置管理器（QSettings，软件根目录 `settings.ini`）、主题/连线/网格应用函数与设置对话框（`SettingsDialog`）；
+    - `settings_manager.py` — 设置管理器（QSettings，用户数据目录 `settings.ini`，见关键 ADR-0084）、主题/连线/网格应用函数与设置对话框（`SettingsDialog`）；
       设置项以 `SettingGroup`（`SettingOption`：显示标签/存储值/运行时载荷）为**唯一源头**，
       `THEME` / `ALPHA_BG` 两组定义于此，下拉选项、合法取值、默认值、apply 载荷均由组派生（关键 ADR-0051）。
     - `hotkeys/` — 画布右键菜单/顶栏共用的 graph 级功能函数（`hotkey_functions.py`）。

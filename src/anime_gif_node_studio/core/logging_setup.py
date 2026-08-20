@@ -1,4 +1,4 @@
-"""日志（loguru，软件根目录 logs/）与卡死诊断（线程栈转储）。
+"""日志（loguru，用户数据目录 logs/）与卡死诊断（线程栈转储）。
 
 - ``setup_logging``：loguru 文件 sink，1 MB 轮转保留最新一份；
 - ``install_hang_diagnostics``：启动**Python 守护线程**，每 30 秒把全部线程的
@@ -28,7 +28,7 @@ from typing import Callable, TextIO
 
 from loguru import logger
 
-from .paths import app_root_dir
+from .paths import user_data_dir
 
 _configured = False
 
@@ -160,8 +160,8 @@ def _watchdog_loop() -> None:
 
 
 def logs_dir() -> Path:
-    """日志目录：软件根目录下的 ``logs``。"""
-    path = app_root_dir() / "logs"
+    """日志目录：用户数据目录下的 ``logs``（开发=包目录，打包=LOCALAPPDATA）。"""
+    path = user_data_dir() / "logs"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -169,24 +169,31 @@ def logs_dir() -> Path:
 def setup_logging() -> None:
     """配置 loguru 文件日志（进程内幂等，可重复调用）。
 
-    - 位置：软件根目录 ``logs/app.log``（打包后为 exe 目录下的 logs）；
+    - 位置：用户数据目录 ``logs/app.log``（打包后为
+      ``%LOCALAPPDATA%\\Ghooost\\GIF Node Studio\\logs``，见
+      ``paths.user_data_dir``，关键 ADR-0084）；
     - 轮转：单文件达到 **1 MB** 即轮转并**只保留最新一份**（旧日志被覆盖，
-      磁盘占用 ≈ 1 MB）；``enqueue=True`` 使工作线程中的日志调用线程安全；
-    - 默认 stderr sink 保留：开发时 `uv run` 终端同样可见日志。
+      磁盘占用 ≈ 1 MB）；默认 stderr sink 保留：开发时 `uv run` 终端
+      同样可见日志；
+    - **降级**：日志目录不可写（数据目录异常）时文件日志禁用、仅 stderr，
+      绝不因日志失败阻塞启动（原实现 ``logs_dir().mkdir`` 直接抛
+      PermissionError 导致普通用户无法启动）。
     """
     global _configured
     if _configured:
         return
-    logger.add(
-        logs_dir() / "app.log",
-        rotation="1 MB",
-        retention=1,
-        encoding="utf-8",
-        # enqueue=True,
-        # format="{time:YYYY-MM-DD HH:MM:SS.SSS} | {level: <8} | {name}:{function}:{line} | {message}",
-    )
-    _configured = True
-    logger.success("日志：{}", logs_dir() / "app.log")
+    try:
+        logger.add(
+            logs_dir() / "app.log",
+            rotation="1 MB",
+            retention=1,
+            encoding="utf-8",
+        )
+        _configured = True
+        logger.success("日志：{}", logs_dir() / "app.log")
+    except OSError as exc:
+        _configured = True
+        logger.warning("日志文件不可用，文件日志已禁用（仅终端输出）：{}", exc)
 
 
 def install_hang_diagnostics() -> None:

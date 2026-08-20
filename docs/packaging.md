@@ -99,3 +99,26 @@ uv run nuitka .\src\anime_gif_node_studio
 
 验证：`dist/anime_gif_node_studio.dist\anime_gif_node_studio.exe` 应能启动
 （`QT_QPA_PLATFORM=offscreen` 下存活超过数秒即通过导入阶段；修复前 1 秒内退出并打印 traceback）。
+
+## 用户数据目录（logs / settings.ini / cache 不随程序目录）
+
+> 关键 ADR-0084。
+
+发行版经 Inno 安装到 `C:\Program Files` 后，exe 目录对**非管理员只读**——若
+`settings.ini` / `logs/` / `cache/` 仍写在 exe 旁，普通用户启动即崩溃
+（`setup_logging` 里 `logs_dir().mkdir` 抛 `PermissionError`；且 64 位进程
+不享受 UAC VirtualStore 重定向）。
+
+- **只读程序文件**（`app_root_dir()` = exe 目录）：exe/DLL、`runtime/`、
+  `data/` —— 保持现状；
+- **可写用户数据**（`user_data_dir()` =
+  `%LOCALAPPDATA%\Ghooost\GIF Node Studio`，Qt
+  `QStandardPaths.AppLocalDataLocation` 定位，不读环境变量）：
+  - `settings.ini`（QSettings 默认路径；设置对话框「关于」页展示）；
+  - `logs/app.log` 与 `logs/faulthandler.log`（1 MB 轮转）；
+  - `cache/`（默认缓存目录；设置对话框仍可改路径，写探测校验见 ADR-0053）。
+- 开发态 `user_data_dir()` = `app_root_dir()`（包目录），行为不变；
+- **降级**：日志目录不可写时文件日志禁用、仅终端输出，绝不阻塞启动
+  （`logging_setup.setup_logging` 兜底）；
+- Inno 脚本（`scripts/innoSetup.iss`）：无需给 `{app}` 下任何目录授权；
+  卸载**不删除** `%LOCALAPPDATA%` 用户数据（升级/重装保留设置与缓存）。
