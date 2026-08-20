@@ -4,13 +4,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-from PySide6 import QtAsyncio, QtWidgets
+from PySide6 import QtAsyncio, QtWidgets, QtCore, QtGui
 
 from .core.logging_setup import install_hang_diagnostics, setup_logging
 from .core.paths import APP_NAME, ORG_NAME
 from .ui.settings_manager import SettingsManager
 from .ui.theme import apply_theme
 from .ui.ui import MainWindow
+import img_resource_rc
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -44,6 +45,9 @@ def main(argv: list[str] | None = None) -> int:
         print("SMOKE_OK: initialization complete", flush=True)
         return 0
     window = MainWindow()
+    icon = QtGui.QIcon()
+    icon.addFile(u":/ico/app_icon.ico", QtCore.QSize(), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
+    window.setWindowIcon(icon)
     window.show()
     # QtAsyncio：asyncio 循环骑在 Qt 事件循环上（生产执行路径由
     # AsyncExecutionWorker 使用）；关窗（quitOnLastWindowClosed）即退出。
