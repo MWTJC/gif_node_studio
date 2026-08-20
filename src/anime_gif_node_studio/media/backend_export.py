@@ -7,7 +7,7 @@ import os
 import shutil
 import struct
 import subprocess
-
+from pathlib import Path
 from PIL import Image
 
 from ..core.domain import MediaKind, MediaManifest, SequenceArtifact
