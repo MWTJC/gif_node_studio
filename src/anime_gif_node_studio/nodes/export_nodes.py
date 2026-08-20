@@ -42,8 +42,8 @@ class IconComposeNode(SequenceNode):
             definition=NodeDefinition(
                 "ico_compose", self.NODE_NAME, NodeCategory.OUTPUT,
                 inputs=tuple(
-                    PortDefinition(f"序列{i}", PortType.SEQUENCE, show_name=True)
-                    for i in range(1, 7)
+                    PortDefinition(f"{res}", PortType.SEQUENCE, show_name=True)
+                    for res in [256, 128, 64, 48, 32, 24, 16]
                 ),
                 outputs=(
                     PortDefinition("序列图片", PortType.SEQUENCE),
