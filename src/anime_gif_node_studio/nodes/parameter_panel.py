@@ -495,6 +495,19 @@ class ParameterPanel(QtWidgets.QWidget):
         # 清空内容并复位 1:1 框尺寸（标签内静默复位，不触发重排）。
         self.preview.clear_content()
 
+    def refresh_preview_dpr(self, dpr: float) -> None:
+        """窗口跨屏/系统缩放变化后重建 1:1 预览：标签按显式 DPR 重算框尺寸并重绘。
+
+        仅 1:1 面板需要（框 = 素材物理像素 ÷ 当前 DPR，跟随所在屏幕缩放）；
+        固定 200×200 缩略图框不依赖 DPR，跳过。显式传窗口句柄的实时 DPR
+        （嵌入代理的标签 devicePixelRatioF 跨屏后实测不更新）。
+        """
+        if not self._preview_1to1:
+            return
+        preview = getattr(self, "preview", None)
+        if preview is not None:
+            preview.refresh_dpr(dpr)
+
     def set_preview_playing(self, playing: bool) -> None:
         """暂停/恢复预览动画播放（窗口最小化/非前台时由 MainWindow 调用）。
 

@@ -236,6 +236,14 @@ class MainWindow(
         ):
             self._apply_visibility_pause()
 
+    def event(self, event):
+        # 窗口跨屏拖动（显示器放大倍率变化）→ 防抖后按当前 DPR 重建 1:1 预览。
+        # QEvent.ScreenChangeInternal 是发送给顶层窗口的 Change 事件，但
+        # QWidget::event 对它只更新 winId、不会转发 changeEvent，必须在此拦截。
+        if event.type() == QtCore.QEvent.Type.ScreenChangeInternal:
+            self._on_screen_dpr_changed()
+        return super().event(event)
+
     def eventFilter(self, obj, event):
         """全局空格键绑定：切换「自动」开关。焦点在数值/文本输入组件时放行给输入框
         （避免打断键入）；菜单/下拉等弹出层或模态对话框打开时同样放行。"""

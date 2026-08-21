@@ -87,27 +87,29 @@ NodeGraphQt 示例的 `add_combo_menu` 节点（同样扩展列表长度）**不
 滚动到当前项（qcombobox.cpp:3038 `moveTopLeft(below)`、3124 `EnsureVisible`），
 与项数无关。**示例与应用的差异 = 样式差异，不是项数。**
 
-**修复**：`nodes.widgets.StudioComboBox(QComboBox)` 在 `showPopup` 后把弹出列表
-整体移动到下拉框**下沿**（常规下拉位置），再钳制回
-`screenAt(下拉框中心).availableGeometry()`（超高截高、越界拉回；截高后滚动到
-当前项）。列表高度/渲染保持 Fusion popup 分支原样（全部项可见）。
-`make_parameter_widget` 的 choice 分支统一使用 `StudioComboBox`。
+**修复**：`nodes.widgets.StudioComboBox(QComboBox)` 构造器设置样式表
+`QComboBox { combobox-popup: 0; }`——Qt Stylesheet Reference 官方属性，让
+`SH_ComboBox_Popup` 返回 False、走**常规分支**：列表出现在下拉框**下方**并
+滚动到当前项（qcombobox.cpp `moveTopLeft(below)` / `EnsureVisible`），定位不
+依赖屏幕钳制 → 代理环境（WA_DontShowOnScreen）天然安全。行为差异：列表高度
+按 `maxVisibleItems`（默认 10）截断、超出出现滚动条（popup 分支是全部项可见）；
+需要更多行时 `setMaxVisibleItems(20)`。`ParameterPanel` 的 choice 分支统一
+使用 `StudioComboBox`。
 
-> 不采用「QProxyStyle 把 SH_ComboBox_Popup 报告为 False」的方案：`QProxyStyle`
-> 构造器会接管基样式所有权（`style->setParent(proxy)`，qproxystyle.cpp:96），
-> 传入应用样式会把应用样式改挂到代理名下、退出时双重释放（实测 SMOKE_OK 后
-> 崩溃 0xC0000409）；且应用有样式表时 `QWidget::setStyle` 还会再包一层
-> QStyleSheetStyle（qwidget.cpp:2682），生命周期更复杂。手动移位最简且无
+> 曾用方案「showPopup 后手动重定位容器再钳制回屏」已弃用——要推算容器几何、
+> 枚举屏幕、协调截高滚动；且「QProxyStyle 把 SH_ComboBox_Popup 报告为 False」
+> 会接管基样式所有权（`style->setParent(proxy)`，qproxystyle.cpp:96）导致退出
+> 双重释放崩溃（实测 SMOKE_OK 后 0xC0000409）。样式表属性一行、官方路径、无
 > 所有权风险。
 
-真实平台 A/B 实测（屏幕中央）：修复前裸 QComboBox 列表顶部在控件上方
-379 px；修复后列表顶部 = 控件底部（贴合）。回归：真实平台 + offscreen 双
-路径（检查「贴合」而非仅「在屏内」）。
+offscreen 实测（2026-08）：`combobox-popup: 0` 后列表顶部 ≈ 控件底部（贴合），
+裸控件与 QGraphicsProxyWidget 内嵌均通过；无样式表裸 QComboBox 走 popup 分支
+（会飞）。回归：真实平台 + offscreen 双路径（检查「贴合」而非仅「在屏内」）。
 
 **NodeComboBox 同样受影响**：NodeGraphQt 的 `NodeComboBox` 是同一机制
 （QGraphicsProxyWidget + 裸 QComboBox），在 Fusion 主题下选中靠后项同样会飞；
-示例没触发只是因为它没走 Fusion。若要用 NodeComboBox，套同样的
-`QProxyStyle` + `showPopup` 钳制子类即可。
+示例没触发只是因为它没走 Fusion。若要用 NodeComboBox，套同样子类
+（样式表 `combobox-popup: 0`）即可。
 
 > 第一版修复曾只做「钳制回屏幕」，offscreen 验证只检查了「列表在屏幕内」而未
 > 检查「贴合下拉框」，故误判成功——节点在屏幕中部时列表本来就在屏内，

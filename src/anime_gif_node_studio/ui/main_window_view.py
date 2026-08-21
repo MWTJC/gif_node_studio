@@ -289,6 +289,40 @@ class MainWindowViewMixin:
             if self.auto_mode:
                 self._request_auto_run(node)
 
+    # --- 窗口跨屏拖动（显示器放大倍率变化）→ 按当前 DPR 重建 1:1 预览 ---
+    # （触发源：MainWindow.event() 类体拦截 QEvent.ScreenChangeInternal——
+    #  QWidget::event 对它只更新 winId、不会转发 changeEvent；PySide6 也未
+    #  暴露 QWindow::devicePixelRatioChanged/screenChanged，故用事件覆盖。）
+
+    def _on_screen_dpr_changed(self) -> None:
+        """窗口跨屏拖动 → 防抖后按当前 DPR 重建 1:1 预览。
+
+        ScreenChangeInternal 在拖动跨越屏幕边界时**多次**触发；用单次定时器
+        把重建推迟到拖动结束（鼠标松开）后执行。重建用**窗口句柄的实时 DPR**
+        ——嵌入代理的标签 ``devicePixelRatioF()`` 跨屏后实测不更新（重跑/
+        refresh/update 均无效），必须用外部实时值显式传入。
+        """
+        timer = getattr(self, "_screen_dpr_timer", None)
+        if timer is None:
+            timer = QtCore.QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(250)  # 鼠标松开后 ~250ms 执行
+            timer.timeout.connect(self._rebuild_1to1_previews)
+            self._screen_dpr_timer = timer
+        timer.start()
+
+    def _rebuild_1to1_previews(self) -> None:
+        """按窗口当前 DPR 重建所有 1:1 预览（框尺寸/绘制跟随新放大倍率）。"""
+        try:
+            window = self.windowHandle()
+            dpr = window.devicePixelRatio() if window is not None else 1.0
+            for node in self.graph.all_nodes():
+                if isinstance(node, StudioNode):
+                    node.panel.refresh_preview_dpr(dpr)
+        except RuntimeError:
+            # 窗口销毁过程中（C++ 侧对象已删除）忽略。
+            pass
+
     # --- 窗口可见性/激活变化 → 暂停预览动画与画布重绘（空闲 CPU 优化） ---
     # （changeEvent 虚函数覆盖定义在 ui.py 类体——PySide6 的 C++ 虚函数覆盖
     #  必须写在类体，mixin 里的同名方法会被遮蔽，见 ui.py 类体注释。）

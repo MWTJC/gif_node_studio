@@ -108,31 +108,28 @@ class GifPreviewPlayer(QtCore.QObject):
 
 
 class CheckerPreviewLabel(QtWidgets.QLabel):
-    """预览框：自绘背景/棋盘格/边框/内容；1:1 内容按设备像素绘制（ADR-0082）。
+    """预览框：自绘背景/棋盘格/边框/内容；1:1 内容按设备像素绘制（ADR-0082 终版）。
 
     高 DPI 问题的根源：QLabel 内建 ``setPixmap`` 把 pixmap 当「UI 元素」按
     **逻辑单位**绘制——256px 的图在 175% 屏幕被放大到 448 设备像素
-    （1.75× 插值）→ 边缘模糊；且这个放大随窗口所在屏幕变化，拖动到
-    100% 屏幕后旧尺寸/旧渲染残留，重跑节点也依旧模糊。
+    （1.75× 插值）→ 边缘模糊。
 
-    本类的修复（经用户实测审查后确定的方案 B）：
+    最终策略（经用户反复权衡确定）：
 
-    - **预览框尺寸 = 素材物理像素当逻辑单位**（``setFixedSize(pixmap.size())``，
-      DPR **无关**）：256px 的图任何屏幕/任何存档下框都是 256 逻辑单位，
-      跨屏/跨机一致（不随屏幕缩放漂移——若框取「物理÷DPR」，175% 屏新建
-      的节点框 146 逻辑、100% 屏 256 逻辑，同一张图被解释成不同尺寸）。
-    - **内容在框内居中绘制 1:1 设备像素**：目标矩形 = ``(框-物理/dpr)/2`` 起、
-      物理÷当前标签 DPR 的逻辑矩形，关闭 SmoothPixmapTransform → 每个源像素
-      恰好对应一个设备像素，与 100% 屏渲染**逐位相同**（实测 256×256 测试图
-      在 QT_SCALE_FACTOR=1.75 与 1.0 的图像区域差异为 0 像素）；DPR>1 时框
-      四周留出背景/棋盘格边距（175% 屏居中偏移 = 96 设备像素，恰为整数，
-      无亚像素错位）。
+    - **优先保证图片内容像素精准**：1:1 内容按设备像素 1:1 绘制（目标 =
+      物理÷当前 DPR 的逻辑矩形，关平滑 → 每个源像素恰好对应一个设备像素，
+      与 100% 屏渲染逐位相同）；**预览框跟随图片**（框 = 物理÷当前 DPR 的
+      逻辑尺寸，图贴满框），不追求跨缩放屏幕的框尺寸一致。
+    - **跨屏重建**：拖动窗口发现显示器放大倍率变化后（鼠标松开后），
+      MainWindow 按**窗口句柄的实时 DPR** 调 ``refresh_dpr(dpr)`` 重建所有
+      1:1 预览——嵌入代理的标签 ``devicePixelRatioF()`` 跨屏后实测不更新
+      （重跑/refresh/update 均无效），必须用外部实时值显式传入。
     - **棋盘格/背景/边框维持旧行为**：棋盘格瓦片**不设** devicePixelRatio，
       ``drawTiledPixmap`` 按逻辑单位平铺（随 UI 缩放，用户实测任何缩放下
       都清晰，非本问题）；背景默认深色、边框 1 设备像素，均自绘（样式表
       背景在自绘 paintEvent 下不会参与绘制）。
-    - **跨屏**：框不依赖 DPR 无需重算；收到 ``DevicePixelRatioChange`` 只
-      触发重绘（内容按当前 DPR 重画，保证 1:1）。
+    - **空载尺寸与原方案一致**：无内容时预览框固定 200×200（1:1 与适配
+      模式同）。
     """
 
     CHECKER_CELL_PX = 8   # 单格边长（逻辑像素）；图样固定逻辑尺寸
@@ -154,13 +151,17 @@ class CheckerPreviewLabel(QtWidgets.QLabel):
         self._bg_color: str | None = None     # None = 默认深色背景
         self._checker_enabled = False
         self._checker_tile: QtGui.QPixmap | None = None
+        # 显式 DPR 覆盖（跨屏重建用）：None = 取标签自身 devicePixelRatioF；
+        # 窗口跨屏后该值可能不更新（实测），由 MainWindow 以窗口句柄实时
+        # DPR 显式设置。粘性：设置后持续生效，直到下次 refresh_dpr 更新。
+        self._dpr_override: float | None = None
 
     # ------------------------------------------------------------------
     # 模式/内容 API（面板统一只喂原始 QPixmap）
     # ------------------------------------------------------------------
 
     def set_1to1(self, enabled: bool) -> None:
-        """1:1 模式：预览框 = 素材物理像素当逻辑尺寸（DPR 无关），不缩放不裁剪。"""
+        """1:1 模式：预览框 = 素材物理像素 ÷ 当前 DPR（跟随图片），不缩放不裁剪。"""
         enabled = bool(enabled)
         if enabled != self._mode_1to1:
             self._mode_1to1 = enabled
@@ -172,9 +173,12 @@ class CheckerPreviewLabel(QtWidgets.QLabel):
         box = QtCore.QSize(int(w), int(h))
         if box != self._fit_box:
             self._fit_box = box
-            if self._content is None:
-                self.setFixedSize(box)
             self.update()
+        # 空内容时固定为框尺寸（含 1:1 模式：新建即 200×200，与原方案一致；
+        # 不能只在 box 变化时设置——1:1 面板的默认 _fit_box 已是 200×200，
+        # 早退会漏掉 setFixedSize，布局按文本 sizeHint 收缩成很小的框）。
+        if self._content is None and self.size() != box:
+            self.setFixedSize(box)
 
     def set_fit_upscale(self, enabled: bool) -> None:
         """适配模式下是否允许把小于框的内容放大填满（默认 False=只缩不放）。"""
@@ -198,14 +202,40 @@ class CheckerPreviewLabel(QtWidgets.QLabel):
             self.setFixedSize(self._fit_box)
         self.update()
 
-    def _update_size(self) -> None:
-        """按当前模式/内容重算固定尺寸（1:1 = 素材物理像素当逻辑，DPR 无关）。
+    # ------------------------------------------------------------------
+    # DPR 取值与跨屏重建
+    # ------------------------------------------------------------------
 
-        框尺寸不依赖 DPR → 跨屏/跨机存档一致，无需 ScreenChange 重算；
-        仅内容尺寸变化才 setFixedSize + 发 geometry_changed。
+    def _current_dpr(self) -> float:
+        """当前生效 DPR：跨屏重建显式传入的窗口 DPR 优先，否则标签自身值。"""
+        if self._dpr_override is not None:
+            return self._dpr_override
+        return self.devicePixelRatioF()
+
+    def refresh_dpr(self, dpr: float) -> None:
+        """窗口跨屏/系统缩放变化后重建：按显式 DPR 重算 1:1 框尺寸并重绘。
+
+        MainWindow 检测到显示器放大倍率变化（鼠标松开后）对全部 1:1 面板
+        调用。显式传窗口句柄的实时 DPR——嵌入代理的标签 devicePixelRatioF
+        跨屏后实测不更新（重跑/refresh/update 均无效），必须用外部实时值。
+        """
+        self._dpr_override = float(dpr)
+        self._update_size()
+        self.update()
+
+    def _update_size(self) -> None:
+        """按当前模式/内容/DPR 重算固定尺寸；变化时发 geometry_changed。
+
+        1:1 = 素材物理像素 ÷ 当前 DPR（框跟随图片与所在屏幕缩放）；
+        仅尺寸变化才 setFixedSize + 发 geometry_changed（GIF 帧尺寸恒定，
+        逐帧触发会把每帧变成一次节点重排，空转数分钟有几率 0xC0000005）。
         """
         if self._mode_1to1 and self._content is not None:
-            new_size = self._content.size()
+            dpr = self._current_dpr()
+            new_size = QtCore.QSize(
+                int(self._content.width() / dpr + 0.5),
+                int(self._content.height() / dpr + 0.5),
+            )
             if new_size != self.size():
                 self.setFixedSize(new_size)
                 self.geometry_changed.emit()
@@ -277,7 +307,7 @@ class CheckerPreviewLabel(QtWidgets.QLabel):
         return QtCore.QRectF(x, y, w, h)
 
     def paintEvent(self, event) -> None:
-        dpr = self.devicePixelRatioF()
+        dpr = self._current_dpr()
         painter = QtGui.QPainter(self)
         # 背景：棋盘格 / 纯色 / 默认深色
         if self._checker_enabled:
@@ -287,16 +317,14 @@ class CheckerPreviewLabel(QtWidgets.QLabel):
         # 内容
         if self._content is not None and not self._content.isNull():
             if self._mode_1to1:
-                # 1:1：目标 = 物理 ÷ 当前标签 DPR 的逻辑矩形，**在固定框内居中**
-                # （DPR>1 时四周留背景/棋盘格边距）；关闭平滑 → 每个源像素
-                # 恰好对应一个设备像素（与 100% 屏渲染逐位相同）。
+                # 1:1：目标 = 物理 ÷ 当前 DPR 的逻辑矩形（图贴满框，框已按同
+                # 一 DPR 定尺寸），关闭平滑 → 每个源像素恰好对应一个设备像素
+                # （与 100% 屏渲染逐位相同）。
                 w = self._content.width() / dpr
                 h = self._content.height() / dpr
-                x = (self.width() - w) / 2.0
-                y = (self.height() - h) / 2.0
                 painter.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform, False)
                 painter.drawPixmap(
-                    QtCore.QRectF(x, y, w, h),
+                    QtCore.QRectF(0.0, 0.0, w, h),
                     self._content,
                     QtCore.QRectF(self._content.rect()),
                 )
