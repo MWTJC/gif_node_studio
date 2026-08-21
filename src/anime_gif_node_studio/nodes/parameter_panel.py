@@ -495,16 +495,6 @@ class ParameterPanel(QtWidgets.QWidget):
         # 清空内容并复位 1:1 框尺寸（标签内静默复位，不触发重排）。
         self.preview.clear_content()
 
-    def on_screen_changed(self) -> None:
-        """窗口跨屏拖动（Windows 缩放比例变化）：预览标签按新 DPR 重算尺寸/重绘。
-
-        MainWindow.changeEvent(ScreenChangeInternal) 对全部节点面板调用；
-        标签自身收到 DevicePixelRatioChange 时也会自愈（双保险）。
-        """
-        preview = getattr(self, "preview", None)
-        if preview is not None:
-            preview.on_screen_changed()
-
     def set_preview_playing(self, playing: bool) -> None:
         """暂停/恢复预览动画播放（窗口最小化/非前台时由 MainWindow 调用）。
 

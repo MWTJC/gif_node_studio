@@ -43,10 +43,25 @@
 node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] → MediaManifest.preview → MediaManifest.sources[0] → Path(.gif)
 ```
 
-- 预览框固定为 **200×200（1:1）**，不随预览内容变化；显示内容大于预览框时保持纵横比缩小显示，小于等于预览框时原尺寸显示（`ParameterPanel._fit_preview_size`）。
+- 预览框固定为 **200×200（1:1）**，不随预览内容变化；显示内容大于预览框时保持纵横比缩小显示，小于等于预览框时原尺寸显示（`CheckerPreviewLabel` 适配模式，见下方 DPI 说明）。
   两个例外：**图片1:1分辨率查看**（`res1to1_view`）与 **GIF 合成节点**（`gif_export`）通过
-  `ParameterPanel(..., preview_1to1=True)` 按素材原始像素尺寸显示（GIF 合成产物
+  `ParameterPanel(..., preview_1to1=True)` 按素材原始像素尺寸 1:1 显示（GIF 合成产物
   `preview.gif` 的预览框 = 动画画布尺寸，不缩放；见关键 ADR-0040）。
+
+## 预览框高 DPI 像素校正（ADR-0082）
+
+- 模糊根源：QLabel 内建 `setPixmap` 把 pixmap 当「UI 元素」按逻辑单位绘制——
+  256px 的图在 175% 屏幕被放大到 448 设备像素（1.75× 插值）→ 边缘模糊，且该
+  放大随窗口所在屏幕变化，跨屏后旧渲染残留，重跑节点也依旧模糊。
+- 修复（`CheckerPreviewLabel` 自绘，方案 B）：**1:1 预览框尺寸 = 素材物理像素当
+  逻辑单位（DPR 无关，任何屏幕/存档一致）**；内容在框内**居中**绘制 1:1 设备
+  像素（物理÷当前标签 DPR 逻辑矩形，关平滑）→ 与 100% 屏渲染逐位相同；
+  DPR>1 时框四周留背景/棋盘格边距（175% 屏偏移 = 96 设备像素，整数对齐）。
+- 棋盘格/背景/边框维持旧行为（棋盘格瓦片不设 DPR、逻辑平铺随 UI 缩放——用户
+  实测任何缩放下都清晰，非本问题）；跨屏无需重算（框不依赖 DPR），标签收到
+  `DevicePixelRatioChange` 只重绘。
+- 适配模式（200×200 固定框）目标 = 固定框内 contain 逻辑矩形（默认不放大），
+  平滑单轮设备分辨率缩放（替代旧的「先 scaled 再被 QLabel 放大」两轮插值）。
 - **滑条帧状态与预览内容强一致**（关键 ADR-0057）：
   `ui._feed_sequence_frames` 对不携带帧的结果（1:1 查看节点改显 GIF/视频清单项等）
   统一 `panel.set_sequence_frames([])` 清空滑条——先预览序列、再浏览清单项时

@@ -289,24 +289,6 @@ class MainWindowViewMixin:
             if self.auto_mode:
                 self._request_auto_run(node)
 
-    # --- 窗口跨屏拖动（Windows 缩放比例变化）→ 预览标签按新 DPR 重算 ---
-
-    def _on_screen_changed(self) -> None:
-        """窗口跨屏拖动（Windows 缩放比例变化）→ 全部节点面板预览按新 DPR 重算。
-
-        由 MainWindow.changeEvent(ScreenChangeInternal) 调用（ui.py 类体）；
-        预览标签自身收到 DevicePixelRatioChange 时也会自愈（双保险）。
-        1:1 预览框逻辑尺寸 = 物理像素 ÷ 当前标签 DPR，跨屏后必须重算，
-        否则 175% 屏幕创建的节点拖到 100% 屏幕仍按旧尺寸显示。
-        """
-        try:
-            for node in self.graph.all_nodes():
-                if isinstance(node, StudioNode):
-                    node.panel.on_screen_changed()
-        except RuntimeError:
-            # 窗口销毁过程中（C++ 侧对象已删除）忽略。
-            pass
-
     # --- 窗口可见性/激活变化 → 暂停预览动画与画布重绘（空闲 CPU 优化） ---
     # （changeEvent 虚函数覆盖定义在 ui.py 类体——PySide6 的 C++ 虚函数覆盖
     #  必须写在类体，mixin 里的同名方法会被遮蔽，见 ui.py 类体注释。）

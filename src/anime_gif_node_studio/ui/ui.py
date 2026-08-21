@@ -228,11 +228,7 @@ class MainWindow(
 
     def changeEvent(self, event):
         super().changeEvent(event)
-        if event.type() == QtCore.QEvent.Type.ScreenChangeInternal:
-            # 窗口跨屏拖动（Windows 缩放比例变化）：预览标签按新 DPR 重算
-            # 固定尺寸/棋盘格瓦片并重绘（1:1 预览框逻辑尺寸 = 物理 ÷ DPR）。
-            self._on_screen_changed()
-        elif event.type() in (
+        if event.type() in (
             QtCore.QEvent.Type.WindowStateChange,
             QtCore.QEvent.Type.ActivationChange,
             QtCore.QEvent.Type.Hide,
