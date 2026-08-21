@@ -28,6 +28,7 @@ class NodeCategory(str, Enum):
     FORMAT = "格式化"
     SEQUENCE = "序列处理"
     PROCESS = "一般处理"
+    MOTION = "动效处理"
     CHANNEL = "通道处理"
     OUTPUT = "输出"
     ANALYSIS = "分析"

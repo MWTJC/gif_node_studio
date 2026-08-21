@@ -315,3 +315,46 @@ GIFSICLE_COLORMAP = ChoiceGroup(
     ),
     default="不使用",
 )
+
+# 平移滚动节点（动效处理）：平移方向——画面内容向该方向滚动，
+# 被推出画布一侧的像素从对侧绕回（无缝衔接）。
+PAN_DIRECTION = ChoiceGroup(
+    "direction",
+    (
+        ChoiceOption("向上", "up"),
+        ChoiceOption("向下", "down"),
+        ChoiceOption("向左", "left"),
+        ChoiceOption("向右", "right"),
+    ),
+    default="向右",
+)
+
+# 平移滚动节点：速度曲线——第 k 帧进度 p = k/持续帧数，位移 = curve(p) ×
+# 画面宽（左右）/ 高（上下），整段动画恰好走满一个画面循环（首尾无缝）。
+# - linear：匀速（位移 ∝ p）；
+# - accelerate：线性加速（p²，加速度恒定，越滚越快）；
+# - decelerate：线性减速（1−(1−p)²，减速度恒定，越滚越慢）；
+# - win10_decelerate：Win10/Fluent 动效官方减速曲线
+#   cubic-bezier(0.1, 0.9, 0.2, 1.0)（起步快、平滑减速至停）。
+SPEED_CURVE = ChoiceGroup(
+    "curve",
+    (
+        ChoiceOption("匀速", "linear"),
+        ChoiceOption("线性加速", "accelerate"),
+        ChoiceOption("线性减速", "decelerate"),
+        ChoiceOption("win10减速", "win10_decelerate"),
+    ),
+    default="匀速",
+)
+
+# 平移滚动节点：亚像素位移（offset 为小数）的插值方式。
+# - bilinear：双线性插值，运动平滑（视频/动效常规观感）；
+# - nearest：位移取整，像素边缘锐利（像素画风素材）。
+PAN_INTERPOLATION = ChoiceGroup(
+    "interpolation",
+    (
+        ChoiceOption("双线性", "bilinear"),
+        ChoiceOption("最近邻", "nearest"),
+    ),
+    default="双线性",
+)

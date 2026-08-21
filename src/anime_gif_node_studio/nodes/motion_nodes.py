@@ -1,0 +1,64 @@
+"""动效处理节点：平移滚动（无缝循环平移，跑马灯式）。
+
+分类「动效处理」（NodeCategory.MOTION）目前只有本节点；后续动效类节点
+（如缩放/淡入淡出/位移关键帧等）同样放本模块。
+"""
+
+from __future__ import annotations
+
+from ..core.options import PAN_DIRECTION, PAN_INTERPOLATION, SPEED_CURVE
+from .definitions import (
+    ChoiceParam,
+    IntParam,
+    NodeCategory,
+    NodeDefinition,
+    PortDefinition,
+    PortType,
+)
+from .parameter_panel import ParameterPanel
+from .sequence_nodes import SequenceNode
+
+class PanScrollNode(SequenceNode):
+    """平移滚动：画面向所选方向无缝循环平移（跑马灯式）。"""
+
+    NODE_NAME = "平移滚动"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "pan_scroll", self.NODE_NAME, NodeCategory.MOTION,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    ChoiceParam("direction", "平移方向", options=PAN_DIRECTION),
+                    IntParam("duration", "持续帧数", default=30, minimum=1, maximum=1000000, widget="spin"),
+                    ChoiceParam("curve", "速度曲线", options=SPEED_CURVE),
+                    ChoiceParam("interpolation", "插值方式", options=PAN_INTERPOLATION),
+                ),
+            ),
+            help=(
+                "输入图片序列\n"
+                "画面向所选方向无缝循环平移（跑马灯式）：被推出画布一侧的像素从对侧绕回。\n"
+                "输出帧数 = 持续帧数；输入序列不足时按周期循环补足。\n"
+                "整段动画恰好走满一个画面循环（宽/高），速度曲线决定每帧位移：\n"
+                "匀速 / 线性加速（越滚越快）/ 线性减速（越滚越慢）/ win10减速"
+                "（Win10/Fluent 动效官方减速曲线，起步快、减速至停）。\n"
+                "插值方式：双线性（平滑）/ 最近邻（像素锐利，适合像素画）。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与序列处理节点一致：可拖动滑条逐帧预览平移结果。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.pan_sequence(
+            cls.sequence(inputs),
+            # 标签 → 机器键（后端按机器键分支/查值，稳定不随显示名漂移）。
+            direction=PAN_DIRECTION.key_of(params["direction"]),
+            duration=int(params["duration"]),
+            curve=SPEED_CURVE.key_of(params["curve"]),
+            interpolation=PAN_INTERPOLATION.key_of(params["interpolation"]),
+        )

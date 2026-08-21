@@ -30,12 +30,14 @@
 
 ### 3. 决策记录（复盘时间线）
 
-85 条关键决策按时间线整理，每条一个锚点小节，可被其它页面直接链接：
+92 条关键决策按时间线整理，每条一个锚点小节，可被其它页面直接链接：
 
 - [决策记录总览](decisions/README.md)
   - ADR-0001–ADR-0017：架构地基与 GIF/仿色后端成型
   - ADR-0018–ADR-0033：分析节点、预览细化、UI 交互、日志
   - ADR-0034–ADR-0081：2026-08 密集迭代
+  - ADR-0082–ADR-0091：预览高 DPI 修复
+  - ADR-0092–ADR-0099：动效处理节点
 
 > 其它页面中的「§10 第 N 条」一律对应「关键决策 #N」。
 
@@ -51,7 +53,7 @@
 
 | 页面 | 内容 | 原文档 |
 |---|---|---|
-| [节点清单](node-list.md) | 40 个节点（`NODE_CLASSES` 顺序） | 附录 |
+| [节点清单](node-list.md) | 41 个节点（`NODE_CLASSES` 顺序） | 附录 |
 | [运存缓存可行性评估](research/memory-cache-evaluation.md) | 中间产物磁盘缓存改运存的收益/风险/分档方案/工作量（未实施） | 2026-08 |
 | [缓存管理增强可行性评估](research/cache-management-evaluation.md) | 缓存总大小限制（默认 4G）+ 可调缓存路径的可行性与工作量（已实施，见关键 ADR-0053） | 2026-08 |
 | [PS 颜色深度对齐研究存档](research/ps-color-reduction.md) | 已回退实验（调色板先行 / 取色方式）；含 2026-08 黑盒差分结论（libimagequant 已排除、kmeans 家族为对齐最优） | `RESEARCH_PS_COLOR_REDUCTION.md` |

@@ -6,8 +6,8 @@
   声明（实例化需要 QApplication，见 app 引导顺序）；结果记忆化缓存。
 
 节点类本身按分类分散在兄弟模块（input_nodes/manifest_nodes/sequence_nodes/
-process_nodes/channel_nodes/export_nodes/analysis_nodes），本模块只负责
-汇总注册与按 kind 解析。
+process_nodes/motion_nodes/channel_nodes/export_nodes/analysis_nodes），
+本模块只负责汇总注册与按 kind 解析。
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from .input_nodes import (
     VideoInputNode,
 )
 from .manifest_nodes import CropNode, FormatNode, FrameTrimNode, TimeTrimNode
+from .motion_nodes import PanScrollNode
 from .node_base import StudioNode
 from .process_nodes import (
     AspectRatioNode,
@@ -82,6 +83,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     DitherNode,
     ColorQuantizeNode,
     SamplingNode,
+    PanScrollNode,
     ChannelSplitNode,
     ChannelMergeNode,
     AlphaSplitNode,

@@ -4,13 +4,75 @@ from __future__ import annotations
 
 import math
 import shutil
+from collections.abc import Callable
 
 from PIL import Image, ImageColor
 import numpy as np
 
 from ..core.domain import SequenceArtifact
-from ..core.options import RESAMPLE, SCALE_STRATEGY
+from ..core.options import PAN_DIRECTION, PAN_INTERPOLATION, RESAMPLE, SCALE_STRATEGY, SPEED_CURVE
 from .image_utils import PNG_CACHE_COMPRESS_LEVEL, _sample_source_indices
+
+
+def _cubic_bezier_ease_out(p: float, p1x: float, p1y: float, p2x: float, p2y: float) -> float:
+    """求值 cubic-bezier(0,0 → (p1x,p1y) → (p2x,p2y) → 1,1) 在 x=p 处的 y 值。
+
+    Win10/Fluent 减速曲线 ``cubic-bezier(0.1, 0.9, 0.2, 1.0)`` 的求值器：
+    牛顿迭代解 ``x(t) = p``（曲线的 x 分量单调递增）后取 ``y(t)``。
+    起步快（t=0 处切线斜率 3·0.9）、平滑减速至停（t=1 处切线斜率 0）。
+    """
+    def point(t: float) -> tuple[float, float]:
+        u = 1.0 - t
+        x = 3.0 * u * u * t * p1x + 3.0 * u * t * t * p2x + t * t * t
+        y = 3.0 * u * u * t * p1y + 3.0 * u * t * t * p2y + t * t * t
+        return x, y
+
+    t = p  # 初始猜测：曲线接近线性，一次迭代即可达到足够精度
+    for _ in range(12):
+        x, _y = point(t)
+        error = x - p
+        if abs(error) < 1e-9:
+            break
+        # dx/dt = 3(1−t)²·p1x + 6(1−t)t·p2x + 3t²（x 分量切线的解析导数）
+        dx_dt = 3.0 * (1.0 - t) * (1.0 - t) * p1x + 6.0 * (1.0 - t) * t * p2x + 3.0 * t * t
+        if dx_dt < 1e-9:
+            break
+        t -= error / dx_dt
+        t = min(1.0, max(0.0, t))
+    return point(t)[1]
+
+
+def _wrap_shift_array(array: np.ndarray, shift: float, axis: int, mode: str) -> np.ndarray:
+    """沿指定轴做无缝循环位移：``out[i] = in[(i − shift) mod n]``。
+
+    - 位移取模归一化到 ``[0, n)``，负位移（向左/向上）同样成立；
+    - ``mode == "nearest"``：位移四舍五入取整后纯 ``np.roll``（零插值，像素锐利）；
+    - ``mode == "bilinear"``：整数部分 ``np.roll`` + 小数部分线性插值
+      （``out[i] = (1−f)·in[i−k] + f·in[i−k−1]``，模 n 天然无缝，
+      平移扫过的边缘不存在缝隙/接缝）。
+    """
+    n = array.shape[axis]
+    shift_mod = shift % n
+    if mode == "nearest":
+        integer = int(math.floor(shift_mod + 0.5))
+        return np.roll(array, integer, axis=axis)
+    integer = int(math.floor(shift_mod))
+    fraction = shift_mod - integer
+    shifted = np.roll(array, integer, axis=axis)
+    if fraction < 1e-9:
+        return shifted
+    shifted = shifted.astype(np.float32)
+    blended = (1.0 - fraction) * shifted + fraction * np.roll(shifted, 1, axis=axis)
+    return np.clip(blended, 0, 255).astype(np.uint8)
+
+
+# 速度曲线：机器键 → 进度 p∈[0,1] 到位移比例 curve(p)∈[0,1]（单调不减）。
+_SPEED_CURVES: dict[str, Callable[[float], float]] = {
+    "linear": lambda p: p,
+    "accelerate": lambda p: p * p,
+    "decelerate": lambda p: 1.0 - (1.0 - p) ** 2,
+    "win10_decelerate": lambda p: _cubic_bezier_ease_out(p, 0.1, 0.9, 0.2, 1.0),
+}
 
 
 class MediaBackendSequenceMixin:
@@ -431,6 +493,69 @@ class MediaBackendSequenceMixin:
             paths.append(str(target_path))
             self._progress((index + 1) / target, "序列长度统一")
         return SequenceArtifact(tuple(paths), b.width, b.height, b.has_alpha, str(output))
+
+
+
+    def pan_sequence(
+        self,
+        artifact: SequenceArtifact,
+        *,
+        direction: str = "right",
+        duration: int = 30,
+        curve: str = "linear",
+        interpolation: str = "bilinear",
+    ) -> SequenceArtifact:
+        """平移滚动（序列 → 序列）：画面向指定方向无缝循环平移（跑马灯式）。
+
+        - ``direction``（机器键）：up/down/left/right——画面内容向该方向滚动，
+          被推出画布一侧的像素从对侧绕回（无缝衔接，不产生黑边/接缝）；
+        - ``duration``：输出帧数（持续帧数）。输入序列不足时按周期循环补足
+          （第 k 帧取输入 ``k mod L``）；输入不少于 duration 时取前 duration 帧；
+        - ``curve``（机器键）：速度曲线——第 k 帧进度 ``p = k / duration``，
+          位移 = ``curve(p) × 画面宽（左右）/ 高（上下）``，整段动画恰好走满
+          一个画面循环回到起点（首尾无缝衔接成循环）。linear 匀速 / accelerate
+          线性加速（p²，加速度恒定）/ decelerate 线性减速（1−(1−p)²，减速度
+          恒定）/ win10_decelerate = Win10/Fluent 动效官方减速曲线
+          cubic-bezier(0.1, 0.9, 0.2, 1.0)（起步快、减速至停）；
+        - ``interpolation``（机器键）：位移为小数时的插值方式——nearest 取整
+          （像素锐利）/ bilinear 双线性（平滑，亚像素运动不抖动）。
+        """
+        if direction not in PAN_DIRECTION.key_set:
+            raise ValueError(f"未知平移方向：{direction!r}（可选：{sorted(PAN_DIRECTION.key_set)}）")
+        if curve not in SPEED_CURVE.key_set:
+            raise ValueError(f"未知速度曲线：{curve!r}（可选：{sorted(SPEED_CURVE.key_set)}）")
+        if interpolation not in PAN_INTERPOLATION.key_set:
+            raise ValueError(f"未知插值方式：{interpolation!r}（可选：{sorted(PAN_INTERPOLATION.key_set)}）")
+        if duration <= 0:
+            raise ValueError(f"持续帧数必须为正整数（当前 {duration}）")
+        if not artifact.frames:
+            raise ValueError("输入序列为空，无法平移")
+        output = self._job_dir("pan")
+        total = int(duration)
+        source_count = len(artifact.frames)
+        easing = _SPEED_CURVES[curve]
+        # 左右沿宽度（axis=1）、上下沿高度（axis=0）；向左/向上位移取负。
+        if direction in ("left", "right"):
+            axis, dimension = 1, artifact.width
+            sign = 1.0 if direction == "right" else -1.0
+        else:
+            axis, dimension = 0, artifact.height
+            sign = 1.0 if direction == "down" else -1.0
+
+        def process(index: int) -> Image.Image:
+            source = artifact.frames[index % source_count]
+            with Image.open(source) as image:
+                array = np.asarray(image.convert("RGBA"))
+            p = index / total
+            offset = sign * easing(p) * dimension
+            shifted = _wrap_shift_array(array, offset, axis, interpolation)
+            return Image.fromarray(shifted, "RGBA")
+
+        paths = self._parallel_pil_export(total, output, "平移滚动", process)
+        return SequenceArtifact(
+            tuple(paths),
+            artifact.width, artifact.height, artifact.has_alpha, str(output),
+        )
 
 
 
