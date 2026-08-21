@@ -6,6 +6,7 @@
 # nuitka-project: --include-data-dir={MAIN_DIRECTORY}/data/=./data/
 # nuitka-project: --include-raw-dir={MAIN_DIRECTORY}/runtime/=./runtime/
 # nuitka-project: --include-data-files={MAIN_DIRECTORY}/img_resource_rc.py=./
+# nuitka-project: --windows-icon-from-ico={MAIN_DIRECTORY}/../../build_src/ico/app_icon.ico
 
 from anime_gif_node_studio import main
 
