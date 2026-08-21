@@ -7,14 +7,14 @@
 - 中间帧始终为 RGBA PNG；GIF 只在最终导出时量化（避免把 GIF 当中间格式导致反复量化与透明度损失）。
 - 运行：`PYTHONPATH=src uv run python -m anime_gif_node_studio`（需 ImageMagick 7 运行时：MagickWand/MagickCore DLL + modules + 配置 XML；见[发行打包](packaging.md)清单）。项目为 virtual project（`[tool.uv] package = false`、无 `[build-system]`），uv 只同步依赖不构建 wheel，故无 `anime-gif-node-studio` 命令、须加 `PYTHONPATH=src`。
 - 模块（`src/anime_gif_node_studio/`，按范畴分子包，2026-08 重构，见关键 ADR-0068）：
-  - **包根 = 入口与引导**：`__init__.py`（`main()`）、`__main__.py`（Nuitka 入口）、`app.py`（应用引导）、`_nuitka_av_shim.py`（PyAV 打包兼容）。
+  - **包根 = 入口与引导**：`__init__.py`（`main()`）、`__main__.py`（Nuitka 入口）、`app.py`（应用引导）、`splash.py`（启动画面，QSplashScreen + logo.gif 动画，**先于其它库加载**，见关键 ADR-0093）、`_nuitka_av_shim.py`（PyAV 打包兼容）。
   - `core/` — 核心基础设施与领域模型（无 Qt / 媒体后端依赖）：
     - `domain.py` — 领域模型（`MediaManifest` / `SequenceArtifact` / `CropSpec`）。
     - `options.py` — **参数选项唯一源头**（`ChoiceOption` / `ChoiceGroup`）：把
       choice 参数的三元组「显示标签 / 机器键 / 实际传参值」绑定为一个对象，
       派生 `labels` / `keys` / `values` / 默认值；`RESAMPLE`、`SCALE_STRATEGY`、
       `COLOR_REDUCE_ALGORITHM`、`DITHER` 四个选项组定义于此（详见关键 ADR-0051）。
-    - `paths.py` / `logging_setup.py` — 路径解析（`app_root_dir` 只读程序文件 / `user_data_dir` 可写用户数据，见关键 ADR-0084）与 loguru 文件日志初始化（`logs/app.log`，1 MB 覆盖、只保留最新一份，目录不可写时降级仅终端）。
+    - `paths.py` / `logging_setup.py` — 路径解析（`app_root_dir` 只读程序文件 / `user_data_dir` 可写用户数据 / `node_presets_dir` 项目预设目录，见关键 ADR-0084 与 ADR-0094）与 loguru 文件日志初始化（`logs/app.log`，1 MB 覆盖、只保留最新一份，目录不可写时降级仅终端）。
   - `media/` — 媒体后端（mediaclass，2026-08 按职责拆分为组合类 + mixin，见关键 ADR-0082）：
     - `backend.py` — `MediaBackend` 组合类（实例状态 + 各职责 mixin 汇总）。
     - `backend_format.py` / `backend_color.py` / `backend_sequence.py` / `backend_export.py` / `backend_quantize.py` / `backend_analysis.py` / `backend_cache.py` — MediaBackend 各职责 mixin（解码格式化、颜色处理、序列结构、ico/GIF/PNG 导出、颜色量化、分析、缓存管理）。

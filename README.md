@@ -36,7 +36,7 @@ PYTHONPATH=src uv run python -m anime_gif_node_studio
 3. 单击节点后，在右侧“节点参数”面板编辑参数。
 4. 点击“运行至此节点”，软件会按拓扑顺序运行所有未运行/被修改的上游节点。
 5. 开启“自动模式”后，修改或连接会运行变动链路。
-6. 用“保存预设 / 读取预设”保存与恢复 NodeGraphQt JSON 节点方案。
+6. 用“保存预设 / 读取预设”保存与恢复 NodeGraphQt JSON 节点方案；菜单栏「文件 → 导入预设」子菜单列出 `node_presets/` 目录中的全部预设（用户把预设 JSON 放进该目录即可），点击逐个**增量导入**（合并进当前画布，不清空现有节点）。
 7. “清理缓存”可删除本软件专用工作区内的中间帧。
 
 新版界面把节点库按输入、预格式化、格式化、序列处理、一般处理、输出分类放在左侧；参数和首帧/GIF 预览直接显示在节点内，右侧仅显示节点介绍与用法。Delete 键或左侧竖向工具栏的“删除”可删除选中节点/连接。数值范围明确的参数使用滑条与数值框同步输入。顶栏「设置」按钮打开设置对话框（固定尺寸，Tab 切换「设置」/「关于」）：颜色主题下拉 [浅色, 深色, 跟随系统]、「重置设置」恢复默认（深色主题 + 网格线背景 + 曲线连线）；「连线样式」「背景网格」由工具栏切换并自动保存（设置文件为软件根目录 `settings.ini`，下次启动恢复）。
@@ -49,7 +49,7 @@ PYTHONPATH=src uv run python -m anime_gif_node_studio
 ## 架构
 
 源码按子包分层（`src/anime_gif_node_studio/`，2026-08 重构，见关键 ADR-0068）：
-- 包根（入口/引导）：`__init__.py`（`main()`）、`__main__.py`（Nuitka 入口）、`app.py`（应用引导）、`_nuitka_av_shim.py`（PyAV 打包兼容）
+- 包根（入口/引导）：`__init__.py`（`main()`）、`__main__.py`（Nuitka 入口）、`app.py`（应用引导）、`splash.py`（启动画面：QSplashScreen + logo.gif 动画，先于其它库加载）、`_nuitka_av_shim.py`（PyAV 打包兼容）
 - `core/`（核心基建+领域模型）：`domain.py`（不可变 `MediaManifest` 与磁盘序列 `SequenceArtifact`）、`options.py`（参数选项唯一源头）、`paths.py`（软件根目录）、`logging_setup.py`（日志/卡死诊断）
 - `nodes/`（节点类）：`node_base.py`（节点 class 的抽象基类，以及可复用的端口、参数和内嵌面板组件）、`nodes.py`（每种节点一个独立 class；节点 class 自身完整拥有稳定定义（kind、标题、分类、端口、参数）、帮助信息、UI 面板工厂与执行算法。端口与参数一律在各自 class 内声明，不使用模块级共享端口常量；目录与按 `kind` 查找由单一 `NODE_CLASSES` 注册表经 `node_definitions()` / `node_class_by_kind()` / `definition_by_kind()` 派生，不再维护平行全局映射）、`backdrop.py`（项目版背景框）
 - `media/`（媒体后端）：`backend.py`（PyAV 流式解码、RGBA PNG 工作流、颜色处理与 Wand GIF 输出；所有长操作均上报进度。序列逐帧 PNG 导出按 `min(8, CPU 核数)` 并行（编码期间 GIL 释放，多核真实并行；流式解码路径用有界信号量限流，不整段缓冲），实测颜色深度节点 1080p 导出提速约 4 倍、PIL 系节点约 3 倍，产物像素与串行完全一致；中间帧/缓存 PNG 取最小压缩级别（`PNG_CACHE_COMPRESS_LEVEL=1`、wand 关闭自适应滤波，零压缩实测因写入 I/O 瓶颈反而更慢））、`media_info.py`（探测与元数据描述）、`imagemagick.py`（ImageMagick 运行时探测）、`sequence.py`（文件名连续数字序列发现）

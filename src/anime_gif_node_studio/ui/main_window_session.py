@@ -10,8 +10,9 @@ import json
 from pathlib import Path
 
 from loguru import logger
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..core.paths import node_presets_dir
 from ..nodes.node_base import StudioNode
 from .session import SessionLoadReport, sanitize_session_data, save_session_clean
 
@@ -20,7 +21,7 @@ class MainWindowSessionMixin:
     """预设存取/缓存清理/关闭（MainWindow 的一部分）。"""
 
     def import_preset(self, *_args):
-        """导入节点方案：把磁盘方案合并进当前画布（不清空现有节点）。
+        """导入节点方案：弹文件框选择后合并进当前画布（不清空现有节点）。
 
         预设文件即 NodeGraphQt session JSON（save_session_clean 落盘），
         先经 ``sanitize_session_data`` 做旧存档兼容清洗（丢弃节点里已不
@@ -35,7 +36,19 @@ class MainWindowSessionMixin:
         path, _ = QtWidgets.QFileDialog.getOpenFileName(None, "导入节点预设", "", "节点方案 (*.json)")
         if not path:
             return
-        data, report = self._read_session_compat(path)
+        self.import_preset_file(path)
+
+    def import_preset_file(self, path: str | Path) -> None:
+        """把磁盘方案文件**增量合并**进当前画布（文件框「导入方案…」与
+        菜单栏「导入预设」子菜单共用，见 ADR-0094）。
+
+        与 ``import_preset`` 相同的合并语义（``clear_session=False``、不清空
+        现有节点），但路径直接传入、不弹文件框；运行中拒绝执行。
+        """
+        if self.worker.busy:
+            self.statusBar().showMessage("节点运行中，暂不能导入方案")
+            return
+        data, report = self._read_session_compat(str(path))
         if data is None:
             return
         try:
@@ -61,6 +74,21 @@ class MainWindowSessionMixin:
         # 撤销栈（count/index 归零），不置 None 会误判干净（ADR-0085）。
         self._clean_undo_pos = None
         self._show_load_report(report, f"已导入 {imported} 个节点")
+
+    def open_presets_folder(self, *_args):
+        """打开（必要时创建）node_presets 预设文件夹（资源管理器）。
+
+        菜单栏「导入预设」子菜单底部的引导入口：用户把预设 JSON 丢进该
+        目录即可在子菜单中看到（ADR-0094）。
+        """
+        directory = node_presets_dir()
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            QtWidgets.QMessageBox.warning(self, "无法创建预设文件夹", f"创建 {directory} 失败：{exc}")
+            return
+        if not QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(directory))):
+            QtWidgets.QMessageBox.warning(self, "无法打开预设文件夹", f"无法打开：{directory}")
 
 
 

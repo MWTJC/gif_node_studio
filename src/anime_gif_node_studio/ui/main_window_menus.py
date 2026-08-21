@@ -5,7 +5,8 @@ from __future__ import annotations
 from PySide6 import QtCore, QtGui, QtWidgets
 import qtawesome as qta
 
-from .actions import ACTIONS, GRAPH_MENU, MENUBAR, NODE_MENU, SEP, TOOLBAR
+from ..core.paths import node_presets_dir
+from .actions import ACTIONS, GRAPH_MENU, MENUBAR, NODE_MENU, PRESETS_SUBMENU, SEP, TOOLBAR
 from ..nodes.backdrop import BACKDROP_DEFINITION, BACKDROP_HELP
 from ..nodes.definitions import NodeCategory
 from ..nodes.node_base import StudioNode
@@ -224,10 +225,13 @@ class MainWindowMenusMixin:
 
 
     def _populate_menu(self, qmenu, items) -> None:
-        """按布局表填充 QMenu：动作键 / 子菜单 / 分隔线。"""
+        """按布局表填充 QMenu：动作键 / 子菜单 / 分隔线 / 动态预设子菜单。"""
         for item in items:
             if item is SEP:
                 qmenu.addSeparator()
+                continue
+            if item is PRESETS_SUBMENU:
+                self._build_presets_submenu(qmenu)
                 continue
             if isinstance(item, tuple):
                 sub_label, sub_items = item
@@ -236,6 +240,35 @@ class MainWindowMenusMixin:
             action = self._action_for_key(item)
             if action is not None:
                 qmenu.addAction(action)
+
+    # --- 「导入预设」动态子菜单（用户需求，见 ADR-0094） ---
+    # 菜单栏「文件」下的快捷入口：列出 node_presets 目录中的全部 *.json
+    # 项目预设，点击逐个**增量导入**（合并进当前画布，不清空现有节点——
+    # 与「导入方案…」相同语义，但路径直接来自预设文件夹，不弹文件框）。
+    # 内容在每次打开菜单时刷新（aboutToShow）：预设文件增删后无需重启。
+
+    def _build_presets_submenu(self, parent_qmenu) -> None:
+        sub = parent_qmenu.addMenu("导入预设")
+        sub.menuAction().setIcon(qta.icon("mdi.folder-multiple-image"))
+        sub.aboutToShow.connect(lambda: self._refresh_presets_submenu(sub))
+        self._refresh_presets_submenu(sub)
+
+    def _refresh_presets_submenu(self, sub) -> None:
+        """重列 node_presets 目录中的预设文件；目录缺失/为空时给出引导项。"""
+        sub.clear()
+        directory = node_presets_dir()
+        presets = sorted(directory.glob("*.json")) if directory.is_dir() else []
+        for path in presets:
+            action = sub.addAction(path.stem)
+            # triggered 会带 checked 参数：用 lambda 吞掉（同节点库按钮模式）。
+            action.triggered.connect(lambda _checked=False, p=str(path): self.import_preset_file(p))
+        if not presets:
+            empty = sub.addAction("（预设文件夹为空：node_presets/）")
+            empty.setEnabled(False)
+            sub.addSeparator()
+        open_action = self._action_for_key("file.preset.open_folder")
+        if open_action is not None:
+            sub.addAction(open_action)
 
     # --- 右键菜单命令实现（节点级，func(graph, node)） ---
 

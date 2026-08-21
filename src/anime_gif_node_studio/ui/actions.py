@@ -44,6 +44,11 @@ from ..nodes.node_base import StudioNode
 # 分隔线哨兵（菜单/工具栏布局中表示 addSeparator）。
 SEP = object()
 
+# 动态子菜单哨兵（仅 MENUBAR）：菜单栏「文件」下的「导入预设」子菜单由
+# MainWindowMenusMixin._build_presets_submenu 构建——内容随 node_presets
+# 目录动态刷新（aboutToShow），不是静态动作键，故用哨兵占位（见 ADR-0094）。
+PRESETS_SUBMENU = object()
+
 
 @dataclass(frozen=True)
 class ActionDef:
@@ -78,6 +83,7 @@ ACTIONS: dict[str, ActionDef] = {
     # --- 文件 ---
     "file.open": ActionDef("file.open", "打开方案…", "msc.folder-opened", shortcut="Ctrl+O", handler="load_preset", alias="read_json_action"),
     "file.import": ActionDef("file.import", "导入方案…", "mdi.file-import", handler="import_preset"),
+    "file.preset.open_folder": ActionDef("file.preset.open_folder", "打开预设文件夹…", "mdi.folder-open-outline", handler="open_presets_folder", alias="open_presets_folder_action"),
     "file.clear": ActionDef("file.clear", "清空方案…", handler="clear_session_prompt"),
     "file.save": ActionDef("file.save", "保存方案…", "msc.save", shortcut="Ctrl+S", handler="save_preset", alias="save_json_action"),
     "file.save_as": ActionDef("file.save_as", "另存方案…", "msc.save-as", shortcut="Ctrl+Shift+S", handler="save_preset_as"),
@@ -196,7 +202,7 @@ TOOLBAR: list = [
 
 MENUBAR: list[tuple[str, list]] = [
     ("文件(&F)", [
-        "file.open", "file.import", "file.clear", SEP,
+        "file.open", "file.import", PRESETS_SUBMENU, "file.clear", SEP,
         "file.save", "file.save_as", SEP,
         "file.quit",
     ]),
