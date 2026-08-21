@@ -114,9 +114,13 @@ class ParameterPanel(QtWidgets.QWidget):
         else:
             self.preview = CheckerPreviewLabel("无预览")
             self.preview.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-            self.preview.setFixedSize(self.PREVIEW_SIZE, self.PREVIEW_SIZE)
-            # self.preview.setStyleSheet("background:#969696;padding:5px;border-radius:3px;")
-            self.preview.setStyleSheet("background:#14161a;border:1px solid #444")
+            # 1:1 查看节点按素材原始像素尺寸 1:1 显示（÷ 当前标签 DPR）；
+            # 其余节点预览框固定 200×200（只缩不放，逻辑单位随 UI 缩放）。
+            # 背景/边框由标签自绘（CheckerPreviewLabel），不设样式表
+            # （QSS border 在分数 DPR 下亚像素偏移，见预览 DPI 修复）。
+            self.preview.set_1to1(self._preview_1to1)
+            self.preview.set_fit_box(self.PREVIEW_SIZE, self.PREVIEW_SIZE)
+            self.preview.geometry_changed.connect(self.geometry_changed.emit)
         if scrub_frames:
             self.frame_slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
             self.frame_slider.setEnabled(False)
@@ -330,24 +334,22 @@ class ParameterPanel(QtWidgets.QWidget):
         - 勾选 + 纯色（绿幕/品红）：预览框背景使用注入的透明背景色，
           透明像素直接透出背景色；
         - 勾选 + 棋盘格（设置中可选）：预览框绘制 PS 式棋盘格底纹
-          （固定格子像素尺寸，不受预览框尺寸/长宽比影响）。
+          （固定格子设备像素尺寸，不受预览框尺寸/长宽比影响）。
+
+        背景/边框由 CheckerPreviewLabel 自绘（不设样式表）。
         """
         if not self._preview_bg_param or self._crop_overlay:
             return
         enabled = bool(self.values().get(self._preview_bg_param))
         if enabled and self._preview_bg_color == ALPHA_BG_CHECKER:
-            # 棋盘格由 paintEvent 绘制：样式表只保留边框，不设背景色
-            # （否则不透明背景会盖住棋盘格）。
+            self.preview.set_bg_color(None)
             self.preview.set_checker_enabled(True)
-            self.preview.setStyleSheet("border:1px solid #444")
         else:
             self.preview.set_checker_enabled(False)
             if enabled:
-                self.preview.setStyleSheet(
-                    f"background:{self._preview_bg_color};border:1px solid #444"
-                )
+                self.preview.set_bg_color(self._preview_bg_color)
             else:
-                self.preview.setStyleSheet("background:#14161a;border:1px solid #444")
+                self.preview.set_bg_color(None)
 
     def set_status(self, state: str, detail: str = "") -> None:
         text, color, _ = self.STATUS_STYLE[state]
@@ -414,44 +416,19 @@ class ParameterPanel(QtWidgets.QWidget):
                 return
             movie = QtGui.QMovie(str(path))
             if movie and movie.isValid():
+                # QMovie 不 setMovie（QLabel 按帧物理尺寸绘制，高 DPI 无法
+                # 1:1、逻辑尺寸 < 帧尺寸时裁剪）：frameChanged → currentPixmap
+                # → set_content，由预览标签统一做 DPR 感知绘制/定框。
+                self._movie = movie
+                movie.frameChanged.connect(self._on_movie_frame)
                 movie.jumpToFrame(0)
-                if self._preview_1to1:
-                    # 1:1 查看 GIF：完全不缩放，预览框 = 动画原始画布尺寸
-                    # （QMovie 不调 setScaledSize 即按原始尺寸播放）。
-                    size = movie.currentPixmap().size()
-                    if size.isEmpty():
-                        size = QtCore.QSize(self.PREVIEW_SIZE, self.PREVIEW_SIZE)
-                    self.preview.setFixedSize(size)
-                    self.preview.setMovie(movie)
-                    self._movie = movie
-                    movie.start()
-                    self.adjustSize()
-                    self.geometry_changed.emit()
-                else:
-                    movie.setScaledSize(self._fit_preview_size(movie.currentPixmap().size()))
-                    self.preview.setMovie(movie)
-                    self._movie = movie
-                    movie.start()
+                self._on_movie_frame(0)
+                movie.start()
                 return
         pixmap = QtGui.QPixmap(str(path))
         if pixmap.isNull():
             return
-        if self._preview_1to1:
-            # 1:1 分辨率查看：完全不缩放、不裁剪，预览框 = 图片原始像素尺寸。
-            # 尺寸未变化时跳过 setFixedSize/adjustSize/geometry_changed
-            # （同一结果反复 show_preview 不应触发节点重排，见 _on_gif_frame）。
-            size = pixmap.size()
-            if self.preview.size() != size:
-                self.preview.setFixedSize(size)
-                self.adjustSize()
-                self.geometry_changed.emit()
-            self.preview.setPixmap(pixmap)
-        else:
-            self.preview.setPixmap(pixmap.scaled(
-                self._fit_preview_size(pixmap.size()),
-                QtCore.Qt.AspectRatioMode.KeepAspectRatio,
-                QtCore.Qt.TransformationMode.SmoothTransformation,
-            ))
+        self.preview.set_content(pixmap)
 
     # --- 自定义 GIF 播放器（透明区域正确显示；Qt QMovie 会忽略透明色索引） ---
 
@@ -475,6 +452,15 @@ class ParameterPanel(QtWidgets.QWidget):
         self._gif_player = player
         return True
 
+    def _on_movie_frame(self, _frame: int) -> None:
+        """QMovie 回退路径每帧回调：currentPixmap → set_content（标签统一定框/绘制）。"""
+        movie = getattr(self, "_movie", None)
+        if movie is None:
+            return
+        pixmap = movie.currentPixmap()
+        if pixmap is not None and not pixmap.isNull():
+            self.preview.set_content(pixmap)
+
     def _on_gif_frame(self, raw: bytes, width: int, height: int) -> None:
         """自定义播放器每帧回调：把 RGBA 字节显示到预览框（透明区域保留 alpha）。"""
         image = QtGui.QImage(raw, width, height, width * 4, QtGui.QImage.Format.Format_RGBA8888)
@@ -482,24 +468,11 @@ class ParameterPanel(QtWidgets.QWidget):
             return
         image = image.copy()  # 与原始 bytes 缓冲解耦
         pixmap = QtGui.QPixmap.fromImage(image)
-        if self._preview_1to1:
-            # 1:1：预览框 = 帧原始像素尺寸，不缩放不裁剪。
-            # 仅当尺寸变化时才 setFixedSize/adjustSize/geometry_changed——
-            # GIF 帧尺寸恒定，逐帧触发会把每帧变成一次完整的节点重排
-            # （sync_geometry → draw_node → align_widgets），空转数分钟后
-            # 有几率在 Qt/shiboken 侧触发原生访问违例（0xC0000005）。
-            size = QtCore.QSize(width, height)
-            if self.preview.size() != size:
-                self.preview.setFixedSize(size)
-                self.adjustSize()
-                self.geometry_changed.emit()
-            self.preview.setPixmap(pixmap)
-        else:
-            self.preview.setPixmap(pixmap.scaled(
-                self._fit_preview_size(QtCore.QSize(width, height)),
-                QtCore.Qt.AspectRatioMode.KeepAspectRatio,
-                QtCore.Qt.TransformationMode.SmoothTransformation,
-            ))
+        # 1:1/适配统一由标签处理：set_content 在帧尺寸不变时不重排节点
+        # （GIF 帧尺寸恒定，逐帧 setFixedSize 会把每帧变成一次完整的节点
+        # 重排——sync_geometry → draw_node → align_widgets，空转数分钟后
+        # 有几率在 Qt/shiboken 侧触发原生访问违例 0xC0000005）。
+        self.preview.set_content(pixmap)
 
     def release_preview(self) -> None:
         if self._crop_overlay:
@@ -516,16 +489,21 @@ class ParameterPanel(QtWidgets.QWidget):
         movie = getattr(self, "_movie", None)
         if movie is not None:
             movie.stop()
-            self.preview.setMovie(None)
             movie.setFileName("")
             movie.deleteLater()
             self._movie = None
-        if self._preview_1to1:
-            # 1:1 查看：释放时恢复默认框尺寸，避免残留过大的预览框。
-            self.preview.setFixedSize(self.PREVIEW_SIZE, self.PREVIEW_SIZE)
-        self.preview.setPixmap(QtGui.QPixmap())
-        self.preview.clear()
-        self.preview.setText("无预览")
+        # 清空内容并复位 1:1 框尺寸（标签内静默复位，不触发重排）。
+        self.preview.clear_content()
+
+    def on_screen_changed(self) -> None:
+        """窗口跨屏拖动（Windows 缩放比例变化）：预览标签按新 DPR 重算尺寸/重绘。
+
+        MainWindow.changeEvent(ScreenChangeInternal) 对全部节点面板调用；
+        标签自身收到 DevicePixelRatioChange 时也会自愈（双保险）。
+        """
+        preview = getattr(self, "preview", None)
+        if preview is not None:
+            preview.on_screen_changed()
 
     def set_preview_playing(self, playing: bool) -> None:
         """暂停/恢复预览动画播放（窗口最小化/非前台时由 MainWindow 调用）。
@@ -586,18 +564,3 @@ class ParameterPanel(QtWidgets.QWidget):
             QtCore.Qt.AspectRatioMode.KeepAspectRatio,
             QtCore.Qt.TransformationMode.SmoothTransformation,
         ))
-
-    def _fit_preview_size(self, source_size: QtCore.QSize) -> QtCore.QSize:
-        """预览内容适配固定预览框：大于框则按纵横比缩小，否则原尺寸显示。"""
-        if source_size.isEmpty():
-            return source_size
-        if (
-            source_size.width() <= self.PREVIEW_SIZE
-            and source_size.height() <= self.PREVIEW_SIZE
-        ):
-            return source_size
-        return source_size.scaled(
-            self.PREVIEW_SIZE,
-            self.PREVIEW_SIZE,
-            QtCore.Qt.AspectRatioMode.KeepAspectRatio,
-        )
