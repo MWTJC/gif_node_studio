@@ -11,7 +11,11 @@ from .core.paths import APP_NAME, ORG_NAME
 from .ui.settings_manager import SettingsManager
 from .ui.theme import apply_theme
 from .ui.ui import MainWindow
-import img_resource_rc
+# rcc 生成的资源模块（pyside6-rcc，app 图标等）：包内相对导入兼容开发运行
+# （python -m anime_gif_node_studio）与 Nuitka 打包；__main__.py 里
+# --include-data-files=img_resource_rc.py=./ 指令保留，打包端即使走顶层
+# 拷贝也无冲突。
+from . import img_resource_rc
 
 
 def main(argv: list[str] | None = None) -> int:
