@@ -329,10 +329,5 @@ class MainWindowSessionMixin:
         """
         if self._session_dirty:
             return self._confirm_unsaved_changes("打开其他方案")
-        if self.graph.all_nodes():
-            ret = QtWidgets.QMessageBox.question(
-                self, "打开方案", "将替换当前画布上的全部节点，确定吗？"
-            )
-            return ret == QtWidgets.QMessageBox.StandardButton.Yes
         return True
 
