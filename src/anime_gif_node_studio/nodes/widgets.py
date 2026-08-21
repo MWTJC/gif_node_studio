@@ -65,59 +65,13 @@ class SliderSpinBox(QtWidgets.QWidget):
 
 class StudioComboBox(QtWidgets.QComboBox):
     """节点面板内嵌下拉框：修复弹出列表脱离节点飞向上方的问题。
-
-    根因是两条件叠加（Qt 6.11 + NodeGraphQt 0.6.44）：
-    1. 应用强制 Fusion 样式 → ``SH_ComboBox_Popup = True`` → Qt 走 popup 分支，
-       把弹出列表定位成「当前选中项对齐下拉框」（popupTop ≈ 下拉框顶 − 当前
-       索引×行高，qcombobox.cpp showPopup）；
-    2. ``QGraphicsProxyWidget::setWidget`` 给内嵌控件设置
-       ``Qt::WA_DontShowOnScreen``（qgraphicsproxywidget.cpp:638）→
-       ``boundToScreen = false`` → Qt 跳过弹出列表的屏幕钳制
-       （qcombobox.cpp:2924, 3032-3037）。
-
-    于是选中第 N 项时列表以 (N−1)×行高 悬在控件上方、永不被拉回屏幕；
-    缩小视图只移动控件位置、列表仍 1:1 绘制，视觉上完全脱离节点。
-    NodeGraphQt 示例节点看似正常，是因为它用 Windows 原生样式
-    （``SH_ComboBox_Popup = False``）走常规下拉分支，与项数无关。
-
-    修复：不引入样式对象（QProxyStyle 接管基样式所有权、应用有样式表时
-    setStyle 还会再包一层 QStyleSheetStyle，易在退出时双重释放），直接在
-    ``showPopup`` 后把弹出列表整体移动到下拉框**下沿**（常规下拉位置），
-    再钳制回屏幕可用区域。列表高度/渲染保持 popup 分支原样（全部项可见）。
+    系使用fusion主题特有问题，
+    旧的复杂算法有些边缘情况有问题，直接换用更普遍直接的方法优雅解决：stylesheet: combobox-popup: 0
     """
-
-    def showPopup(self) -> None:
-        super().showPopup()
-        container = self.view().window() if self.view() is not None else None
-        if container is None or not container.isVisible():
-            return
-        anchor = self.mapToGlobal(QtCore.QPoint(self.width() // 2, self.height() // 2))
-        screen = QtGui.QGuiApplication.screenAt(anchor)
-        if screen is None:
-            screen = QtGui.QGuiApplication.primaryScreen()
-        if screen is None:
-            return
-        avail = screen.availableGeometry()
-        g = container.geometry()
-        # 常规下拉：列表贴住下拉框下沿打开（而非「当前项对齐下拉框」）。
-        g.moveTopLeft(self.mapToGlobal(QtCore.QPoint(0, self.height())))
-        # 屏幕钳制兜底：超高截高、顶/底/左/右越界拉回；截高后滚动到当前项。
-        truncated = g.height() > avail.height()
-        if truncated:
-            g.setHeight(avail.height())
-        if g.top() < avail.top():
-            g.moveTop(avail.top())
-        if g.bottom() > avail.bottom():
-            g.moveBottom(avail.bottom())
-        if g.left() < avail.left():
-            g.moveLeft(avail.left())
-        if g.right() > avail.right():
-            g.moveRight(avail.right())
-        container.setGeometry(g)
-        if truncated:
-            self.view().scrollTo(self.currentIndex())
-
-
+    def __init__(self):
+        super().__init__()
+        self.setStyleSheet("QComboBox { combobox-popup: 0; }")
+        # self.setMaxVisibleItems(20)  # 当 combobox-popup: 0 时，默认MaxVisibleItems为10，此处留调节可能性
 
 
 class FilePathWidget(QtWidgets.QWidget):
