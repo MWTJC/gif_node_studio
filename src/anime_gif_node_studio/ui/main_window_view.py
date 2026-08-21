@@ -200,7 +200,6 @@ class MainWindowViewMixin:
         if clones:
             self._selected_node = clones[-1]
             self._refresh_help()
-        self._session_dirty = True
         self.statusBar().showMessage(f"已克隆 {len(clones)} 个节点")
         return clones
 
@@ -216,7 +215,6 @@ class MainWindowViewMixin:
         self._auto_pending.clear()
         self._auto_timer.stop()
         self.graph.undo_stack().undo()
-        self._session_dirty = True
 
 
 
@@ -227,7 +225,6 @@ class MainWindowViewMixin:
         self._auto_pending.clear()
         self._auto_timer.stop()
         self.graph.undo_stack().redo()
-        self._session_dirty = True
 
 
 
@@ -258,10 +255,10 @@ class MainWindowViewMixin:
         """
         try:
             stack = self.graph.undo_stack()
+            pos = (stack.count(), stack.index())
         except RuntimeError:
             # 窗口/撤销栈销毁过程中（C++ 侧对象已删除）忽略，避免退出时异常。
             return
-        pos = (stack.count(), stack.index())
         prev = getattr(self, "_last_undo_pos", None)
         self._last_undo_pos = pos
         if prev is None or pos == prev or pos[0] != prev[0]:
@@ -291,23 +288,10 @@ class MainWindowViewMixin:
             self._mark_dirty(node)
             if self.auto_mode:
                 self._request_auto_run(node)
-        self._session_dirty = True
 
     # --- 窗口可见性/激活变化 → 暂停预览动画与画布重绘（空闲 CPU 优化） ---
-
-
-
-    def changeEvent(self, event):
-        super().changeEvent(event)
-        if event.type() in (
-            QtCore.QEvent.Type.WindowStateChange,
-            QtCore.QEvent.Type.ActivationChange,
-            QtCore.QEvent.Type.Hide,
-            QtCore.QEvent.Type.Show,
-        ):
-            self._apply_visibility_pause()
-
-
+    # （changeEvent 虚函数覆盖定义在 ui.py 类体——PySide6 的 C++ 虚函数覆盖
+    #  必须写在类体，mixin 里的同名方法会被遮蔽，见 ui.py 类体注释。）
 
     def _apply_visibility_pause(self) -> None:
         """根据窗口可见性/激活状态决定是否暂停预览播放与画布重绘。
@@ -350,39 +334,3 @@ class MainWindowViewMixin:
                 # 解冻后补一次重绘，确保冻结期间累积的脏区域一次性刷出。
                 viewer.viewport().update()
             self._view_frozen = freeze_view
-
-    # --- 空格键 = 切换自动模式 ---
-
-
-
-    def eventFilter(self, obj, event):
-        """全局空格键绑定：切换「自动」开关。焦点在数值/文本输入组件时放行给输入框
-        （避免打断键入）；菜单/下拉等弹出层或模态对话框打开时同样放行。"""
-        if event.type() == QtCore.QEvent.Type.ShortcutOverride:
-            # 全局快捷键（右键菜单动作：Ctrl+C/X/V、Ctrl+A、D/F/L/H 等）在
-            # 文本/数值输入组件聚焦时被拦截：接受 override 让按键落到输入框，
-            # 而不是触发节点编辑操作（与空格键放行逻辑同一原则）。
-            if QtWidgets.QApplication.activeModalWidget() is not None:
-                return super().eventFilter(obj, event)
-            if QtWidgets.QApplication.activePopupWidget() is not None:
-                return super().eventFilter(obj, event)
-            focus = QtWidgets.QApplication.focusWidget()
-            if isinstance(
-                focus,
-                (QtWidgets.QAbstractSpinBox, QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit),
-            ):
-                event.accept()
-                return True
-        if event.type() == QtCore.QEvent.Type.KeyPress and event.key() == QtCore.Qt.Key.Key_Space:
-            if QtWidgets.QApplication.activeModalWidget() is not None:
-                return super().eventFilter(obj, event)
-            if QtWidgets.QApplication.activePopupWidget() is not None:
-                return super().eventFilter(obj, event)
-            focus = QtWidgets.QApplication.focusWidget()
-            if not isinstance(
-                focus,
-                (QtWidgets.QAbstractSpinBox, QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit),
-            ):
-                self.auto_action.toggle()
-                return True
-        return super().eventFilter(obj, event)

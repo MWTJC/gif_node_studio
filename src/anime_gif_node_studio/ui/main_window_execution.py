@@ -103,7 +103,6 @@ class MainWindowExecutionMixin:
 
     def _on_connection_changed(self, input_port, _output_port):
         target = input_port.node(); self._mark_dirty(target)
-        self._session_dirty = True
         if self.auto_mode: self._request_auto_run(target)
 
 

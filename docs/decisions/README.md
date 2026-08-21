@@ -103,3 +103,4 @@
 - 82. 大文件按职责细分（nodes/media/ui 三处）
 - 83. app_root_dir Nuitka 打包路径修复（__compiled__ 探测）
 - 84. 可写数据迁出程序目录（用户数据目录 user_data_dir）
+- 85. 方案未保存（dirty）判定：撤销栈派生 + 空画布恒干净（用户需求）

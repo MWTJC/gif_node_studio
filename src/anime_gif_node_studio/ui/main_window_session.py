@@ -1,10 +1,12 @@
-"""MainWindow 预设存取/缓存清理/关闭 mixin。"""
+"""MainWindow 预设存取/缓存清理 mixin。
+
+（关闭事件 closeEvent 已移回 ui.py 类体——PySide6 的 C++ 虚函数覆盖必须
+在子类类体定义，mixin 里的同名方法会被遮蔽，见 ui.py 类体注释。）
+"""
 
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from pathlib import Path
 
 from loguru import logger
@@ -55,19 +57,33 @@ class MainWindowSessionMixin:
             node.dirty = True
             node.set_status("dirty")
             imported += 1
-        self._session_dirty = True  # 导入 = 合并进当前方案，属未保存更改
+        # 导入 = 合并进当前画布，属未保存更改。deserialize_session 末尾清空
+        # 撤销栈（count/index 归零），不置 None 会误判干净（ADR-0085）。
+        self._clean_undo_pos = None
         self._show_load_report(report, f"已导入 {imported} 个节点")
 
 
 
     def clear_session_prompt(self, *_args):
-        """清空当前方案：确认后移除全部节点并清理面板/缓存。"""
+        """清空当前方案：确认后移除全部节点并清理面板/缓存。
+
+        破坏性操作按方案 clean/dirty 状态机确认（ADR-0085）：
+        脏 → 保存/放弃/取消；干净但有内容 → 普通确认；画布已空 → 直接清空
+        （无内容可丢，不弹窗）。
+        """
         if self.worker.busy:
             self.statusBar().showMessage("节点运行中，暂不能清空方案")
             return
-        ret = QtWidgets.QMessageBox.question(self, "清空方案", "确定清空当前画布上的全部节点吗？")
-        if ret != QtWidgets.QMessageBox.StandardButton.Yes:
+        if not self.graph.all_nodes():
+            self.statusBar().showMessage("画布已为空")
             return
+        if self._session_dirty:
+            if not self._confirm_unsaved_changes("清空"):
+                return
+        else:
+            ret = QtWidgets.QMessageBox.question(self, "清空方案", "确定清空当前画布上的全部节点吗？")
+            if ret != QtWidgets.QMessageBox.StandardButton.Yes:
+                return
         nodes = [node for node in self.graph.all_nodes() if isinstance(node, StudioNode)]
         self._release_previews(nodes)
         for node in nodes:
@@ -78,9 +94,10 @@ class MainWindowSessionMixin:
         self.graph.clear_session()
         self._selected_node = None
         self._refresh_help()
-        # 清空后视为全新的未保存文档。
+        # 清空后视为全新的未保存文档（画布无节点 → 恒为干净；撤销栈已被
+        # clear_session 清空归零，不置 None 会误判干净，ADR-0085）。
         self._session_path = None
-        self._session_dirty = True
+        self._clean_undo_pos = None
         self.statusBar().showMessage("方案已清空")
 
 
@@ -114,10 +131,15 @@ class MainWindowSessionMixin:
 
 
     def _write_session(self, path: Path) -> None:
-        """落盘当前方案并更新会话状态（路径 + 干净标记）。"""
+        """落盘当前方案并更新会话状态（路径 + 干净标记）。
+
+        干净标记 = 当前撤销栈 (count, index)：此后撤销栈整体回到该形态
+        才算干净（ADR-0085）。
+        """
         save_session_clean(self.graph, path)
         self._session_path = Path(path)
-        self._session_dirty = False
+        stack = self.graph.undo_stack()
+        self._clean_undo_pos = (stack.count(), stack.index())
         # 已保存 = 用户完成数据保全，隐藏不稳定警告。
         self._unstable_warning.hide()
         self.statusBar().showMessage(f"已保存：{path}")
@@ -126,6 +148,11 @@ class MainWindowSessionMixin:
 
     def load_preset(self, *_args):
         if self.worker.busy: self.statusBar().showMessage("节点运行中，暂不能读取预设"); return
+        # 读入新方案前先按当前方案 clean/dirty 判定确认（ADR-0085）：
+        # 脏 → 保存/放弃/取消（「保存」走另存为被取消则中止）；干净但有
+        # 内容 → 确认替换；干净且画布为空 → 直接继续。
+        if not self._confirm_open_new():
+            return
         path, _ = QtWidgets.QFileDialog.getOpenFileName(None, "读取节点预设", "", "节点方案 (*.json)")
         if not path: return
         data, report = self._read_session_compat(path)
@@ -160,7 +187,11 @@ class MainWindowSessionMixin:
                 node.dirty = True
                 node.set_status("dirty")
         self._session_path = Path(path)
-        self._session_dirty = False
+        # deserialize_session(clear_undo_stack=True) 末尾清栈 → count/index
+        # 归零；记录实际位置作为干净标记（绑定面板的 set_values 值与模型
+        # 一致，不会压入新撤销命令）。
+        stack = self.graph.undo_stack()
+        self._clean_undo_pos = (stack.count(), stack.index())
         self._show_load_report(report, f"已读取：{path}")
 
 
@@ -241,7 +272,6 @@ class MainWindowSessionMixin:
         nodes = self.graph.selected_nodes()
         if nodes:
             self.delete_nodes(nodes)
-            self._session_dirty = True
 
 
 
@@ -269,62 +299,40 @@ class MainWindowSessionMixin:
 
     # --- 方案保存/读取：通常保存（有路径静默覆盖）+ 另存为 ---
 
+    def _confirm_unsaved_changes(self, action_text: str) -> bool:
+        """脏方案被破坏性操作打断（打开新方案/清空/关闭）时的保存确认。
 
+        按钮：保存（默认）/ 放弃 / 取消。
 
-    def closeEvent(self, event):
-        # 关闭前保存提示：有未保存更改时询问 保存/不保存/取消。
+        Returns:
+            True = 可以继续（保存成功或用户选择放弃）；
+            False = 中止（用户取消，或「保存」走另存为被取消）。
+        """
+        ret = QtWidgets.QMessageBox.question(
+            self,
+            "未保存的更改",
+            f"当前方案有未保存的更改，要保存后再{action_text}吗？",
+            QtWidgets.QMessageBox.StandardButton.Save
+            | QtWidgets.QMessageBox.StandardButton.Discard
+            | QtWidgets.QMessageBox.StandardButton.Cancel,
+            QtWidgets.QMessageBox.StandardButton.Save,
+        )
+        if ret == QtWidgets.QMessageBox.StandardButton.Save:
+            return self.save_preset()
+        return ret == QtWidgets.QMessageBox.StandardButton.Discard
+
+    def _confirm_open_new(self) -> bool:
+        """打开新方案前的确认（按当前方案 clean/dirty 判定，ADR-0085）。
+
+        Returns:
+            False = 中止（用户取消 / 保存走另存为被取消）；True = 可继续。
+        """
         if self._session_dirty:
+            return self._confirm_unsaved_changes("打开其他方案")
+        if self.graph.all_nodes():
             ret = QtWidgets.QMessageBox.question(
-                self,
-                "未保存的更改",
-                "当前方案有未保存的更改，要保存后再关闭吗？",
-                QtWidgets.QMessageBox.StandardButton.Save
-                | QtWidgets.QMessageBox.StandardButton.Discard
-                | QtWidgets.QMessageBox.StandardButton.Cancel,
-                QtWidgets.QMessageBox.StandardButton.Save,
+                self, "打开方案", "将替换当前画布上的全部节点，确定吗？"
             )
-            if ret == QtWidgets.QMessageBox.StandardButton.Save:
-                if not self.save_preset():
-                    event.ignore()  # 另存为被取消：中止关闭
-                    return
-            elif ret == QtWidgets.QMessageBox.StandardButton.Cancel:
-                event.ignore()
-                return
-            # Discard：继续关闭，不保存。
-        session_path = self._session_path
-        # 若方案文件恰好落在缓存工作目录内，清理前先暂挪到系统临时目录、
-        # 清理后还原——避免 clear_workspace 把用户刚保存的方案当缓存删掉。
-        relocated: Path | None = None
-        try:
-            if session_path is not None and session_path.exists():
-                resolved = session_path.resolve()
-                if resolved.parent == self.backend.workspace.resolve():
-                    fd, tmp_name = tempfile.mkstemp(prefix="agif_preset_", suffix=".json")
-                    os.close(fd)
-                    relocated = Path(tmp_name)
-                    relocated.write_bytes(resolved.read_bytes())
-        except OSError:
-            relocated = None
-        try:
-            self.worker.shutdown()
-            self._release_previews(self.graph.all_nodes())
-            self.backend.clear_workspace()
-        finally:
-            if relocated is not None and session_path is not None:
-                try:
-                    session_path.parent.mkdir(parents=True, exist_ok=True)
-                    session_path.write_bytes(relocated.read_bytes())
-                except OSError:
-                    pass
-                finally:
-                    try:
-                        relocated.unlink(missing_ok=True)
-                    except OSError:
-                        pass
-        # 断开撤销栈的 indexChanged，避免销毁顺序不定时槽访问已删除的 QAction。
-        try:
-            self.graph.undo_stack().indexChanged.disconnect(self._update_undo_redo_actions)
-        except (RuntimeError, TypeError):
-            pass
-        super().closeEvent(event)
+            return ret == QtWidgets.QMessageBox.StandardButton.Yes
+        return True
 

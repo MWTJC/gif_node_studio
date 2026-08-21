@@ -75,7 +75,6 @@ class MainWindowNodeMixin:
         node.set_property("width", size["width"], push_undo=False)
         node.set_property("height", size["height"], push_undo=False)
         node.set_property("pos", [float(size["pos"][0]), float(size["pos"][1])], push_undo=False)
-        self._session_dirty = True
         message = f"已创建背景框（覆盖 {len(selected)} 个选中节点）" if selected else "已创建背景框"
         self.statusBar().showMessage(message)
         return node
@@ -84,20 +83,6 @@ class MainWindowNodeMixin:
 
     def _on_node_created(self, node):
         self._bind_node(node)
-        self._session_dirty = True
-
-
-
-    def _on_property_changed(self, node, name, value):
-        """任何节点的 name 属性变更都视为方案变更。
-
-        标题就地编辑（普通节点与背景框的 NodeTextItem）经
-        ``viewer.node_name_changed → graph._on_node_name_changed → set_name``
-        提交，不经过应用的 rename 方法，需要在这里标记未保存（重命名入口
-        只有就地编辑这一种，弹框路径已删除）。
-        """
-        if name == "name":
-            self._session_dirty = True
 
 
 
@@ -163,7 +148,6 @@ class MainWindowNodeMixin:
         if self._selected_node is not None and self._selected_node.id in node_ids:
             self._selected_node = None
             self._refresh_help()
-        self._session_dirty = True
 
 
 
@@ -184,7 +168,6 @@ class MainWindowNodeMixin:
             if node.get_property(name) == value:
                 continue
             node.set_property(name, value)
-        self._session_dirty = True
         self._mark_dirty(node)
         if self.auto_mode: self._request_auto_run(node)
 
