@@ -64,7 +64,7 @@ class ResolutionViewNode(StudioNode):
                     PortDefinition("格式化清单", PortType.MANIFEST),
                     PortDefinition("序列图片", PortType.SEQUENCE),
                 ),
-                params=(BoolParam("transparent_bg", "透明背景", default=False),),
+                params=(BoolParam("transparent_bg", "透明背景", default=True),),
             ),
             help=(
                 "输入图片序列/格式化清单\n"
@@ -176,6 +176,9 @@ class IcoAnalysisNode(StudioNode):
             definition=NodeDefinition(
                 "ico_analysis_view", self.NODE_NAME, NodeCategory.ANALYSIS,
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
+                params=(
+                    BoolParam("transparent_bg", "透明背景", default=True),
+                ),
             ),
             help=(
                 "输入格式化清单（ico 合成输出的各分辨率帧）\n"
@@ -186,7 +189,7 @@ class IcoAnalysisNode(StudioNode):
 
     def create_panel(self):
         # 拼贴图按原始像素尺寸 1:1 显示（框 = 拼贴图尺寸，不缩放）。
-        return ParameterPanel(self.definition, preview_1to1=True)
+        return ParameterPanel(self.definition, preview_1to1=True, preview_bg_param="transparent_bg",)
 
     @classmethod
     def execute(cls, inputs, params, backend):
