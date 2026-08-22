@@ -1,4 +1,4 @@
-"""Anime GIF Node Studio."""
+"""GIF Node Studio."""
 
 
 def main() -> int:

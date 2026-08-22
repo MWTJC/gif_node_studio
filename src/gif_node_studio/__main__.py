@@ -8,9 +8,9 @@
 # nuitka-project: --include-data-files={MAIN_DIRECTORY}/img_resource_rc.py=./
 # nuitka-project: --windows-icon-from-ico={MAIN_DIRECTORY}/../../build_src/ico/app_icon.ico
 
-from anime_gif_node_studio import main
+from gif_node_studio import main
 
 # Nuitka: register PyAV's runtime-cimport modules (see _nuitka_av_shim.py).
-from anime_gif_node_studio import _nuitka_av_shim  # noqa: F401
+from gif_node_studio import _nuitka_av_shim  # noqa: F401
 
 raise SystemExit(main())

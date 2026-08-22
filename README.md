@@ -1,4 +1,4 @@
-# Anime GIF Node Studio
+# GIF Node Studio
 
 节点式 GIF 制作器：在节点画布上把视频 / 图片序列编排成 GIF、ICO 或 PNG 序列。
 
