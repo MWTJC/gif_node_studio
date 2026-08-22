@@ -112,10 +112,10 @@ def main(argv: list[str] | None = None) -> int:
             _startup_error(
                 splash,
                 "Runtime不可用",
-                "Runtime文件缺失：\n"
-                + "ImageMagick缺失\n" if not runtime_im.wand_available else ""
-                + "gifsicle缺失\n" if not runtime_sicle.available else ""
-                + "程序即将退出。",
+                "Runtime文件缺失："
+                + "ImageMagick缺失，" if not runtime_im.wand_available else ""
+                + "gifsicle缺失，" if not runtime_sicle.available else ""
+                + "\n程序即将退出。",
             )
             return
         try:
