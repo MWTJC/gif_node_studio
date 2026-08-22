@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import math
 import shutil
+import threading
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 
 from PIL import Image, ImageColor
 import numpy as np
 
 from ..core.domain import CropSpec, SequenceArtifact
 from ..core.options import PAN_DIRECTION, PAN_INTERPOLATION, RESAMPLE, SCALE_STRATEGY, SPEED_CURVE
-from .image_utils import PNG_CACHE_COMPRESS_LEVEL, _sample_source_indices
+from .image_utils import PNG_CACHE_COMPRESS_LEVEL, PNG_EXPORT_WORKERS, _sample_source_indices
 
 
 def _cubic_bezier_ease_out(p: float, p1x: float, p1y: float, p2x: float, p2y: float) -> float:
@@ -486,6 +488,98 @@ class MediaBackendSequenceMixin:
         return SequenceArtifact(
             tuple(paths),
             artifact.width, artifact.height, artifact.has_alpha, str(output),
+        )
+
+
+
+    def static_hold_sequence(
+        self,
+        artifact: SequenceArtifact,
+        *,
+        threshold: int = 3,
+        reference: str = "prev",
+        neighbors: int = 4,
+    ) -> SequenceArtifact:
+        """帧差静止保持（序列 → 序列）：消除录屏/视频编码在静止区域的时域噪声。
+
+        针对「电脑录屏 → GIF」场景：录屏编码器（H.264/HEVC）在静止 UI 区域
+        留下逐帧 ±1~3 级的量化噪声（+ 色度子采样在文字边缘的欠码模糊）。
+        这些噪声在后续「颜色量化」的扩散仿色下会被放大成「烂噪」图案、
+        浪费共享调色板条目并造成帧间闪烁，且使「GIF 优化」的 gifsicle 帧
+        优化（逐像素精确比较）失效——静止区域每帧像素都不同，无法合并为
+        未变化区域（体积与观感双输）。
+
+        本方法逐帧与参考帧逐像素比较：差值 ≤ ``threshold`` 判定为「静止」的
+        像素**沿用参考帧的精确像素值**，运动区域保留当前帧。静止区域因此在
+        时间轴上像素精确一致——共享调色板量化取同一色板项（无帧间闪烁），
+        gifsicle -O2/-O3 可把静止区域合并为未变化区域（体积下降）。
+
+        - ``threshold``（0–255，默认 3）：逐通道最大允许差值（含 Alpha）；
+        - ``reference``（机器键）：``prev`` = 参考上一帧的**保持后**结果
+          （流式因果，内容变化后自动恢复静止判定，噪声不回流）；``first`` =
+          参考首帧的保持后结果（静止背景整体统一到首帧；内容一旦变化该区域
+          与首帧恒不同，将永久视为运动，不再被保持）；
+        - ``neighbors``（0–8，默认 4）：判定静止还需 ≥N 个 8 邻域像素也
+          静止（np.pad 边界外按非静止计），剔除运动边缘的孤立静止像素
+          （防拖尾/防渐变区域局部误判）；0 = 不检查邻域。
+
+        Alpha 全程逐像素原样携带（不做任何 alpha 运算）；帧保存走有界线程池
+        并行（与流式解码同模式），计算本身是顺序的（每帧依赖前一帧结果），
+        内存峰值 ≈ 参考帧 + 在途待保存帧。
+        """
+        threshold = int(threshold)
+        neighbors = int(neighbors)
+        if not artifact.frames:
+            raise ValueError("输入序列为空，无法帧差静止保持")
+        if not 0 <= threshold <= 255:
+            raise ValueError(f"静止阈值必须在 0–255（当前 {threshold}）")
+        if not 0 <= neighbors <= 8:
+            raise ValueError(f"邻域判定必须在 0–8（当前 {neighbors}）")
+        if reference not in ("prev", "first"):
+            raise ValueError(f"未知参考模式 {reference!r}（可选：prev/first）")
+        output = self._job_dir("static_hold")
+        total = len(artifact.frames)
+        paths: list[str] = []
+        held_ref: np.ndarray | None = None   # first 模式：首帧的保持结果
+        held_prev: np.ndarray | None = None  # prev 模式：上一帧的保持结果
+        save_sem = threading.BoundedSemaphore(PNG_EXPORT_WORKERS * 2)
+        futures: list[Future] = []
+        with ThreadPoolExecutor(max_workers=PNG_EXPORT_WORKERS) as pool:
+            for index, source in enumerate(artifact.frames):
+                with Image.open(source) as image:
+                    cur = np.asarray(image.convert("RGBA"), dtype=np.uint8)
+                ref = held_ref if reference == "first" else held_prev
+                if ref is not None:
+                    diff = np.abs(cur.astype(np.int16) - ref.astype(np.int16)).max(axis=-1)
+                    static = diff <= threshold
+                    if neighbors > 0:
+                        # 邻域一致性：np.pad 补一圈非静止（边界外不参与计数），
+                        # 9 次错位切片求和统计 8 邻域静止数。
+                        padded = np.pad(static, 1, mode="constant")
+                        height, width = static.shape
+                        count = np.zeros_like(static, dtype=np.int8)
+                        for dy in (-1, 0, 1):
+                            for dx in (-1, 0, 1):
+                                if dx == 0 and dy == 0:
+                                    continue
+                                count += padded[1 + dy:1 + dy + height, 1 + dx:1 + dx + width]
+                        static &= count >= neighbors
+                    if static.any():
+                        # 携带保持后的值（含 Alpha），噪声不回流。
+                        cur = np.where(static[..., None], ref, cur)
+                if held_ref is None:
+                    held_ref = cur  # 首帧无参考：自身即参考
+                if reference == "prev":
+                    held_prev = cur
+                target = output / f"frame_{len(paths):06d}.png"
+                image = Image.fromarray(cur, "RGBA")
+                save_sem.acquire()
+                futures.append(pool.submit(self._parallel_pil_save_bounded, image, target, save_sem))
+                paths.append(str(target))
+                self._progress((index + 1) / total, "帧差静止保持")
+            self._drain_save_futures(futures)
+        return SequenceArtifact(
+            tuple(paths), artifact.width, artifact.height, artifact.has_alpha, str(output),
         )
 
 

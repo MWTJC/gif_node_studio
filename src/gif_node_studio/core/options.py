@@ -362,3 +362,17 @@ PAN_INTERPOLATION = ChoiceGroup(
     ),
     default="双线性",
 )
+
+# 帧差静止保持节点（序列处理，见关键 ADR-0120）：静止像素判定的参考帧。
+# - prev（前一帧，默认）：参考 = 上一帧的「保持后」结果（流式因果，
+#   内容变化后自动恢复静止判定，噪声不回流）；
+# - first（首帧）：参考 = 首帧的「保持后」结果（静止背景整体统一到首帧；
+#   内容一旦变化，该区域与首帧恒不同，将永久视为运动，不再被保持）。
+STATIC_HOLD_REFERENCE = ChoiceGroup(
+    "reference",
+    (
+        ChoiceOption("前一帧", "prev"),
+        ChoiceOption("首帧", "first"),
+    ),
+    default="前一帧",
+)

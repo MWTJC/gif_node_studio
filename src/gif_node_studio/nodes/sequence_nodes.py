@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..core.domain import SequenceArtifact
-from ..core.options import LENGTH_ALIGN_METHOD, RESAMPLE, SCALE_STRATEGY
+from ..core.options import LENGTH_ALIGN_METHOD, RESAMPLE, SCALE_STRATEGY, STATIC_HOLD_REFERENCE
 from .definitions import (
     ChoiceParam,
     IntParam,
@@ -340,4 +340,63 @@ class SamplingNode(SequenceNode):
             cls.sequence(inputs),
             in_fps=int(params["input_fps"]),
             out_fps=int(params["output_fps"]),
+        )
+
+
+
+class StaticHoldNode(SequenceNode):
+    """帧差静止保持（序列 → 序列）：消除录屏/视频编码在静止区域的时域噪声。
+
+    针对「电脑录屏 → GIF」场景（见关键 ADR-0120）：录屏编码器（H.264/HEVC）
+    在静止 UI 区域留下逐帧 ±1~3 级的量化噪声，颜色量化的扩散仿色会把它
+    放大成「烂噪」图案、浪费共享调色板条目并造成帧间闪烁，且使 gifsicle
+    帧优化（逐像素精确比较）失效——静止区域每帧像素都不同，无法合并为
+    未变化区域。本节点逐帧与参考帧逐像素比较，差值 ≤ 阈值判定为「静止」的
+    像素沿用参考帧的精确值（携带保持后的版本，噪声不回流），运动区域保留
+    当前帧；静止区域因此在时间轴上像素精确一致——量化取同一色板项
+    （无闪烁）、gifsicle -O2/-O3 可把静止区域合并为未变化区域（体积下降）。
+    """
+
+    NODE_NAME = "帧差静止保持"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "static_hold", self.NODE_NAME, NodeCategory.SEQUENCE,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    IntParam("threshold", "静止阈值", default=3, minimum=0, maximum=255),
+                    # 选项唯一源头：options.STATIC_HOLD_REFERENCE
+                    ChoiceParam("reference", "参考帧", options=STATIC_HOLD_REFERENCE),
+                    IntParam("neighbors", "邻域判定", default=4, minimum=0, maximum=8),
+                ),
+            ),
+            help=(
+                "输入图片序列\n"
+                "逐帧与参考帧比较，判定为静止的像素沿用参考帧的精确值，"
+                "消除录屏编码在静止区域的时域噪声（录屏 → GIF 场景）：\n"
+                "静止阈值=逐通道最大允许差值（0-255，录屏 H.264/HEVC 噪声通常 1-3）；\n"
+                "参考帧=前一帧（流式因果，内容变化后自动恢复）/ 首帧"
+                "（静止背景整体统一到首帧，内容变化后该区域永久视为运动）；\n"
+                "邻域判定=沿用静止值还需 ≥N 个 8 邻域像素也静止（0-8，0=不检查；"
+                "默认 4，剔除运动边缘孤立静止像素，防拖尾）。\n"
+                "运动区域保留当前帧；Alpha 原样保留。\n"
+                "输出图片序列。\n"
+                "配合「颜色量化」与「GIF 优化」：静止区域逐帧像素一致后，"
+                "共享调色板量化无帧间闪烁，gifsicle 可把静止区域合并为未变化区域（体积下降）。"
+            ),
+        )
+
+    def create_panel(self):
+        # 与其它序列处理节点一致：可拖动滑条逐帧预览序列图片。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.static_hold_sequence(
+            cls.sequence(inputs),
+            threshold=int(params["threshold"]),
+            reference=STATIC_HOLD_REFERENCE.key_of(params["reference"]),
+            neighbors=int(params["neighbors"]),
         )

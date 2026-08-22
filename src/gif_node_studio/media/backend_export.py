@@ -28,6 +28,28 @@ from .image_utils import (
 from .imagemagick import require_wand
 
 
+def _sequence_within_color_budget(frames, budget: int = 256) -> bool:
+    """整条序列的**跨帧颜色并集**是否 ≤ budget（GIF 全局色表上限 256）。
+
+    - 逐帧 PIL ``getcolors(budget)``：单帧颜色数 > budget 返回 None → False；
+    - 并集用 Python set 累积（每帧 ≤ budget 项，内存有界），超过 budget 即
+      短路返回 False；
+    - RGBA 计数（含 Alpha）：对 GIF 1-bit 透明语义偏保守，安全；
+    - 供 ``_assemble_gif`` 判定「已 ≤256 色 → 跳过二次量化」（ADR-0121）。
+    """
+    seen: set[tuple[int, int, int, int]] = set()
+    for path in frames:
+        with Image.open(path) as image:
+            colors = image.convert("RGBA").getcolors(budget)
+            if colors is None:
+                return False
+            for _count, color in colors:
+                seen.add(color)
+                if len(seen) > budget:
+                    return False
+    return True
+
+
 class MediaBackendExportMixin:
     """导出（MediaBackend 的一部分）。"""
 
@@ -328,12 +350,19 @@ class MediaBackendExportMixin:
         dither_index: int,
         loop: int,
     ) -> Path:
-        """GIF 组装公共流程：逐帧载入（含缩放）→ 共享调色板量化
+        """GIF 组装公共流程：逐帧载入（含缩放）→ 共享调色板量化（≤256 色时跳过）
         → 重设帧延迟 → loop → 保存。
 
         按输入**原样合成**（见[关键 ADR-0077]）：不做帧优化/透明优化，
         帧间未变化区域全幅存储（旧版内容包围盒裁剪及其 1px 背景色边距
         机制已移除，优化交由后续「GIF 优化」节点/gifsicle 承担）。
+
+        量化步骤（见[关键 ADR-0121]）：整条序列的跨帧颜色并集 ≤256 且未发生
+        缩放时**跳过二次量化**——上游「颜色量化」节点已确定调色板/仿色
+        （ADR-0077 语义），导出不再用 256-FS 重新仿色（IM Floyd-Steinberg
+        误差扩散对相同帧也输出不同图案，会破坏「帧差静止保持」的逐帧冻结
+        并重新引入帧间闪烁）；>256 色或缩放插值出新颜色的场景保留
+        256-FS 量化安全网。
         """
         require_wand(self.imagemagick, "GIF 导出")
         from wand.image import Image as WandImage
@@ -341,11 +370,13 @@ class MediaBackendExportMixin:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         total = len(artifact.frames)
+        resized = False
         with WandImage() as gif:
             for index, frame_path in enumerate(artifact.frames):
                 with WandImage(filename=frame_path) as frame:
                     if frame.width != target_width or frame.height != target_height:
                         frame.resize(target_width, target_height)
+                        resized = True
                     frame.dispose = "background"
                     gif.sequence.append(frame)
                 self._progress((index + 1) / total, "载入帧")
@@ -353,9 +384,11 @@ class MediaBackendExportMixin:
             # 说明：进度不再依赖 MagickSetImageProgressMonitor（与 wand 组合存在
             # 随机性原生崩溃，见 _format_animated_image 注释）；各阶段用显式
             # 进度上报，长操作（量化）期间为不确定进度。
-            self._progress(None, "量化调色板")
-            _wand_quantize_all(gif.wand, max(2, min(256, colors)), dither_index)
-            self._progress(1.0, "量化调色板")
+            skip_quantize = not resized and _sequence_within_color_budget(artifact.frames, 256)
+            if not skip_quantize:
+                self._progress(None, "量化调色板")
+                _wand_quantize_all(gif.wand, max(2, min(256, colors)), dither_index)
+                self._progress(1.0, "量化调色板")
 
             for frame in gif.sequence:
                 frame.delay = delay

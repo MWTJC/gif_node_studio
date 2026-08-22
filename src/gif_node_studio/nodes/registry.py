@@ -50,6 +50,7 @@ from .sequence_nodes import (
     SequenceAddNode,
     SequenceOverlayNode,
     SequenceTrimNode,
+    StaticHoldNode,
 )
 
 # 唯一的有序具体类注册表：目录与按 kind 查找一律由它派生，不再维护平行全局映射。
@@ -86,6 +87,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     DitherNode,
     ColorQuantizeNode,
     SamplingNode,
+    StaticHoldNode,
     PanScrollNode,
     ChannelSplitNode,
     ChannelMergeNode,
