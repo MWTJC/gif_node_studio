@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import io
 from typing import Callable
-from core.paths import im_data_dir
+from ..core.paths import im_data_dir
 from PIL import Image
 
 
