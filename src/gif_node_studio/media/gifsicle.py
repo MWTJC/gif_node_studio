@@ -24,6 +24,13 @@ from ..core.paths import app_root_dir
 # 超时以清晰中文报错抛出（子进程被杀，不会留下半成品——输出走临时文件）。
 GIFSICLE_TIMEOUT_S = 600
 
+# Windows：无控制台的 GUI 父进程（Nuitka attach 双击启动）每次拉起控制台
+# 子系统子进程（gifsicle.exe）时，Windows 都会为子进程新建一个控制台窗口
+# ——屏幕上闪黑框。CREATE_NO_WINDOW 禁止该窗口（仅 Windows 有该标志，
+# getattr 兜底使代码可跨平台导入）。子进程输出本就走 capture_output 管道，
+# 不需要控制台。
+CREATE_NO_WINDOW_FLAG = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
 # 优化级别键 → gifsicle 参数（-O1/-O2/-O3）；"none" 表示不传 -O。
 OPTIMIZE_LEVELS = ("none", "o1", "o2", "o3")
 # 取色方法键（--color-method）：diversity 从现有颜色取严格子集（默认），
@@ -60,10 +67,24 @@ class GifsicleRuntime:
 
 
 def _probe_version(exe: Path) -> tuple[str | None, str | None]:
-    """运行 ``gifsicle --version``，解析 (版本号, 首行)；失败返回 (None, None)。"""
+    """运行 ``gifsicle --version``，解析 (版本号, 首行)；失败返回 (None, None)。
+
+    ``stdin=subprocess.DEVNULL``：Nuitka 产物以 ``--windows-console-mode=attach``
+    双击启动（无控制台可附加）时标准句柄为无效值，subprocess 在
+    ``_get_handles`` 中处理 stdin 继承会抛 ``OSError: [WinError 6] 句柄无效``
+    （见 Nuitka issue #3030）；gifsicle 只读输入文件、不读 stdin，
+    显式 DEVNULL 彻底绕开无效句柄（探测与优化两处调用一致）。
+    ``creationflags=CREATE_NO_WINDOW_FLAG``：无控制台父进程启动控制台子进程
+    会闪黑框，禁止新建控制台窗口。
+    """
     try:
         result = subprocess.run(
-            [str(exe), "--version"], capture_output=True, text=True, timeout=30
+            [str(exe), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            stdin=subprocess.DEVNULL,
+            creationflags=CREATE_NO_WINDOW_FLAG,
         )
     except (OSError, subprocess.SubprocessError):
         return None, None
@@ -106,7 +127,7 @@ def configure_gifsicle(candidates: Iterable[Path] | None = None) -> GifsicleRunt
         _RUNTIME_CACHE = GifsicleRuntime(None, False, None, None)
         return _RUNTIME_CACHE
     version, version_line = _probe_version(exe)
-    _RUNTIME_CACHE = GifsicleRuntime(exe, version_line is not None, version, version_line)
+    _RUNTIME_CACHE = GifsicleRuntime(exe, True, version, version_line)
     return _RUNTIME_CACHE
 
 

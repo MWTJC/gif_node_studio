@@ -11,7 +11,13 @@ from pathlib import Path
 from PIL import Image
 
 from ..core.domain import MediaKind, MediaManifest, SequenceArtifact
-from .gifsicle import GIFSICLE_TIMEOUT_S, build_gifsicle_args, configure_gifsicle, require_gifsicle
+from .gifsicle import (
+    CREATE_NO_WINDOW_FLAG,
+    GIFSICLE_TIMEOUT_S,
+    build_gifsicle_args,
+    configure_gifsicle,
+    require_gifsicle,
+)
 from .image_utils import (
     ICON_SIZES,
     PNG_CACHE_COMPRESS_LEVEL,
@@ -270,6 +276,10 @@ class MediaBackendExportMixin:
         # 单次子进程调用（gifsicle 无进度 API）；期间进度为不确定态，
         # 停止落在下一个检查点（与 wand 长调用的限制一致）。
         self._progress(None, "gifsicle 优化中")
+        # stdin=subprocess.DEVNULL：双击启动（无控制台）下标准句柄无效，
+        # subprocess._get_handles 处理 stdin 继承抛 WinError 6（Nuitka #3030）；
+        # gifsicle 只读输入文件不读 stdin，显式 DEVNULL 绕开（与探测一致）。
+        # creationflags：无控制台父进程启动控制台子进程会闪黑框，禁止新窗口。
         try:
             proc = subprocess.run(
                 [str(runtime.exe), *args],
@@ -277,6 +287,8 @@ class MediaBackendExportMixin:
                 text=True,
                 timeout=GIFSICLE_TIMEOUT_S,
                 errors="replace",
+                stdin=subprocess.DEVNULL,
+                creationflags=CREATE_NO_WINDOW_FLAG,
             )
         except subprocess.TimeoutExpired:
             self._remove_path(temp)
