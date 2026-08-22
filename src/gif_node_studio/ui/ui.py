@@ -81,7 +81,6 @@ class MainWindow(
         # 日志初始化（进程内幂等）：节点执行日志写入用户数据目录 logs/app.log。
         setup_logging()
         self.setWindowTitle("GIF Node Studio")
-        self.setWindowIcon(qta.icon('mdi.animation', color='grey'))
         # 临时缓存目录：默认用户数据目录下 cache/（打包后为 LOCALAPPDATA），
         # 可在设置中修改（下次启动生效）；workspace 参数（测试注入）优先。
         self.backend = MediaBackend(workspace or self.settings.cache_dir())
