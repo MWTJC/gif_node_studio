@@ -38,7 +38,7 @@ def app_root_dir() -> Path:
 
 # 组织/应用名（QStandardPaths 用户数据目录的路径组成部分；app.py 的
 # setOrganizationName / setApplicationName 从这里引用，保持单一源头）。
-ORG_NAME = "Ghooost"
+ORG_NAME = "mwtjc"
 APP_NAME = "GIF Node Studio"
 
 
