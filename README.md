@@ -28,7 +28,7 @@
 - Windows
 - Python 3.11 + [uv](https://docs.astral.sh/uv/) （NodeGraphQt在更高版本python有import问题）
 - ImageMagick 7 运行时（Wand 动态库绑定，不需要 `magick.exe` CLI；使用随包 `runtime/imagemagick/` 目录）
-- gifsicle（1.96）（「GIF 优化」节点使用；随包 `runtime/gifsicle/` 目录）
+- gifsicle（1.96，请自行编译）（「GIF 优化」节点使用；随包 `runtime/gifsicle/` 目录）
 
 ## 开发运行
 ```bash
@@ -39,11 +39,16 @@ cd 进入
 `src\anime_gif_node_studio\runtime\gifsicle`   
 与  
 `src\anime_gif_node_studio\runtime\imagemagick`  
+（或者参照`scripts\prepare_imagemagick_runtime.py`与`scripts\prepare_gifsicle_runtime.py`）
 
 ```bash
+# 安装环境
 uv sync
-PYTHONPATH=src 
-uv run python -m anime_gif_node_studio
+# 生成资源包文件
+uv run scripts/pack_rc.py
+# 启动
+$env:PYTHONPATH="src"
+uv run src/gif_node_studio/__main__.py
 ```
 
 ## 基本使用
