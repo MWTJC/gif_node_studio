@@ -6,12 +6,15 @@
   一致，见关键 ADR-0084——程序目录对非管理员只读）；构造时可传入自定义
   路径（测试用）。
 - 设定项：
-  * 颜色主题（``ui/theme``）：浅色 / 深色 / 跟随系统，对应
-    ``app.styleHints().setColorScheme(QtGui.Qt.ColorScheme.Dark/Light/Unknown)``；
+  * 颜色主题：**固定为深色**（关键 ADR-0100，暂无细化亮色主题的计划）；
+    设置页仅只读展示「深色」（下拉置灰，不可调整），``theme()`` 恒返回
+    ``dark``，忽略存储值——旧 settings.ini 的 ``light``/``system`` 不再生效；
   * 连线样式（``view/pipe_style``）与背景网格（``view/grid_mode``）：
     由工具栏「连线样式」「背景网格」按钮切换，**不在设置界面显示**，
     但每次切换后自动保存到设置（应用启动时恢复）。
 - ``SettingsDialog``：固定尺寸对话框，QTabWidget 切换「设置」/「关于」页；
+  「关于」页为 QScrollArea（内容超高时纵向滚动），头部应用图标 + 名称 +
+  版本，后端小节带各自图标（``img_resource.qrc`` 编译资源）；
   「重置设置」恢复默认（深色主题、网格线背景、曲线连线样式）并发出
   ``reset_requested`` 信号，由主窗口重新应用连线/网格样式。
 """
@@ -23,10 +26,20 @@ from pathlib import Path
 from typing import Any
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtWidgets import QScrollArea
 
+# 资源注册（qInitResources）：关于页图标经 :/ico/* 读取（build_src/img_resource.qrc
+# 编译进 img_resource_rc.py）。该模块只 import PySide6.QtCore，属于轻量模块，
+# 任意入口（含 --test / 测试，不经 splash）都能保证图标可用。
+from .. import img_resource_rc  # noqa: F401
 from ..media.gifsicle import configure_gifsicle
 from ..media.imagemagick import configure_imagemagick
-from ..core.paths import user_data_dir
+from ..core.paths import APP_NAME, user_data_dir
+
+# 关于页图标资源（build_src/img_resource.qrc 中 ico/ 下；见 splash.LOGO_RESOURCE）。
+APP_ICON_RESOURCE = ":/ico/app_icon.ico"
+WAND_ICON_RESOURCE = ":/ico/wand.png"
+GIFSICLE_ICON_RESOURCE = ":/ico/gifsicle.gif"
 
 # ---------------------------------------------------------------------------
 # 设定项取值
@@ -85,6 +98,13 @@ class SettingGroup:
                 return option.value
         raise KeyError(f"设置组 {self.name} 无标签 {label!r}（可用：{self.labels}）")
 
+    def label_of(self, value: str) -> str:
+        """存储值 → 显示标签（value_of 的反向）。"""
+        for option in self.options:
+            if option.value == value:
+                return option.label
+        raise KeyError(f"设置组 {self.name} 无存储值 {value!r}（可用：{sorted(self.value_set)}）")
+
     def payload_of(self, value: str) -> Any:
         """存储值 → 运行时载荷（如 Qt 枚举）；非法值抛 KeyError。"""
         for option in self.options:
@@ -93,7 +113,10 @@ class SettingGroup:
         raise KeyError(f"设置组 {self.name} 无存储值 {value!r}（可用：{sorted(self.value_set)}）")
 
 
-# 颜色主题（QSettings 中存储的字符串键；载荷 = Qt 颜色方案枚举）
+# 颜色主题（QSettings 中存储的字符串键；载荷 = Qt 颜色方案枚举）。
+# 主题固定为深色后（ADR-0100），UI 只展示「深色」一项；浅色/跟随系统保留在
+# 词汇表内（apply_color_scheme 的 payload 映射源头 + 兼容别名不漂移），
+# 但 theme() 恒返回 default，存储值不再被读取。
 THEME = SettingGroup(
     "theme",
     (
@@ -202,15 +225,17 @@ class SettingsManager:
     # --- 颜色主题 ---
 
     def theme(self) -> str:
-        value = self.get("ui/theme", self.DEFAULT_THEME)
-        if value not in THEME.value_set:
-            return self.DEFAULT_THEME
-        return value
+        """颜色主题。**固定为深色**（ADR-0100，暂无细化亮色主题的计划）：
+        恒返回默认值，忽略 settings.ini 存储值——旧存档的 ``light``/``system``
+        静默回退深色，无需迁移。
+        """
+        return self.DEFAULT_THEME
 
     def set_theme(self, theme: str) -> None:
+        """主题固定为深色后此方法不再生效（保留仅为 API 兼容：非法值仍抛错，
+        但不再写入设置文件）。"""
         if theme not in THEME.value_set:
             raise ValueError(f"未知颜色主题：{theme}")
-        self.set("ui/theme", theme)
 
     # --- 连线样式 / 背景网格（工具栏切换后自动保存；设置界面不可见） ---
 
@@ -272,8 +297,9 @@ class SettingsManager:
     # --- 重置 ---
 
     def reset(self) -> None:
-        """恢复默认设置：深色主题、网格线背景、曲线连线样式、绿幕透明背景。"""
-        self.set_theme(THEME.default)
+        """恢复默认设置：深色主题（固定，ADR-0100）、网格线背景、曲线连线样式、
+        棋盘格透明背景。"""
+        # 主题固定为深色，无需重置（set_theme 已不再生效）。
         self.set_pipe_style(self.DEFAULT_PIPE_STYLE)
         self.set_grid_mode(self.DEFAULT_GRID_MODE)
         self.set_alpha_bg(ALPHA_BG.default)
@@ -292,6 +318,7 @@ def apply_color_scheme(app, theme: str) -> None:
 
     存储值 → Qt 枚举的映射在 THEME 选项组的 payload 里（唯一源头），
     不再维护平行映射字典；非法值回退默认主题的载荷。
+    主题固定为深色后（ADR-0100），生产路径只会传入 ``THEME.default``。
     """
     scheme = THEME.payload_of(theme if theme in THEME.value_set else THEME.default)
     app.styleHints().setColorScheme(scheme)
@@ -328,13 +355,49 @@ def apply_grid_mode(graph, mode: int) -> None:
 # ---------------------------------------------------------------------------
 
 
+class _AboutScrollArea(QtWidgets.QScrollArea):
+    """关于页滚动区：内容按视口宽度换行后重算高度，超高时启用纵向滚动。
+
+    ``QScrollArea``（``widgetResizable=True``）按容器 ``sizeHint`` 决定滚动条
+    与容器高度；对 word-wrap 标签（QLabel 换行高度依赖宽度），``sizeHint``
+    高度按未换行宽度估算，会**低估**换行后的真实内容高度——内容被裁剪且
+    无滚动条（实测：视口 478、sizeHint 395、换行后实高 493）。这里在
+    ``resizeEvent`` 里把容器宽度钉到视口宽度、强制布局一次，从最后一个
+    非 spacer 子项底部量出真实内容高度再回写容器尺寸。
+    """
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        widget = self.widget()
+        layout = widget.layout() if widget is not None else None
+        if layout is None:
+            return
+        viewport_width = self.viewport().width()
+        # 先按视口宽、sizeHint 高做一次完整布局（换行标签此时按视口宽换行）。
+        widget.resize(viewport_width, widget.sizeHint().height())
+        layout.activate()
+        # 内容高度 = 最后一个非 spacer 子项底部 + 布局下边距（addStretch 在
+        # 末尾吸收多余高度，内容始终从顶部排布，量底部即真实内容高度）。
+        bottom = layout.contentsMargins().top()
+        for index in range(layout.count()):
+            item = layout.itemAt(index)
+            if item.spacerItem() is None:
+                bottom = max(bottom, item.geometry().bottom())
+        height = bottom + layout.contentsMargins().bottom()
+        widget.resize(viewport_width, max(height, widget.minimumSizeHint().height()))
+
+
 class SettingsDialog(QtWidgets.QDialog):
     """设置对话框：固定尺寸；QTabWidget 切换「设置」/「关于」页。
 
-    - 「设置」页：颜色主题下拉菜单（浅色/深色/跟随系统，变更即时生效并保存）、
-      「重置设置」按钮（恢复默认：深色主题、网格线背景、曲线连线样式）；
-      连线样式/背景网格**不在此界面显示**（由工具栏切换并自动保存）。
-    - 「关于」页：程序名称、版本、简介、技术栈与设置文件位置。
+    - 「设置」页：颜色主题固定为深色（ADR-0100，下拉置灰只读展示，不可
+      调整；暂无细化亮色主题的计划）、透明背景色、缓存管理、「重置设置」
+      按钮（恢复默认：深色主题、网格线背景、曲线连线样式）；连线样式/
+      背景网格**不在此界面显示**（由工具栏切换并自动保存）。
+    - 「关于」页：QScrollArea 滚动展示（内容超高时纵向滚动）——头部应用
+      图标（``:/ico/app_icon.ico``）+ 应用名 + 版本，简介、技术栈，
+      ImageMagick / gifsicle 后端小节（带各自图标与运行时摘要）与设置
+      文件位置。
     - 点击「重置设置」后发出 ``reset_requested`` 信号，主窗口据此把连线/网格
       样式重新应用到画布。
     """
@@ -370,15 +433,17 @@ class SettingsDialog(QtWidgets.QDialog):
         form.setContentsMargins(14, 14, 14, 14)
         form.setSpacing(10)
 
+        # 颜色主题：固定为深色（ADR-0100），置灰只读展示、不可调整——
+        # 暂无细化亮色主题的计划，下拉仅含「深色」一项。
         self.theme_combo = QtWidgets.QComboBox()
-        for label, key in THEME.choices:
-            self.theme_combo.addItem(label, key)
-        index = self.theme_combo.findData(settings.theme())
-        if index < 0:
-            index = self.theme_combo.findData(THEME.default)
-        self.theme_combo.setCurrentIndex(index)
-        self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
+        self.theme_combo.addItem(THEME.label_of(THEME.default), THEME.default)
+        self.theme_combo.setCurrentIndex(0)
+        self.theme_combo.setEnabled(False)
         form.addRow("颜色主题", self.theme_combo)
+        theme_hint = QtWidgets.QLabel("主题固定为深色（暂无亮色主题计划）。")
+        theme_hint.setWordWrap(True)
+        theme_hint.setStyleSheet("color:#909090;")
+        form.addRow(theme_hint)
 
         self.alpha_bg_combo = QtWidgets.QComboBox()
         for label, key in ALPHA_BG.choices:
@@ -444,16 +509,39 @@ class SettingsDialog(QtWidgets.QDialog):
         )
         tabs.addTab(settings_page, "设置")
 
-        # ---- 关于页 ----
-        about_page = QtWidgets.QWidget()
-        about_layout = QtWidgets.QVBoxLayout(about_page)
+        # ---- 关于页（_AboutScrollArea：内容超高时纵向滚动）----
+        # about_page = _AboutScrollArea()
+        about_page = QScrollArea()
+        about_page.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        about_page.setWidgetResizable(True)
+        about_page.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        about_container = QtWidgets.QWidget()
+        about_layout = QtWidgets.QVBoxLayout(about_container)
         about_layout.setContentsMargins(16, 16, 16, 16)
         about_layout.setSpacing(8)
+        about_page.setWidget(about_container)
 
-        title = QtWidgets.QLabel("GIF Node Studio")
+        # 头部：应用图标 + 应用名 + 版本（经典关于对话框布局）。
+        header = QtWidgets.QHBoxLayout()
+        header.setSpacing(12)
+        app_icon_label = QtWidgets.QLabel()
+        app_icon_label.setPixmap(
+            QtGui.QPixmap(APP_ICON_RESOURCE).scaled(
+                48, 48, QtCore.Qt.AspectRatioMode.KeepAspectRatio,
+                QtCore.Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+        header.addWidget(app_icon_label)
+        title_box = QtWidgets.QVBoxLayout()
+        title_box.setSpacing(2)
+        title = QtWidgets.QLabel(APP_NAME)
         title.setStyleSheet("font-size:17px;font-weight:bold")
-        about_layout.addWidget(title)
-        about_layout.addWidget(QtWidgets.QLabel(f"版本 {self._version()}"))
+        title_box.addWidget(title)
+        version_label = QtWidgets.QLabel(f"版本 {self._version()}")
+        version_label.setStyleSheet("color:#909090;")
+        title_box.addWidget(version_label)
+        header.addLayout(title_box, 1)
+        about_layout.addLayout(header)
 
         desc = QtWidgets.QLabel(
             "节点式 GIF 制作器：通过连接节点构建处理流程，"
@@ -462,17 +550,31 @@ class SettingsDialog(QtWidgets.QDialog):
         desc.setWordWrap(True)
         about_layout.addWidget(desc)
 
-        about_layout.addSpacing(6)
         stack = QtWidgets.QLabel(
             "技术栈：PySide6 · NodeGraphQt · PyAV · Pillow · Wand (ImageMagick) · gifsicle"
         )
         stack.setWordWrap(True)
         about_layout.addWidget(stack)
 
-        about_layout.addSpacing(6)
+        about_layout.addSpacing(4)
+        about_layout.addWidget(self._separator())
+
+        # ImageMagick（Wand 后端）：wand 图标 + 运行时摘要。
+        im_header = QtWidgets.QHBoxLayout()
+        im_header.setSpacing(8)
+        im_icon = QtWidgets.QLabel()
+        im_icon.setPixmap(
+            QtGui.QPixmap(WAND_ICON_RESOURCE).scaled(
+                24, 24, QtCore.Qt.AspectRatioMode.KeepAspectRatio,
+                QtCore.Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+        im_header.addWidget(im_icon)
         im_title = QtWidgets.QLabel("ImageMagick（Wand 后端）")
         im_title.setStyleSheet("font-weight:bold")
-        about_layout.addWidget(im_title)
+        im_header.addWidget(im_title)
+        im_header.addStretch()
+        about_layout.addLayout(im_header)
         im_runtime = QtWidgets.QLabel(self._im_runtime_text())
         im_runtime.setWordWrap(True)
         im_runtime.setTextInteractionFlags(
@@ -480,16 +582,34 @@ class SettingsDialog(QtWidgets.QDialog):
         )
         about_layout.addWidget(im_runtime)
 
-        about_layout.addSpacing(6)
+        about_layout.addSpacing(4)
+        about_layout.addWidget(self._separator())
+
+        # gifsicle（GIF 优化后端）：gifsicle 图标（60×132 竖版，按高度等比缩放）
+        # + 运行时摘要。
+        gifsicle_header = QtWidgets.QHBoxLayout()
+        gifsicle_header.setSpacing(8)
+        gifsicle_icon = QtWidgets.QLabel()
+        gifsicle_icon.setPixmap(
+            QtGui.QPixmap(GIFSICLE_ICON_RESOURCE).scaledToHeight(
+                40, QtCore.Qt.TransformationMode.SmoothTransformation
+            )
+        )
+        gifsicle_header.addWidget(gifsicle_icon)
         gifsicle_title = QtWidgets.QLabel("gifsicle（GIF 优化后端）")
         gifsicle_title.setStyleSheet("font-weight:bold")
-        about_layout.addWidget(gifsicle_title)
+        gifsicle_header.addWidget(gifsicle_title)
+        gifsicle_header.addStretch()
+        about_layout.addLayout(gifsicle_header)
         gifsicle_runtime = QtWidgets.QLabel(self._gifsicle_runtime_text())
         gifsicle_runtime.setWordWrap(True)
         gifsicle_runtime.setTextInteractionFlags(
             QtCore.Qt.TextInteractionFlag.TextSelectableByMouse
         )
         about_layout.addWidget(gifsicle_runtime)
+
+        about_layout.addSpacing(4)
+        about_layout.addWidget(self._separator())
 
         settings_location = QtWidgets.QLabel(f"设置文件：{self.settings.path}")
         settings_location.setWordWrap(True)
@@ -568,11 +688,6 @@ class SettingsDialog(QtWidgets.QDialog):
 
     # --- 事件 ---
 
-    def _on_theme_changed(self, _index: int) -> None:
-        theme = self.theme_combo.currentData()
-        self.settings.set_theme(theme)
-        self._apply_theme(theme)
-
     def _on_alpha_bg_changed(self, _index: int) -> None:
         """透明背景色变更：立即保存，并把新颜色应用到所有 1:1 查看节点面板。"""
         value = self.alpha_bg_combo.currentData()
@@ -624,10 +739,7 @@ class SettingsDialog(QtWidgets.QDialog):
 
     def _on_reset(self) -> None:
         self.settings.reset()
-        index = self.theme_combo.findData(self.settings.theme())
-        self.theme_combo.setCurrentIndex(index)
-        # 主题未变化时 currentIndexChanged 不触发，仍需显式应用一次。
-        self._apply_theme(self.settings.theme())
+        # 主题固定为深色（ADR-0100），设置页为只读展示，无需重置/应用。
         alpha_index = self.alpha_bg_combo.findData(self.settings.alpha_bg())
         self.alpha_bg_combo.setCurrentIndex(alpha_index)
         if self.settings.alpha_bg() != self.alpha_bg_combo.currentData():
@@ -638,7 +750,9 @@ class SettingsDialog(QtWidgets.QDialog):
         self.reset_requested.emit()
 
     @staticmethod
-    def _apply_theme(theme: str) -> None:
-        app = QtWidgets.QApplication.instance()
-        if app is not None:
-            apply_color_scheme(app, theme)
+    def _separator() -> QtWidgets.QFrame:
+        """关于页小节之间的水平分隔线。"""
+        line = QtWidgets.QFrame()
+        line.setFrameShape(QtWidgets.QFrame.Shape.HLine)
+        line.setFrameShadow(QtWidgets.QFrame.Shadow.Sunken)
+        return line

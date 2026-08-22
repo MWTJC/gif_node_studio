@@ -6,10 +6,10 @@ from .settings_manager import SettingsManager, apply_color_scheme
 
 
 def apply_theme(app, settings: SettingsManager | None = None):
-    """应用全局主题：Fusion 样式 + 设置中保存的颜色方案（默认深色）。
+    """应用全局主题：Fusion 样式 + 深色颜色方案（固定，ADR-0100）。
 
-    主题由设置管理器提供（浅色/深色/跟随系统）；未传入设置管理器时
-    按用户数据目录 settings.ini 读取（不存在时用默认「深色」）。
+    主题固定为深色（暂无细化亮色主题的计划），不再读取设置；未传入设置
+    管理器时按默认构造（设置文件位置不影响主题）。
     """
     app.setStyle("Fusion")
     settings = settings if settings is not None else SettingsManager()

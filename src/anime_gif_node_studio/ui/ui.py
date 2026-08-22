@@ -58,7 +58,8 @@ class MainWindow(
     def __init__(self, workspace=None, settings: SettingsManager | None = None):
         super().__init__()
         # 设置管理器（QSettings，用户数据目录 settings.ini）：应用启动时恢复
-        # 保存的颜色主题/连线样式/背景网格；测试可注入临时路径的管理器。
+        # 保存的连线样式/背景网格（颜色主题固定为深色，见 ADR-0100）；测试可
+        # 注入临时路径的管理器。
         self.settings = settings if settings is not None else SettingsManager()
         # 底部状态栏使用继承重写的 StatusBar：未指定持续时间时统一
         # 3Hz 闪烁 3 下 → 原消息持续 5 秒（见 StatusBar 类说明）。
