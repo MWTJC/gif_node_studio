@@ -1,8 +1,8 @@
 # 节点体系约定
 
-> 用户强制约定，与 GnssUAVApp `TestModuleLib` 一致。
+> 用户强制约定，与 某个旧项目的 `某种功能模块` 一致。
 
-## 构造注入声明（`TestModule` / `GBT43504_2023.py` 模式）
+## 构造注入声明（`TestModule`模式）
 
 - 每个具体节点类在**自身的无参 `__init__`** 中，把完整声明通过
   `super().__init__(definition=NodeDefinition(...), help=...)` 传给基类 `StudioNode`，

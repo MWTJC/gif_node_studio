@@ -166,8 +166,7 @@ class StudioNodeItem(NodeItem):
 class StudioNode(BaseNode, ABC):
     """Base for one cohesive node type: declaration, UI factory and algorithm.
 
-    Mirrors the ``TestModule`` convention from GnssUAVApp's TestModuleLib
-    (see GBT43504_2023.py / EXAMPLE.py): every concrete subclass declares its
+    Mirrors the ``TestModule``: every concrete subclass declares its
     whole definition inline and passes it to ``super().__init__(
     definition=..., help=...)`` — the parameterless-construction equivalent of
     ``super().__init__(test_type=..., name=..., ...)``. This base stores the
