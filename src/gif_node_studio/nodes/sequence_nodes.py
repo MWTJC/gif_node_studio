@@ -56,7 +56,11 @@ class PingPongNode(SequenceNode):
 
 
 class SequenceAddNode(SequenceNode):
-    """序列相加：输入序列A/序列B，以 A 分辨率为基准缩放 B 后追加到 A 末尾。"""
+    """序列相加：输入序列A/序列B，以 A 分辨率为基准缩放 B 后追加到 A 末尾。
+
+    端口位约定（ADR-0104）：待处理序列（被缩放追加的 B）在上、基准序列
+    （决定画布与输出顺序的 A）在下——与「分辨率统一」「序列长度统一」一致。
+    """
 
     NODE_NAME = "序列相加"
 
@@ -65,8 +69,8 @@ class SequenceAddNode(SequenceNode):
             definition=NodeDefinition(
                 "sequence_add", self.NODE_NAME, NodeCategory.SEQUENCE,
                 inputs=(
-                    PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
                     PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
                 ),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -77,9 +81,9 @@ class SequenceAddNode(SequenceNode):
                 ),
             ),
             help=(
-                "输入图片序列A、序列B\n"
+                "输入图片序列B（待处理，被缩放后追加）、序列A（基准，决定画布与输出顺序）\n"
                 "以 A 序列分辨率为基准，把 B 序列按所选缩放算法与缩放策略缩放后追加到 A 末尾。\n"
-                "输出图片序列"
+                "输出图片序列（= A 全部帧 + 缩放后的 B 帧）"
             ),
         )
 
@@ -89,8 +93,9 @@ class SequenceAddNode(SequenceNode):
     @classmethod
     def execute(cls, inputs, params, backend):
         if len(inputs) < 2 or inputs[0] is None or inputs[1] is None:
-            raise ValueError("序列相加需要连接两个输入序列（序列A、序列B）")
-        a, b = inputs[0], inputs[1]
+            raise ValueError("序列相加需要连接两个输入序列（序列B在上、序列A在下）")
+        # 端口调换后：inputs[0] = 待处理序列 B，inputs[1] = 基准序列 A。
+        b, a = inputs[0], inputs[1]
         if not isinstance(a, SequenceArtifact) or not isinstance(b, SequenceArtifact):
             raise ValueError("序列相加的两个输入都必须是图片序列")
         return backend.concat_sequences(
@@ -101,6 +106,60 @@ class SequenceAddNode(SequenceNode):
             strategy=SCALE_STRATEGY.key_of(params["strategy"]),
         )
 
+
+
+
+class SequenceOverlayNode(SequenceNode):
+    """序列叠加：输入序列A/序列B，把 B 层叠到 A 上（平面叠加，逐帧合成）。
+
+    端口位约定（ADR-0104）：基础序列（A，画布/底层，决定输出长度与分辨率）
+    在上、叠加序列（B，顶层）在下——与「A通道合并」的 RGB/透明度端口顺序一致。
+    """
+
+    NODE_NAME = "序列叠加"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "sequence_overlay", self.NODE_NAME, NodeCategory.SEQUENCE,
+                inputs=(
+                    PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
+                ),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    # 与「序列相加」完全一致的缩放选项（单一源头 options.py）。
+                    ChoiceParam("resample", "缩放算法", options=RESAMPLE),
+                    ChoiceParam("strategy", "缩放策略", options=SCALE_STRATEGY),
+                ),
+            ),
+            help=(
+                "输入图片序列A（基础，画布/底层）、序列B（叠加，顶层）\n"
+                "把 B 逐帧层叠到 A 上：输出第 i 帧 = A[i] 与按所选缩放算法/策略处理的 B[i] 合成，"
+                "B 的透明通道参与混合。\n"
+                "输出长度 = A 的长度：B 帧不足时直接循环重复，B 长于 A 时取前 len(A) 帧。\n"
+                "缩放策略「不缩放」：B 保持原尺寸 1:1 居中叠放，单轴超出画布时该轴居中裁剪。\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与「序列相加」一致：可拖动滑条逐帧预览叠加结果。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        if len(inputs) < 2 or inputs[0] is None or inputs[1] is None:
+            raise ValueError("序列叠加需要连接两个输入序列（序列A在上、序列B在下）")
+        a, b = inputs[0], inputs[1]
+        if not isinstance(a, SequenceArtifact) or not isinstance(b, SequenceArtifact):
+            raise ValueError("序列叠加的两个输入都必须是图片序列")
+        return backend.overlay_sequences(
+            a,
+            b,
+            resample=RESAMPLE.key_of(params["resample"]),
+            strategy=SCALE_STRATEGY.key_of(params["strategy"]),
+        )
 
 
 
@@ -144,7 +203,11 @@ class SequenceTrimNode(SequenceNode):
 
 
 class ResolutionAlignNode(SequenceNode):
-    """分辨率统一：输入序列A/序列B，以 A 分辨率为基准把 B 缩放到 A 尺寸（供通道合并前对齐）。"""
+    """分辨率统一：输入序列A/序列B，以 A 分辨率为基准把 B 缩放到 A 尺寸（供通道合并前对齐）。
+
+    端口位约定（ADR-0104）：待处理序列（被缩放的 B，也是输出）在上、
+    基准序列（决定目标分辨率的 A）在下。
+    """
 
     NODE_NAME = "分辨率统一"
 
@@ -153,8 +216,8 @@ class ResolutionAlignNode(SequenceNode):
             definition=NodeDefinition(
                 "resolution_align", self.NODE_NAME, NodeCategory.SEQUENCE,
                 inputs=(
-                    PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
                     PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
                 ),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -164,7 +227,7 @@ class ResolutionAlignNode(SequenceNode):
                 ),
             ),
             help=(
-                "输入图片序列A、序列B\n"
+                "输入图片序列B（待处理，被缩放）、序列A（基准，决定目标分辨率）\n"
                 "以 A 序列分辨率为基准，把 B 序列按所选缩放算法与缩放策略缩放\n"
                 "输出处理后的 B 序列（帧数不变，尺寸 = A 的尺寸）。"
             ),
@@ -177,8 +240,9 @@ class ResolutionAlignNode(SequenceNode):
     @classmethod
     def execute(cls, inputs, params, backend):
         if len(inputs) < 2 or inputs[0] is None or inputs[1] is None:
-            raise ValueError("分辨率统一需要连接两个输入序列（序列A、序列B）")
-        a, b = inputs[0], inputs[1]
+            raise ValueError("分辨率统一需要连接两个输入序列（序列B在上、序列A在下）")
+        # 端口调换后：inputs[0] = 待处理序列 B，inputs[1] = 基准序列 A。
+        b, a = inputs[0], inputs[1]
         if not isinstance(a, SequenceArtifact) or not isinstance(b, SequenceArtifact):
             raise ValueError("分辨率统一的两个输入都必须是图片序列")
         return backend.align_resolution(
@@ -193,7 +257,11 @@ class ResolutionAlignNode(SequenceNode):
 
 
 class LengthAlignNode(SequenceNode):
-    """序列长度统一：输入序列A/序列B，按 A 的长度统一 B 的帧数（延长方式可选）。"""
+    """序列长度统一：输入序列A/序列B，按 A 的长度统一 B 的帧数（延长方式可选）。
+
+    端口位约定（ADR-0104）：待处理序列（被统一长度的 B，也是输出）在上、
+    基准序列（决定目标长度的 A）在下。
+    """
 
     NODE_NAME = "序列长度统一"
 
@@ -202,14 +270,14 @@ class LengthAlignNode(SequenceNode):
             definition=NodeDefinition(
                 "length_align", self.NODE_NAME, NodeCategory.SEQUENCE,
                 inputs=(
-                    PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
                     PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
                 ),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(ChoiceParam("method", "方式", options=LENGTH_ALIGN_METHOD),),
             ),
             help=(
-                "输入图片序列A、序列B\n"
+                "输入图片序列B（待处理，被统一长度）、序列A（基准，决定目标长度）\n"
                 "按 A 序列的长度统一 B：B 短于 A 时按所选方式延长到 A 的长度\n"
                 "方式一 循环复制：按原序列周期重复（如 B=[f0,f1,f2]、A 长 5 → [f0,f1,f2,f0,f1]）；\n"
                 "方式二 均匀采样：重复帧尽量均匀分布（整数倍时每帧均等复制，如 B=[f0,f1,f2,f3]、"
@@ -226,8 +294,9 @@ class LengthAlignNode(SequenceNode):
     @classmethod
     def execute(cls, inputs, params, backend):
         if len(inputs) < 2 or inputs[0] is None or inputs[1] is None:
-            raise ValueError("序列长度统一需要连接两个输入序列（序列A、序列B）")
-        a, b = inputs[0], inputs[1]
+            raise ValueError("序列长度统一需要连接两个输入序列（序列B在上、序列A在下）")
+        # 端口调换后：inputs[0] = 待处理序列 B，inputs[1] = 基准序列 A。
+        b, a = inputs[0], inputs[1]
         if not isinstance(a, SequenceArtifact) or not isinstance(b, SequenceArtifact):
             raise ValueError("序列长度统一的两个输入都必须是图片序列")
         return backend.align_length(

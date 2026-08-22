@@ -26,7 +26,6 @@ from pathlib import Path
 from typing import Any
 
 from PySide6 import QtCore, QtGui, QtWidgets
-from PySide6.QtWidgets import QScrollArea
 
 # 资源注册（qInitResources）：关于页图标经 :/ico/* 读取（build_src/img_resource.qrc
 # 编译进 img_resource_rc.py）。该模块只 import PySide6.QtCore，属于轻量模块，
@@ -358,12 +357,17 @@ def apply_grid_mode(graph, mode: int) -> None:
 class _AboutScrollArea(QtWidgets.QScrollArea):
     """关于页滚动区：内容按视口宽度换行后重算高度，超高时启用纵向滚动。
 
-    ``QScrollArea``（``widgetResizable=True``）按容器 ``sizeHint`` 决定滚动条
-    与容器高度；对 word-wrap 标签（QLabel 换行高度依赖宽度），``sizeHint``
-    高度按未换行宽度估算，会**低估**换行后的真实内容高度——内容被裁剪且
-    无滚动条（实测：视口 478、sizeHint 395、换行后实高 493）。这里在
-    ``resizeEvent`` 里把容器宽度钉到视口宽度、强制布局一次，从最后一个
-    非 spacer 子项底部量出真实内容高度再回写容器尺寸。
+    **必须配合 ``setWidgetResizable(False)`` 使用**：``widgetResizable=True``
+    时 QScrollArea 在每次自身 resize 时把容器重新钳回视口尺寸（滚动条
+    出现/消失会再触发 resize，形成反馈循环），覆盖掉本类按真实换行内容
+    高度回写的容器高度——内容被裁剪且无纵向滚动条（实测）。
+
+    对 word-wrap 标签（QLabel 换行高度依赖宽度），``sizeHint`` 高度按
+    未换行宽度估算，会**低估**换行后的真实内容高度（实测：视口 478、
+    sizeHint 395、换行后实高 493）。本类在 ``resizeEvent`` 里把容器宽度
+    钉到视口宽度、强制布局一次，从最后一个非 spacer 子项底部量出真实
+    内容高度再回写容器尺寸（widgetResizable=False 时该高度不会被覆盖，
+    滚动条范围 = 内容高度 − 视口高度）。
     """
 
     def resizeEvent(self, event) -> None:
@@ -385,6 +389,29 @@ class _AboutScrollArea(QtWidgets.QScrollArea):
                 bottom = max(bottom, item.geometry().bottom())
         height = bottom + layout.contentsMargins().bottom()
         widget.resize(viewport_width, max(height, widget.minimumSizeHint().height()))
+
+
+def _about_label(text: str = "", *, selectable: bool = False) -> QtWidgets.QLabel:
+    """关于页正文标签：自动换行 + 横向不撑大布局。
+
+    长路径（运行时依赖文件、设置文件位置等）不含空格、不可在单词边界断行，
+    ``QLabel`` 的 ``minimumSizeHint`` 会按未换行的自然宽度返回（实测最长
+    路径约 840px），把容器布局的最小宽度撑到远超对话框宽度（440px）——
+    关于页整体横向溢出。把横向尺寸策略置 ``Ignored`` 后，布局的最小宽度
+    计算不再计入标签自然宽度（``qSmartMinSize`` 对 Ignored 策略返回 0），
+    标签按实际分配宽度换行；超出宽度的超长单词由 Qt 文本布局在字符处断行。
+    """
+    label = QtWidgets.QLabel(text)
+    label.setWordWrap(True)
+    label.setSizePolicy(
+        QtWidgets.QSizePolicy.Policy.Ignored,
+        QtWidgets.QSizePolicy.Policy.Preferred,
+    )
+    if selectable:
+        label.setTextInteractionFlags(
+            QtCore.Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+    return label
 
 
 class SettingsDialog(QtWidgets.QDialog):
@@ -509,11 +536,17 @@ class SettingsDialog(QtWidgets.QDialog):
         )
         tabs.addTab(settings_page, "设置")
 
-        # ---- 关于页（_AboutScrollArea：内容超高时纵向滚动）----
-        # about_page = _AboutScrollArea()
-        about_page = QScrollArea()
+        # ---- 关于页（_AboutScrollArea：内容超高时纵向滚动 + 按视口宽钉住内容宽度）----
+        # 横向溢出根因：word-wrap 标签（长路径无空格）把 minimumSizeHint 撑到
+        # 自然宽度（实测 872px > 对话框 440px），QScrollArea/widgetResizable
+        # 无法把容器缩到视口以下，关于页整体被撑宽——正文标签一律走
+        # _about_label（横向 Ignored 策略，见其 docstring）。
+        # widgetResizable 必须为 False：True 时 QScrollArea 会把容器重新钳回
+        # 视口尺寸（滚动条出现/消失反馈循环），覆盖掉 _AboutScrollArea 按真实
+        # 换行内容高度回写的容器高度，内容被裁剪且无滚动条（实测）。
+        about_page = _AboutScrollArea()
         about_page.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        about_page.setWidgetResizable(True)
+        about_page.setWidgetResizable(False)
         about_page.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         about_container = QtWidgets.QWidget()
         about_layout = QtWidgets.QVBoxLayout(about_container)
@@ -543,17 +576,15 @@ class SettingsDialog(QtWidgets.QDialog):
         header.addLayout(title_box, 1)
         about_layout.addLayout(header)
 
-        desc = QtWidgets.QLabel(
+        desc = _about_label(
             "节点式 GIF 制作器：通过连接节点构建处理流程，"
             "输出 GIF 或 PNG 序列。"
         )
-        desc.setWordWrap(True)
         about_layout.addWidget(desc)
 
-        stack = QtWidgets.QLabel(
+        stack = _about_label(
             "技术栈：PySide6 · NodeGraphQt · PyAV · Pillow · Wand (ImageMagick) · gifsicle"
         )
-        stack.setWordWrap(True)
         about_layout.addWidget(stack)
 
         about_layout.addSpacing(4)
@@ -575,11 +606,7 @@ class SettingsDialog(QtWidgets.QDialog):
         im_header.addWidget(im_title)
         im_header.addStretch()
         about_layout.addLayout(im_header)
-        im_runtime = QtWidgets.QLabel(self._im_runtime_text())
-        im_runtime.setWordWrap(True)
-        im_runtime.setTextInteractionFlags(
-            QtCore.Qt.TextInteractionFlag.TextSelectableByMouse
-        )
+        im_runtime = _about_label(self._im_runtime_text(), selectable=True)
         about_layout.addWidget(im_runtime)
 
         about_layout.addSpacing(4)
@@ -601,20 +628,14 @@ class SettingsDialog(QtWidgets.QDialog):
         gifsicle_header.addWidget(gifsicle_title)
         gifsicle_header.addStretch()
         about_layout.addLayout(gifsicle_header)
-        gifsicle_runtime = QtWidgets.QLabel(self._gifsicle_runtime_text())
-        gifsicle_runtime.setWordWrap(True)
-        gifsicle_runtime.setTextInteractionFlags(
-            QtCore.Qt.TextInteractionFlag.TextSelectableByMouse
-        )
+        gifsicle_runtime = _about_label(self._gifsicle_runtime_text(), selectable=True)
         about_layout.addWidget(gifsicle_runtime)
 
         about_layout.addSpacing(4)
         about_layout.addWidget(self._separator())
 
-        settings_location = QtWidgets.QLabel(f"设置文件：{self.settings.path}")
-        settings_location.setWordWrap(True)
-        settings_location.setTextInteractionFlags(
-            QtCore.Qt.TextInteractionFlag.TextSelectableByMouse
+        settings_location = _about_label(
+            f"设置文件：{self.settings.path}", selectable=True
         )
         about_layout.addWidget(settings_location)
 

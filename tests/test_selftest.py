@@ -24,7 +24,7 @@ def _run_selftest() -> subprocess.CompletedProcess[str]:
     env["PYTHONPATH"] = str(PROJECT / "src")
     env["QT_QPA_PLATFORM"] = "offscreen"
     return subprocess.run(
-        [sys.executable, "-m", "anime_gif_node_studio", "--test"],
+        [sys.executable, "-m", "gif_node_studio", "--test"],
         capture_output=True,
         text=True,
         timeout=120,

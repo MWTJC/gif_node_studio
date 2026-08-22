@@ -115,7 +115,9 @@ class MediaBackendSequenceMixin:
           * ``fill``（填充）：保纵横比放大到**铺满**画布（cover），溢出部分
             居中裁剪——保证画面填满；
           * ``fit``（适合）：保纵横比缩小到**完整容纳**（contain），居中贴在
-            透明画布上，未填满区域为全透明黑 rgba(0,0,0,0)——保证画面无裁剪。
+            透明画布上，未填满区域为全透明黑 rgba(0,0,0,0)——保证画面无裁剪；
+          * ``none``（不缩放）：保持 B 帧原尺寸——单轴超出 A 画布时该轴居中
+            裁剪到画布大小，未超出轴保持原尺寸居中摆放，未覆盖区域透明。
 
         A 的帧原样复制（已处于目标分辨率，像素不变）；B 的每帧按策略缩放后
         追加。输出分辨率 = A 的分辨率，``has_alpha`` 恒为 True（适合策略会
@@ -159,7 +161,12 @@ class MediaBackendSequenceMixin:
         strategy: str,
         resampler: Image.Resampling,
     ) -> Image.Image:
-        """把单帧缩放到 ``(width, height)`` 画布（见 ``concat_sequences`` 的策略语义）。"""
+        """把单帧缩放到 ``(width, height)`` 画布（见 ``concat_sequences`` 的策略语义）。
+
+        - ``none``（不缩放）：保持原尺寸——单轴超出画布时该轴居中裁剪到
+          画布大小（``box`` 按原图坐标），未超出轴保持原尺寸；裁剪/原图
+          居中摆在透明画布上，未覆盖区域为全透明黑。
+        """
         src_w, src_h = image.size
         if strategy == "stretch":
             return image.resize((width, height), resampler)
@@ -170,12 +177,25 @@ class MediaBackendSequenceMixin:
             scaled = image.resize((new_w, new_h), resampler)
             left, top = (new_w - width) // 2, (new_h - height) // 2
             return scaled.crop((left, top, left + width, top + height))
+        if strategy == "none":
+            # 不缩放：单轴超出画布 → 该轴居中裁剪到画布大小；未超出 → 保持原尺寸。
+            box_left = max(0, (src_w - width) // 2)
+            box_top = max(0, (src_h - height) // 2)
+            box_w, box_h = min(src_w, width), min(src_h, height)
+            if src_w > width or src_h > height:
+                image = image.crop((box_left, box_top, box_left + box_w, box_top + box_h))
+            canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            # 注意：不能用 canvas.paste(image, (x, y), image)——paste 的 mask 语义
+            # 是按 mask 透明度**混合**两图（半透明像素会被叠淡，颜色与 alpha 同时
+            # 衰减），alpha_composite 才是「src over dst」的正确合成。
+            canvas.alpha_composite(image, dest=((width - box_w) // 2, (height - box_h) // 2))
+            return canvas
         # fit：contain——保纵横比缩小到完整容纳，未填满区域为全透明黑。
         scale = min(width / src_w, height / src_h)
         new_w, new_h = max(1, round(src_w * scale)), max(1, round(src_h * scale))
         scaled = image.resize((new_w, new_h), resampler)
         canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        canvas.paste(scaled, ((width - new_w) // 2, (height - new_h) // 2), scaled)
+        canvas.alpha_composite(scaled, dest=((width - new_w) // 2, (height - new_h) // 2))
         return canvas
 
 
@@ -218,6 +238,53 @@ class MediaBackendSequenceMixin:
             paths.append(str(target))
             self._progress((index + 1) / total, "分辨率统一")
         return SequenceArtifact(tuple(paths), target_w, target_h, True, str(output))
+
+
+
+    def overlay_sequences(
+        self,
+        a: SequenceArtifact,
+        b: SequenceArtifact,
+        *,
+        resample: str = "lanczos",
+        strategy: str = "fit",
+    ) -> SequenceArtifact:
+        """序列叠加（序列A/序列B → 序列）：以 A 的画布与长度为基准，把 B 层叠到 A 上。
+
+        - 逐帧合成：输出第 i 帧 = ``alpha_composite(A[i], B[i])``——B 作为
+          顶层叠加在 A 上（平面层叠，A/B 各自携带的透明通道参与混合）；
+        - 输出长度 = len(A)；B 帧不足时**直接循环重复**（``i % len(B)``，
+          用户需求：叠加序列长度不够直接重复）；B 长于 A 时取前 len(A) 帧
+          （与「序列长度统一」的截取语义一致）；
+        - B 帧相对 A 画布的缩放算法/策略与「序列相加」「分辨率统一」完全
+          一致（``options.RESAMPLE`` / ``options.SCALE_STRATEGY``，语义见
+          ``concat_sequences``）；``none``（不缩放）时 B 保持原尺寸、单轴
+          超出画布居中裁剪、未覆盖区域透明；
+        - 输出分辨率 = A 的分辨率，``has_alpha`` 恒为 True。
+        """
+        if strategy not in SCALE_STRATEGY.key_set:
+            raise ValueError(f"未知缩放策略：{strategy}")
+        if resample not in RESAMPLE.key_set:
+            raise ValueError(f"未知缩放算法：{resample}")
+        if not a.frames:
+            raise ValueError("序列A为空，无法叠加")
+        if not b.frames:
+            raise ValueError("序列B为空，无法叠加")
+        output = self._job_dir("overlay")
+        target_w, target_h = a.width, a.height
+        total = len(a.frames)
+        resampler = RESAMPLE.value_for_key(resample)
+
+        def process(index: int) -> Image.Image:
+            with Image.open(a.frames[index]) as image:
+                base = image.convert("RGBA")
+            with Image.open(b.frames[index % len(b.frames)]) as image:
+                overlay = image.convert("RGBA")
+            top = self._scale_to_canvas(overlay, target_w, target_h, strategy, resampler)
+            return Image.alpha_composite(base, top)
+
+        paths = self._parallel_pil_export(total, output, "序列叠加", process)
+        return SequenceArtifact(paths, target_w, target_h, True, str(output))
 
 
 

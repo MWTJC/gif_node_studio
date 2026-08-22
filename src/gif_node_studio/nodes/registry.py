@@ -47,6 +47,7 @@ from .sequence_nodes import (
     ResolutionAlignNode,
     SamplingNode,
     SequenceAddNode,
+    SequenceOverlayNode,
     SequenceTrimNode,
 )
 
@@ -74,6 +75,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     AspectRatioNode,
     PingPongNode,
     SequenceAddNode,
+    SequenceOverlayNode,
     SequenceTrimNode,
     ResolutionAlignNode,
     LengthAlignNode,
