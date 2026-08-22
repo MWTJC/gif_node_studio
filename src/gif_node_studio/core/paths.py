@@ -23,7 +23,7 @@ def app_root_dir() -> Path:
     """软件根目录：只读程序文件（可执行文件、runtime/、data/）的基准目录。
 
     - 打包（Nuitka standalone / PyInstaller）后为**可执行文件所在目录**；
-    - 开发时为**包目录**（``src/anime_gif_node_studio``，即本模块所在目录
+    - 开发时为**包目录**（``src/gif_node_studio``，即本模块所在目录
       的上两级，非项目根）。
 
     只读资源（``runtime/imagemagick/``、``runtime/gifsicle/``、``data/``）

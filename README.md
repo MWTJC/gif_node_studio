@@ -36,9 +36,9 @@ git clone
 cd 进入
 ```
 将imagemagick与gifsicle（1.96）分别复制到  
-`src\anime_gif_node_studio\runtime\gifsicle`   
+`src\gif_node_studio\runtime\gifsicle`   
 与  
-`src\anime_gif_node_studio\runtime\imagemagick`  
+`src\gif_node_studio\runtime\imagemagick`  
 （或者参照`scripts\prepare_imagemagick_runtime.py`与`scripts\prepare_gifsicle_runtime.py`）
 
 ```bash

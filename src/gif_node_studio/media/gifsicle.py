@@ -45,7 +45,7 @@ def _runtime_dir() -> Path:
     """gifsicle 运行时根目录（**唯一来源**）：随包 runtime/gifsicle/。
 
     以 app_root_dir() 为基准：打包后（Nuitka/PyInstaller）= exe 旁
-    runtime/gifsicle/；开发态指向 src/anime_gif_node_studio/runtime/gifsicle/。
+    runtime/gifsicle/；开发态指向 src/gif_node_studio/runtime/gifsicle/。
     """
     return app_root_dir() / "runtime" / "gifsicle"
 
