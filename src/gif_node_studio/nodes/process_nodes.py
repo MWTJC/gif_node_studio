@@ -6,8 +6,8 @@ import math
 
 from PIL import Image
 
-from ..core.domain import SequenceArtifact
-from ..core.options import COLOR_REDUCE_ALGORITHM, DITHER, QUANTIZE_COLORSPACE, QUANTIZE_DITHER
+from ..core.domain import CropSpec, SequenceArtifact
+from ..core.options import COLOR_REDUCE_ALGORITHM, CROP_ASPECT, DITHER, QUANTIZE_COLORSPACE, QUANTIZE_DITHER
 from ..media.palettes import POSTERIZE_LEVELS, ordered_dither_map_names
 from .definitions import (
     BoolParam,
@@ -427,6 +427,54 @@ class AspectRatioNode(SequenceNode):
             cls.sequence(inputs), factor=float(params["factor"])
         )
 
+
+
+
+class SequenceCropNode(SequenceNode):
+    """画面裁剪（序列 → 序列）：在 1:1 预览图上拖拽红色裁剪线裁剪每一帧。
+
+    替代旧「清单级裁剪」节点（``kind=\"crop\"``，仅能在格式化解码前生效）：
+    本节点直接裁剪已格式化的图片序列，可放在处理链任意位置（旋转/缩放/
+    叠加等前后均可）。参数仍是纵横比 + 左/上/右/下四个百分比（overlay 以
+    归一化值接管）；裁剪框换算与后端 ``crop_sequence`` 完全一致
+    （``CropOverlayWidget.crop_rect`` 同款取整与最小 1px 防呆）。
+    """
+
+    NODE_NAME = "画面裁剪"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "sequence_crop", self.NODE_NAME, NodeCategory.PROCESS,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    ChoiceParam("aspect", "纵横比", options=CROP_ASPECT),
+                    FloatParam("left", "左 %", default=0.0, minimum=0, maximum=99),
+                    FloatParam("top", "上 %", default=0.0, minimum=0, maximum=99),
+                    FloatParam("right", "右 %", default=100.0, minimum=1, maximum=100),
+                    FloatParam("bottom", "下 %", default=100.0, minimum=1, maximum=100),
+                ),
+            ),
+            help=(
+                "输入图片序列\n"
+                "鼠标在 1:1 预览图上拖动裁剪视频画面（红色裁剪线）\n"
+                "纵横比下拉选择锁定裁剪框比例（自由/1:1/4:3/3:2/16:9/21:9/9:16），"
+                "锁定时拖动四条边与四角始终维持该比例\n"
+                "输出图片序列（每帧裁剪后的结果）"
+            ),
+        )
+
+    def create_panel(self):
+        # 可视化裁剪面板：1:1 源图（框 = 素材像素尺寸，跟随图片）+ 红色裁剪线
+        # 拖拽，替代左/上/右/下四个滑条；结果缩略图按当前参数实时裁剪。
+        return ParameterPanel(self.definition, crop_overlay=True, preview_1to1=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        artifact = cls.sequence(inputs)
+        own = CropSpec(*(float(params[name]) / 100 for name in ("left", "top", "right", "bottom")))
+        return backend.crop_sequence(artifact, own)
 
 
 

@@ -9,7 +9,7 @@ from collections.abc import Callable
 from PIL import Image, ImageColor
 import numpy as np
 
-from ..core.domain import SequenceArtifact
+from ..core.domain import CropSpec, SequenceArtifact
 from ..core.options import PAN_DIRECTION, PAN_INTERPOLATION, RESAMPLE, SCALE_STRATEGY, SPEED_CURVE
 from .image_utils import PNG_CACHE_COMPRESS_LEVEL, _sample_source_indices
 
@@ -622,6 +622,44 @@ class MediaBackendSequenceMixin:
         return SequenceArtifact(
             tuple(paths),
             artifact.width, artifact.height, artifact.has_alpha, str(output),
+        )
+
+
+
+    def crop_sequence(self, artifact: SequenceArtifact, crop: CropSpec) -> SequenceArtifact:
+        """画面裁剪（序列 → 序列）：按归一化裁剪规格裁剪每一帧。
+
+        与旧「清单级裁剪」（``manifest.crop``，仅能在格式化解码前生效）不同，
+        本方法直接裁剪已格式化的图片序列，节点可放在处理链任意位置。裁剪框
+        与 overlay 交互预览的换算一致（``CropOverlayWidget.crop_rect`` 同款
+        取整与最小 1px 防呆），保证「预览框所见 = 产物」；Alpha 通道原样
+        保留（裁剪不引入透明）。
+        """
+        if not artifact.frames:
+            raise ValueError("输入序列为空，无法裁剪")
+        width, height = artifact.width, artifact.height
+        left = max(0, min(width, round(crop.left * width)))
+        top = max(0, min(height, round(crop.top * height)))
+        right = max(0, min(width, round(crop.right * width)))
+        bottom = max(0, min(height, round(crop.bottom * height)))
+        if right <= left:
+            right = min(width, left + 1)
+        if bottom <= top:
+            bottom = min(height, top + 1)
+        box = (left, top, right, bottom)
+        output = self._job_dir("crop")
+
+        def process(index: int) -> Image.Image:
+            with Image.open(artifact.frames[index]) as image:
+                return image.convert("RGBA").crop(box)
+
+        paths = self._parallel_pil_export(len(artifact.frames), output, "画面裁剪", process)
+        return SequenceArtifact(
+            paths,
+            max(1, right - left),
+            max(1, bottom - top),
+            artifact.has_alpha,
+            str(output),
         )
 
 

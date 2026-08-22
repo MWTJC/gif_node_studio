@@ -26,7 +26,7 @@
     - `definitions.py` — 纯声明层：`PortType` / `NodeCategory` / `PortDefinition` / `ParamDefinition` 及全部参数子类 / `NodeDefinition`（与 Qt 无关）。
     - `node_base.py` — 领域无关节点基座：`StudioNode` / `StudioNodeItem` / `EmbeddedPanelWidget`。
     - `widgets.py` — 输入控件（`SliderSpinBox` / `StudioComboBox` / `FilePathWidget` / `ColorPickerWidget`）。
-    - `crop_overlay.py` — `CropOverlayWidget` 裁剪可视化。
+    - `crop_overlay.py` — `CropOverlayWidget` 裁剪可视化（1:1 交互预览，见 ADR-0110）。
     - `preview_widgets.py` — `GifPreviewPlayer` GIF 逐帧播放器 + `CheckerPreviewLabel` 棋盘格透明预览。
     - `parameter_panel.py` — `ParameterPanel` 节点参数面板。
     - `input_nodes.py` / `manifest_nodes.py` / `sequence_nodes.py` / `process_nodes.py` / `channel_nodes.py` / `export_nodes.py` / `analysis_nodes.py` — 按类别分组的全部具体节点类。

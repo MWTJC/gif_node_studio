@@ -23,7 +23,7 @@ from .input_nodes import (
     ImageSequenceInputNode,
     VideoInputNode,
 )
-from .manifest_nodes import CropNode, FormatNode, FrameTrimNode, TimeTrimNode
+from .manifest_nodes import FormatNode, FrameTrimNode, TimeTrimNode
 from .motion_nodes import PanScrollNode
 from .node_base import StudioNode
 from .process_nodes import (
@@ -39,6 +39,7 @@ from .process_nodes import (
     InvertNode,
     RotateNode,
     SaturationNode,
+    SequenceCropNode,
     SuperKeyNode,
 )
 from .sequence_nodes import (
@@ -60,7 +61,6 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     GradientSequenceNode,
     TimeTrimNode,
     FrameTrimNode,
-    CropNode,
     FormatNode,
     BrightnessNode,
     SaturationNode,
@@ -73,6 +73,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     SuperKeyNode,
     RotateNode,
     AspectRatioNode,
+    SequenceCropNode,
     PingPongNode,
     SequenceAddNode,
     SequenceOverlayNode,

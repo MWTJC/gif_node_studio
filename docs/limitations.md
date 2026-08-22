@@ -25,11 +25,12 @@
    往返/预览/合成语义/颜色深度/序列处理/设置/导出并行/通道合并/右键菜单/空闲暂停等；
    详细清单与注意点见
    [验证方式](testing.md)。
-10. **可视化裁剪 overlay 为静态首帧**：`CropOverlayWidget` 显示的是输入清单的静态预览图
-    （视频/GIF 的首帧），红框作用于全部帧；对 GIF 动画预览可考虑在 overlay 上叠加
-    `GifPreviewPlayer` 播放（未实现）。overlay 交互区固定 200×200，图像等比适配
-    （可放大也可缩小，与其它预览「只缩小」约定不同，属裁剪交互的有意取舍，见
-    `CropOverlayWidget` 类注释）。
+10. **可视化裁剪 overlay 为静态首帧（1:1）**：`CropOverlayWidget` 显示的是上游输出
+    序列的首帧（或清单预览图），红框作用于全部帧；对 GIF 动画预览可考虑在 overlay
+    上叠加 `GifPreviewPlayer` 播放（未实现）。overlay 预览框默认 **1:1**（框 = 素材
+    物理像素 ÷ 当前 DPR，跟随图片，交互直面原始像素，与「图片1:1分辨率查看」一致——
+    超大素材会把预览框撑大）；`set_1to1(False)` 可退回旧「固定 200×200 等比适配
+    （可放大也可缩小）」交互区（见 `CropOverlayWidget` 类注释）。
 11. **GIF 预览解码后端固定为 Wand（P2，2026-08 生态调查建议）**：`GifPreviewPlayer`
     解码与格式化解包同源（Wand coalesce + `_wand_rgba_bytes`）；若未来想减少对
     ImageMagick 的依赖，可做**解码后端可插拔**（Wand/Pillow 二选一）。Pillow 逐帧

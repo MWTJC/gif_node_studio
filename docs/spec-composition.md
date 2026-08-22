@@ -1,6 +1,6 @@
 # 规格合成语义（重要修正）
 
-## 问题背景（已修复）
+## 问题背景（已修复；画面裁剪节点已改为序列级，见 ADR-0110）
 
 「视频输入 → 画面裁剪 → 画面裁剪 → 格式化」时：
 - 第二个裁剪的**预览**正确（基于第一个裁剪的预览图，数据级累积）；
@@ -12,7 +12,12 @@
 **凡在清单上携带归一化规格的变换节点，链式时必须与上游规格“合成”，而不是“替换”**，
 否则预览（数据级累积）与解码（对原始源应用单份规格）必然分叉。
 
-- `CropNode`：`effective = manifest.crop.compose(own)`，写入 `manifest.crop`；预览应用 `own`（叠加在已裁剪的预览图上），两者结果一致。
+- ~~`CropNode`（清单级，已删除）~~：`effective = manifest.crop.compose(own)`，写入
+  `manifest.crop`；预览应用 `own`（叠加在已裁剪的预览图上），两者结果一致。
+  **现状**：画面裁剪节点已改为序列级（`sequence_crop`，序列→序列，`backend.crop_sequence`
+  逐帧直接裁剪），不再写 `manifest.crop`——`manifest.crop` 与 `CropSpec.compose` 保留在
+  数据模型中，仅为旧存档携带的裁剪值在格式化解码时继续生效（无节点写入，恒为恒等
+  (0,0,1,1)）。
 - `TimeTrimNode` / `FrameTrimNode`：参数为「**slider 起点百分比** + **数值持续时长**」
   （时间截取=持续秒数 float，帧位截取=持续帧数 int，数值参数 `widget="spin"`（FloatParam/IntParam）生成纯数值框）；
   执行时 `start = 起点% × 源总时长/总帧数`、`end = start + 持续`；**全部规格叠加生效**。

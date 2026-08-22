@@ -23,10 +23,10 @@ class MainWindowPreviewMixin:
 
 
     def preview_path_for_node(self, node):
-        if node.KIND == "crop":
+        if node.KIND == "sequence_crop":
             # 可视化裁剪：面板 overlay 显示「未应用本节点裁剪」的源图
-            # （上游清单预览，不依赖本节点是否已运行），红框即本节点裁剪
-            # 范围；裁剪结果由面板的结果缩略图按当前参数实时裁剪源图生成。
+            # （上游输出序列首帧/清单预览，不依赖本节点是否已运行），红框即
+            # 本节点裁剪范围；裁剪结果由面板的结果缩略图按当前参数实时裁剪源图生成。
             source = self._crop_overlay_source(node)
             if source is not None:
                 return source
@@ -54,15 +54,19 @@ class MainWindowPreviewMixin:
 
 
     def _crop_overlay_source(self, node):
-        """裁剪节点可视化 overlay 的源图：上游输出清单携带的预览（未应用本节点裁剪）。
+        """裁剪节点可视化 overlay 的源图：上游输出（未应用本节点裁剪）。
 
-        链式裁剪时上游也是裁剪节点，其输出清单的 preview 已是「被上游裁过」的图，
-        与数据级链式预览语义一致（本节点的红框画在上游结果上）。
+        链式裁剪时上游也是裁剪节点，其输出序列首帧已是「被上游裁过」的图，
+        与链式语义一致（本节点的红框画在上游结果上）。上游输出可能是：
+        - 序列产物（``SequenceArtifact``）→ 取首帧（新序列级裁剪的常规上游）；
+        - 清单（``MediaManifest``）→ 取携带的预览图（旧存档/清单级上游兜底）。
         """
         for input_port in node.input_ports():
             for output_port in input_port.connected_ports():
                 upstream = output_port.node()
                 data = upstream.preview_output or upstream.output_data
+                if isinstance(data, SequenceArtifact) and data.frames:
+                    return Path(data.frames[0])
                 if isinstance(data, MediaManifest) and data.preview:
                     return Path(data.preview)
         return None

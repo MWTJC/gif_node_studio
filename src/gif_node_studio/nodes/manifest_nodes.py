@@ -5,8 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
-from ..core.domain import CropSpec, MediaKind, MediaManifest, compose_trim
-from ..core.options import CROP_ASPECT
+from ..core.domain import MediaKind, MediaManifest, compose_trim
 from ..media.media_info import source_frame_count, video_duration_seconds
 from .definitions import (
     ChoiceParam,
@@ -127,51 +126,6 @@ class FrameTrimNode(ManifestNode):
         if preview is not None:
             trimmed = replace(trimmed, preview=preview)
         return trimmed
-
-
-
-
-class CropNode(ManifestNode):
-    NODE_NAME = "画面裁剪"
-
-    def __init__(self):
-        super().__init__(
-            definition=NodeDefinition(
-                "crop", self.NODE_NAME, NodeCategory.PREFORMAT,
-                inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
-                outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
-                params=(
-                    ChoiceParam("aspect", "纵横比", options=CROP_ASPECT),
-                    FloatParam("left", "左 %", default=0.0, minimum=0, maximum=99),
-                    FloatParam("top", "上 %", default=0.0, minimum=0, maximum=99),
-                    FloatParam("right", "右 %", default=100.0, minimum=1, maximum=100),
-                    FloatParam("bottom", "下 %", default=100.0, minimum=1, maximum=100),
-                ),
-            ),
-            help=(
-                "输入格式化清单\n"
-                "鼠标拖动裁剪视频画面\n"
-                "纵横比下拉选择锁定裁剪框比例（自由/1:1/4:3/3:2/16:9/21:9/9:16），"
-                "锁定时拖动四条边与四角始终维持该比例\n"
-                "输出格式化清单。"
-            ),
-        )
-
-    def create_panel(self):
-        # 可视化裁剪面板：源图 + 红色裁剪线拖拽，替代左/上/右/下四个滑条。
-        return ParameterPanel(self.definition, crop_overlay=True)
-
-    @classmethod
-    def execute(cls, inputs, params, backend):
-        manifest = cls.manifest(inputs)
-        own = CropSpec(*(float(params[name]) / 100 for name in ("left", "top", "right", "bottom")))
-        # 与上游裁剪合成：预览按数据级链式累积，解码规格也必须累积，
-        # 否则链式裁剪时格式化解码只会应用最后一个裁剪节点。
-        effective = manifest.crop.compose(own)
-        # 默认处理前节点（如输入节点）给出的预览帧作为处理示意，
-        # 输出的清单携带处理后的预览图。
-        preview = backend.crop_preview(manifest, own)
-        return replace(manifest, crop=effective, preview=preview)
 
 
 

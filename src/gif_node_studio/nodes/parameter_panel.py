@@ -95,10 +95,15 @@ class ParameterPanel(QtWidgets.QWidget):
             form.addRow(parameter.label, widget)
         if crop_overlay:
             # 可视化裁剪面板：源图 + 红色裁剪线（可拖拽）+ 结果缩略图 + 数值只读。
+            # 预览框默认 1:1（素材物理像素 ÷ DPR，跟随图片，交互直面原始像素）；
+            # 传 preview_1to1=False 可退回旧「固定 200×200 等比适配」交互区。
             self.crop_overlay = CropOverlayWidget()
+            self.crop_overlay.set_1to1(self._preview_1to1)
             self.crop_overlay.values_changed.connect(self._on_crop_overlay_changed)
             self.crop_overlay.gesture_begin.connect(self.gesture_begin)
             self.crop_overlay.gesture_end.connect(self.gesture_end)
+            # 1:1 框跟随图片尺寸变化 → 面板几何变化 → 节点重排（与预览标签同约定）。
+            self.crop_overlay.geometry_changed.connect(self.geometry_changed.emit)
             # 纵横比下拉（choice 参数）变化 → 同步 overlay 锁定并重投影裁剪框。
             if self._aspect_param is not None:
                 widget = self.widgets.get(self._aspect_param)
@@ -496,13 +501,19 @@ class ParameterPanel(QtWidgets.QWidget):
         self.preview.clear_content()
 
     def refresh_preview_dpr(self, dpr: float) -> None:
-        """窗口跨屏/系统缩放变化后重建 1:1 预览：标签按显式 DPR 重算框尺寸并重绘。
+        """窗口跨屏/系统缩放变化后重建 1:1 预览：按显式 DPR 重算框尺寸并重绘。
 
         仅 1:1 面板需要（框 = 素材物理像素 ÷ 当前 DPR，跟随所在屏幕缩放）；
         固定 200×200 缩略图框不依赖 DPR，跳过。显式传窗口句柄的实时 DPR
-        （嵌入代理的标签 devicePixelRatioF 跨屏后实测不更新）。
+        （嵌入代理的标签 devicePixelRatioF 跨屏后实测不更新）。可视化裁剪
+        overlay 为 1:1 时同样重建（与预览标签同约定）。
         """
         if not self._preview_1to1:
+            return
+        if self._crop_overlay:
+            overlay = getattr(self, "crop_overlay", None)
+            if overlay is not None:
+                overlay.refresh_dpr(dpr)
             return
         preview = getattr(self, "preview", None)
         if preview is not None:

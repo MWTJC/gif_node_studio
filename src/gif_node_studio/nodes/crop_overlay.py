@@ -11,8 +11,14 @@ class CropOverlayWidget(QtWidgets.QWidget):
     """可视化裁剪控件：在源图上绘制四条红色裁剪线，支持鼠标拖动调整裁剪范围。
 
     - 坐标约定：内部状态为归一化值（0~1），与 ``CropSpec`` 一致；
-    - 显示：图像按等比适配到控件内（可放大也可缩小，居中），与其它节点
-      「只缩小」的预览约定不同——裁剪交互需要尽量大的可拖拽区域；
+    - 显示模式：
+      * ``1:1``（默认，``set_1to1(True)``）：预览框 = 素材物理像素 ÷ 当前
+        DPR（跟随图片，不缩放不裁剪），内容按设备像素 1:1 绘制（关平滑）——
+        与 ``CheckerPreviewLabel`` 的 1:1 终版语义一致（见预览 DPI ADR-0082），
+        裁剪交互直接面对原始像素；跨屏后由 MainWindow 按窗口实时 DPR 调
+        ``refresh_dpr(dpr)`` 重建框尺寸；
+      * 适配（``set_1to1(False)``）：图像等比适配到固定 200×200 控件内
+        （可放大也可缩小，居中），旧裁剪节点的交互约定；
     - 交互：拖动四条边/四个角调整裁剪区；在框内拖动整体平移；框外压暗即
       「被裁掉的部分」，结果由上层缩略图实时展示；
     - 纵横比锁定：``set_aspect_ratio()`` 传入宽/高比值（None = 自由）后，
@@ -21,14 +27,16 @@ class CropOverlayWidget(QtWidgets.QWidget):
       重投影到新比例；
     - 信号：拖拽期间实时发 ``values_changed``（归一化字典）；手势开始/结束
       发 ``gesture_begin`` / ``gesture_end``，供上层把整个手势折叠为一条
-      撤销记录（见 ``MainWindow._param_gesture_*``）。
+      撤销记录（见 ``MainWindow._param_gesture_*``）；预览框尺寸变化发
+      ``geometry_changed``（1:1 框跟随图片，节点据此重排）。
     """
 
     values_changed = QtCore.Signal(dict)
     gesture_begin = QtCore.Signal()
     gesture_end = QtCore.Signal()
+    geometry_changed = QtCore.Signal()
 
-    SIZE = 200  # 与 ParameterPanel.PREVIEW_SIZE 保持一致（裁剪节点专用交互区）
+    SIZE = 200  # 空载/适配模式固定边长（与 ParameterPanel.PREVIEW_SIZE 一致）
     EDGE_TOLERANCE = 6.0   # 命中边线的像素容差
     MIN_EDGE_PX = 2.0      # 裁剪区最小边长（屏幕像素），防止拖成空区
     HANDLE_SIZE = 7.0      # 四角手柄边长
@@ -45,6 +53,13 @@ class CropOverlayWidget(QtWidgets.QWidget):
         self._press_values: dict[str, float] | None = None
         self._aspect_ratio: float | None = None  # 锁定纵横比（宽/高）；None = 自由
         self._aspect_label: str | None = None    # 纵横比显示文本（如 "16:9"），None 时按数值生成
+        # 1:1 模式（默认）：预览框 = 素材物理像素 ÷ 当前 DPR，跟随图片；
+        # 适配模式：固定 200×200，图像等比适配（可放大可缩小）。
+        self._mode_1to1 = True
+        # 显式 DPR 覆盖（跨屏重建用）：None = 取控件自身 devicePixelRatioF；
+        # 窗口跨屏后该值可能不更新（实测），由 MainWindow 以窗口句柄实时
+        # DPR 显式设置（与 CheckerPreviewLabel 同约定）。粘性：设置后持续生效。
+        self._dpr_override: float | None = None
 
     # ------------------------------------------------------------------
     # 坐标映射（纯函数，便于无 Qt 事件测试）
@@ -115,7 +130,73 @@ class CropOverlayWidget(QtWidgets.QWidget):
         # 纵横比锁定时把当前框重投影，保证像素空间的裁剪比例不随源图尺寸漂移。
         if self._aspect_ratio is not None and self._pixmap is not None:
             self._values = self._project_to_aspect(self._values)
+        self._update_size()
         self.update()
+
+    # ------------------------------------------------------------------
+    # 1:1 模式与跨屏 DPR 重建（与 CheckerPreviewLabel 同约定，见预览 DPI ADR-0082）
+    # ------------------------------------------------------------------
+
+    def set_1to1(self, enabled: bool) -> None:
+        """切换显示模式：True = 1:1（框 = 素材物理像素 ÷ DPR，跟随图片）；
+        False = 适配（固定 200×200，图像等比适配）。"""
+        enabled = bool(enabled)
+        if enabled != self._mode_1to1:
+            self._mode_1to1 = enabled
+            self._update_size()
+            self.update()
+
+    def _current_dpr(self) -> float:
+        """当前生效 DPR：跨屏重建显式传入的窗口 DPR 优先，否则控件自身值。"""
+        if self._dpr_override is not None:
+            return self._dpr_override
+        return self.devicePixelRatioF()
+
+    def refresh_dpr(self, dpr: float) -> None:
+        """窗口跨屏/系统缩放变化后重建 1:1 预览：按显式 DPR 重算框尺寸并重绘。
+
+        显式传窗口句柄的实时 DPR——嵌入代理的控件 devicePixelRatioF 跨屏后
+        实测不更新，必须用外部实时值（与 CheckerPreviewLabel 同约定）。
+        """
+        self._dpr_override = float(dpr)
+        self._update_size()
+        self.update()
+
+    def _content_rect(self) -> QtCore.QRectF:
+        """内容绘制/坐标映射矩形（逻辑单位）：
+
+        - 1:1 模式：素材物理像素 ÷ 当前 DPR 的精确矩形（``(0, 0, w/dpr,
+          h/dpr)``），与绘制一致；控件尺寸为取整后的同一矩形，映射与绘制
+          不因取整错位；
+        - 适配模式：``fitted_rect``（等比适配、居中）。
+        """
+        if self._mode_1to1 and self._pixmap is not None:
+            dpr = self._current_dpr()
+            return QtCore.QRectF(
+                0.0, 0.0,
+                self._pixmap.width() / dpr,
+                self._pixmap.height() / dpr,
+            )
+        return self.fitted_rect(self.size(), self._image_size())
+
+    def _update_size(self) -> None:
+        """按当前模式/内容/DPR 重算固定尺寸；变化时发 geometry_changed。
+
+        1:1 = 素材物理像素 ÷ 当前 DPR（框跟随图片与所在屏幕缩放）；无内容
+        或适配模式维持固定 200×200。仅尺寸变化才 setFixedSize + 发信号
+        （避免节点重排风暴）。
+        """
+        if self._mode_1to1 and self._pixmap is not None:
+            dpr = self._current_dpr()
+            new_size = QtCore.QSize(
+                int(self._pixmap.width() / dpr + 0.5),
+                int(self._pixmap.height() / dpr + 0.5),
+            )
+            if new_size != self.size():
+                self.setFixedSize(new_size)
+                self.geometry_changed.emit()
+        elif self.size() != QtCore.QSize(self.SIZE, self.SIZE):
+            self.setFixedSize(self.SIZE, self.SIZE)
 
     # ------------------------------------------------------------------
     # 纵横比锁定
@@ -338,7 +419,7 @@ class CropOverlayWidget(QtWidgets.QWidget):
 
     def _min_span(self) -> tuple[float, float]:
         """归一化最小跨度（对应屏幕上约 2px，防拖成空区）。"""
-        fitted = self.fitted_rect(self.size(), self._image_size())
+        fitted = self._content_rect()
         min_w = self.MIN_EDGE_PX / fitted.width() if fitted.width() > 0 else 0.5
         min_h = self.MIN_EDGE_PX / fitted.height() if fitted.height() > 0 else 0.5
         return min(0.49, min_w), min(0.49, min_h)
@@ -361,7 +442,7 @@ class CropOverlayWidget(QtWidgets.QWidget):
         'move'（框内平移）；未命中返回 None。"""
         if not self.has_image():
             return None
-        fitted = self.fitted_rect(self.size(), self._image_size())
+        fitted = self._content_rect()
         if fitted.isEmpty():
             return None
         left_pt = self.normalized_to_widget(self._values["left"], self._values["top"], fitted)
@@ -436,7 +517,7 @@ class CropOverlayWidget(QtWidgets.QWidget):
 
     def _apply_gesture(self, pos: QtCore.QPointF) -> None:
         """按当前拖拽目标更新归一化值；变化时发 values_changed。"""
-        fitted = self.fitted_rect(self.size(), self._image_size())
+        fitted = self._content_rect()
         if fitted.isEmpty() or self._press_values is None or self._press_norm is None:
             return
         nx, ny = self.widget_to_normalized(pos, fitted)
@@ -467,7 +548,7 @@ class CropOverlayWidget(QtWidgets.QWidget):
             return
         self._active = active
         self._press_values = dict(self._values)
-        fitted = self.fitted_rect(self.size(), self._image_size())
+        fitted = self._content_rect()
         self._press_norm = self.widget_to_normalized(event.position(), fitted)
         self.gesture_begin.emit()
         event.accept()
@@ -501,15 +582,28 @@ class CropOverlayWidget(QtWidgets.QWidget):
         self.gesture_end.emit()
         event.accept()
 
+    def event(self, event) -> bool:
+        if event.type() == QtCore.QEvent.Type.DevicePixelRatioChange:
+            # 窗口跨屏/系统缩放变更：内容按新 DPR 重画（框尺寸由
+            # MainWindow 的 refresh_dpr 显式重建，与 CheckerPreviewLabel 同约定）。
+            self.update()
+        return super().event(event)
+
     def paintEvent(self, _event) -> None:
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         painter.fillRect(self.rect(), QtGui.QColor("#14161a"))
-        fitted = self.fitted_rect(self.size(), self._image_size())
+        fitted = self._content_rect()
         if not self.has_image() or fitted.isEmpty():
             painter.setPen(QtGui.QColor("#8a9099"))
             painter.drawText(self.rect(), QtCore.Qt.AlignmentFlag.AlignCenter, "无预览")
             return
+        # 1:1 模式关平滑（每个源像素恰好对应一个设备像素，与 100% 屏渲染
+        # 逐位相同）；适配模式保持平滑缩放。
+        painter.setRenderHint(
+            QtGui.QPainter.RenderHint.SmoothPixmapTransform,
+            not self._mode_1to1,
+        )
         painter.drawPixmap(fitted, self._pixmap, QtCore.QRectF(self._pixmap.rect()))
         left_pt = self.normalized_to_widget(self._values["left"], self._values["top"], fitted)
         right_pt = self.normalized_to_widget(self._values["right"], self._values["bottom"], fitted)

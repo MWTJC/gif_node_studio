@@ -11,7 +11,7 @@ from pathlib import Path
 import av
 from PIL import Image
 
-from ..core.domain import CropSpec, MediaKind, MediaManifest, SequenceArtifact
+from ..core.domain import MediaKind, MediaManifest, SequenceArtifact
 from .image_utils import (
     DEFAULT_SEQUENCE_FPS,
     PNG_CACHE_COMPRESS_LEVEL,
@@ -49,27 +49,6 @@ class MediaBackendFormatMixin:
         raise ValueError("无法提取视频首帧")
 
 
-
-    def crop_preview(self, manifest: MediaManifest, crop: CropSpec) -> str:
-        """Apply the crop to the manifest's preview frame and materialize it.
-
-        Uses the preview image carried by the manifest when present, otherwise
-        falls back to extracting the first frame from the sources.
-        """
-        source = manifest.preview or self.extract_first_frame(manifest)
-        with Image.open(source) as image:
-            rgba = image.convert("RGBA")
-            width, height = rgba.size
-            box = (
-                round(crop.left * width),
-                round(crop.top * height),
-                round(crop.right * width),
-                round(crop.bottom * height),
-            )
-            cropped = rgba.crop(box)
-            target = self._job_dir("crop_preview") / "preview.png"
-            cropped.save(target, "PNG")
-            return str(target)
 
     # ------------------------------------------------------------------
     # 截取起点帧预览（时间/帧位截取节点运行后，未格式化时显示）

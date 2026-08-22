@@ -8,20 +8,33 @@
   - `VIDEO` → PyAV 解码第一帧保存 PNG。
 - 预览图写入**该节点自己的缓存目录**（`backend.for_node(node_id)`）；清缓存后重跑即重建。
 
-## 裁剪节点：预览链式处理
+## 裁剪节点：序列级裁剪 + 1:1 可视化交互（ADR-0110）
 
-- `CropNode.execute` 调用 `backend.crop_preview(manifest, own)`：
-  以 `manifest.preview`（若无则回退 `extract_first_frame`）为源，按自身裁剪参数生成处理示意图，
-  并把结果写回 `manifest.preview`。因此「输入→裁剪→裁剪」时，第二个裁剪的预览基于第一个裁剪的预览（数据级累积）。
-- **可视化裁剪（2026-08）**：`CropNode.create_panel()` 返回 `ParameterPanel(..., crop_overlay=True)`，
-  预览区为 `CropOverlayWidget`（`nodes/crop_overlay.py`）——在源图上绘制四条红色裁剪线
-  （框外压暗即被裁部分，含三分构图辅助线与四角手柄），支持鼠标拖边/拖角/框内平移，
-  越界自动钳制（保证左<右、上<下，最小约 2px，杜绝非法 `CropSpec`）；
-  拖拽实时发 `values_changed`（归一化）→ 面板 `changed`（百分比）→ 参数/自动运行（限频 1/3s）；
-  面板「结果」缩略图（96×96）按当前参数**实时裁剪源图**（不依赖运行）。
-- overlay 的源图 = 上游清单预览（未应用本节点裁剪）：`ui.preview_path_for_node` 对
-  `kind=="crop"` 优先返回 `_crop_overlay_source`（上游输出清单的 `manifest.preview`，
-  链式语义一致：第二个裁剪的红框画在第一个裁剪的结果上）；无上游时回退自身输出预览。
+- 画面裁剪已从「清单级」（`crop`，清单→清单，只能在格式化解码前生效）改为
+  **「序列级」**（`sequence_crop`，序列→序列，一般处理）：`SequenceCropNode.execute`
+  调用 `backend.crop_sequence`，直接裁剪**已格式化**的图片序列，节点可放在处理链
+  任意位置（旋转/缩放/叠加等前后均可）。旧 kind `crop` 已删除，旧存档读取时该
+  节点被跳过并弹窗提示（ADR-0080 的 unknown_types 路径）。
+- **可视化裁剪（1:1）**：`SequenceCropNode.create_panel()` 返回
+  `ParameterPanel(..., crop_overlay=True, preview_1to1=True)`，预览区为
+  `CropOverlayWidget`（`nodes/crop_overlay.py`）——**1:1 模式**：预览框 =
+  素材物理像素 ÷ 当前 DPR（跟随图片，与 `CheckerPreviewLabel` 1:1 终版同语义，
+  见 ADR-0082），内容按设备像素 1:1 绘制（关平滑），裁剪交互直接面对原始像素；
+  `set_1to1(False)` 可退回旧「固定 200×200 等比适配」交互区。
+  在源图上绘制四条红色裁剪线（框外压暗即被裁部分，含三分构图辅助线与四角手柄），
+  支持鼠标拖边/拖角/框内平移，越界自动钳制（保证左<右、上<下，最小约 2px，
+  杜绝非法 `CropSpec`）；拖拽实时发 `values_changed`（归一化）→ 面板 `changed`
+  （百分比）→ 参数/自动运行（限频 1/3s）；面板「结果」缩略图（96×96）按当前
+  参数**实时裁剪源图**（不依赖运行）。
+- overlay 的源图 = 上游输出序列首帧（未应用本节点裁剪）：`ui.preview_path_for_node`
+  对 `kind=="sequence_crop"` 优先返回 `_crop_overlay_source`（上游
+  `SequenceArtifact.frames[0]`，链式语义一致：第二个裁剪的红框画在第一个裁剪的
+  结果上）；无上游时回退自身输出预览。
+- **1:1 框跟随图片 + 跨屏重建**：overlay 尺寸 = 素材物理像素 ÷ 当前 DPR，换图/
+  跨屏后 `_update_size` 发 `geometry_changed` → 面板 → 节点重排；窗口跨屏时
+  `MainWindow._refresh_all_preview_dpr` → `panel.refresh_preview_dpr(dpr)` →
+  `overlay.refresh_dpr(dpr)` 显式重建（嵌入代理的控件 `devicePixelRatioF` 跨屏后
+  实测不更新，必须用窗口实时 DPR）。
 - **拖拽撤销折叠**：`MainWindow._param_gesture_*` 用 `graph.begin_undo/end_undo` 把
   滑条/裁剪的整个拖拽手势折叠为**一条**撤销记录；宏在首次真实变化时才开启
   （保证宏内第一条 `PropertyChangedCmd` 记录手势前的值），空手势（按下未拖动）
