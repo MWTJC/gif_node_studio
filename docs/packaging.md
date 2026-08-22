@@ -1,7 +1,5 @@
 # 发行打包：需随程序携带的运行时（ImageMagick + gifsicle）
 
-> 原文档章节：`TECHNICAL.md` §13。
-
 ## ImageMagick 运行时（Wand 后端）
 
 Wand 通过 ctypes 绑定 MagickWand/MagickCore 动态库，因此**发行包必须包含 ImageMagick 运行时文件**（`magick.exe` CLI 不需要）。运行时目录唯一约定为 `app_root_dir()/runtime/imagemagick/`：打包后（Nuitka standalone / PyInstaller）`app_root_dir()` = exe 所在目录，即 exe 旁 `runtime/imagemagick/`；开发态 `app_root_dir()` 返回**包目录** `src/anime_gif_node_studio`（见 `core/paths.py`），项目根 `runtime/imagemagick/` 不会被探测（见下「运行时发现与回退」）。运行时由 `scripts/prepare_imagemagick_runtime.py` 生成（约 10 MB；源目录 = 脚本顶部 `SOURCE_DIR` 变量，可用环境变量 `IMAGEMAGICK_SOURCE_DIR` 覆盖），清单见下表：
@@ -28,7 +26,7 @@ web-safe remap、GIF 解码）。需要完整 coder 集合排障时，直接整�
 
 - `configure_imagemagick()` 探测来源**唯一**：`app_root_dir()/runtime/imagemagick/`（glob `CORE_RL_MagickWand*.dll`，判据与 `imagemagick._has_magick_library` 一致）。**不读任何环境变量**——MAGICK_HOME / PATH / 注册表都不参与本项目探测。
 - 命中时设置：`MAGICK_HOME`、`MAGICK_MODULE_PATH`（modules/）、把运行时目录前置到 `PATH`（VC 运行库与依赖 DLL 解析）；`MAGICK_CONFIGURE_PATH` **恒设置**（应用自带 `data/` 目录置于最前，含自定义 `thresholds.xml`）。
-- 未命中 → **静默回退** wand 的系统解析（`wand_available=True` 但 `home=None`）。wand 0.7.2 在 Windows 的解析顺序：① `MAGICK_HOME`（以此为根穷举 `CORE_RL_wand_*` / `CORE_RL_MagickWand_*` / `libMagickWand*` DLL）；② 仅当 ① 未设时读注册表 `HKLM\SOFTWARE\ImageMagick\Current` 的 `LibPath`（并追加到 PATH）；③ 无条件 `ctypes.util.find_library`（Windows 实现 = 纯遍历 PATH）。本机无注册表键、未设 `MAGICK_HOME` → 实际靠 PATH 命中 `<programs-dir>\ImageMagick-7.1.2-Q16-HDRI`。
+- 未命中 → **静默回退** wand 的系统解析（`wand_available=True` 但 `home=None`）。wand 0.7.2 在 Windows 的解析顺序：① `MAGICK_HOME`（以此为根穷举 `CORE_RL_wand_*` / `CORE_RL_MagickWand_*` / `libMagickWand*` DLL）；② 仅当 ① 未设时读注册表 `HKLM\SOFTWARE\ImageMagick\Current` 的 `LibPath`（并追加到 PATH）；③ 无条件 `ctypes.util.find_library`（Windows 实现 = 纯遍历 PATH）。
 - ⚠ 开发态 `app_root_dir()` = 包目录（不是项目根）→ 运行时目录解析为 `src/anime_gif_node_studio/runtime/imagemagick/`；`scripts/prepare_imagemagick_runtime.py` 默认即写入该处，Nuitka 打包经 `__main__.py` 的 `--include-data-dir={MAIN_DIRECTORY}/runtime/` 随包携带（exe 旁即为运行时目录）。判断 app 实际用了哪个 IM，以「关于」页 `ImageMagickRuntime.library_path` 为准（`GetModuleFileNameW` 反查实际加载的 DLL）。
 - wand 加载器相关变量：只认 `MAGICK_HOME` 与 `WAND_MAGICK_LIBRARY_SUFFIX`；`WAND_MAGICK_LIBRARY_PATH` 为无效变量。⚠ **删/错设 `MAGICK_HOME` 模拟不了后端缺失**——wand 仍会回退 find_library 沿 PATH 加载成功；要模拟缺失须把 ImageMagick 目录从 PATH 剔除（新进程、`import wand` 之前）。
 
@@ -91,8 +89,7 @@ uv run nuitka .\src\anime_gif_node_studio
    `.pyd`，它们在**运行时**才 `import av.utils` 等 cimport 伙伴模块（如 av/stream.pyd 解析
    cimport 符号），而这些模块没有任何静态导入者 → Nuitka 不注册 → 启动报
    `ModuleNotFoundError: No module named 'av.utils'`。shim 把 17 个运行时模块显式静态导入
-   （集合由差分 `import av` 后 `sys.modules` 与包内静态导入语句算出，脚本见
-   `<workspace>\nuitka-qt-repro\av_dynamic.py`）。**不能用 `--include-package=av` 替代**：
+   （集合由差分 `import av` 后 `sys.modules` 与包内静态导入语句算出）。**不能用 `--include-package=av` 替代**：
    它会重复包含已静态导入的 `av.codec.context`，在 Nuitka 4.1.3 触发
    `AssertionError: av.codec.context`（ModuleNodes.py avoid_duplicates，Nuitka 自身的 bug）。
    升级 PyAV 后若出现新的 `No module named 'av.xxx'`，重跑差分脚本扩充 shim 即可。

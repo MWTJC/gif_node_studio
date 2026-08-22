@@ -1,7 +1,5 @@
 # 项目概览
 
-> 原文档章节：`TECHNICAL.md` §1。
-
 - 用途：面向动漫/视频片段的节点式 GIF 制作器。
 - 技术栈：PySide6 + NodeGraphQt 0.6.44 + PyAV + Pillow + Wand（ImageMagick 动态库，不再依赖 `magick.exe` CLI）。
 - 中间帧始终为 RGBA PNG；GIF 只在最终导出时量化（避免把 GIF 当中间格式导致反复量化与透明度损失）。
@@ -21,6 +19,7 @@
     - `palettes.py` — 调色板/阈值图/系统色板辅助（`ORDERED_DITHER_MAPS` / `POSTERIZE_LEVELS` / `system_palette_blob` 等）。
     - `image_utils.py` — wand/PIL 像素与字节转换、缓存 PNG 压缩常量（`PNG_EXPORT_WORKERS` / `_wand_rgba_bytes` 等）。
     - `imagemagick.py` — ImageMagick 运行时探测与环境变量注入（仅 Wand：定位 DLL 目录并验证可用性，不派生 CLI）。
+    - `gifsicle.py` — gifsicle 运行时探测与 CLI 参数构造（GIF 优化后端）。
     - `media_info.py` — 输出元数据描述（GIF 探测、视频探测、格式化显示）；截取换算用探测（`video_duration_seconds` / `source_frame_count`）。
     - `sequence.py` — 文件名连续数字序列发现。
   - `nodes/` — 节点类（nodeclass，2026-08 拆分，见关键 ADR-0082）：
@@ -31,7 +30,7 @@
     - `preview_widgets.py` — `GifPreviewPlayer` GIF 逐帧播放器 + `CheckerPreviewLabel` 棋盘格透明预览。
     - `parameter_panel.py` — `ParameterPanel` 节点参数面板。
     - `input_nodes.py` / `manifest_nodes.py` / `sequence_nodes.py` / `process_nodes.py` / `channel_nodes.py` / `export_nodes.py` / `analysis_nodes.py` — 按类别分组的全部具体节点类。
-    - `registry.py` — **唯一注册表 `NODE_CLASSES`**（40 类）+ 派生目录函数（`node_definitions` / `node_class_by_kind` / `node_help_by_kind` / `definition_by_kind`）。
+    - `registry.py` — **唯一注册表 `NODE_CLASSES`**（41 类）+ 派生目录函数（`node_definitions` / `node_class_by_kind` / `node_help_by_kind` / `definition_by_kind`）。
     - `backdrop.py` — 项目版背景框（`EditableBackdropNode`，见关键 ADR-0067）。
   - `runner/` — 执行编排：
     - `async_worker.py` — 异步执行 worker（`AsyncExecutionWorker`，QtAsyncio 运行中循环编排 + 守护线程池执行重活 + 单步看门狗超时恢复），并在每个节点执行处写 loguru 日志（开始/完成/失败，含 kind 与参数）。

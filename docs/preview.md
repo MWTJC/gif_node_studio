@@ -1,7 +1,5 @@
 # 预览机制（清单携带预览图）
 
-> 原文档章节：`TECHNICAL.md` §5。
-
 ## 输入节点：默认首帧预览
 
 - `InputNode.execute` 调用 `backend.extract_first_frame(manifest)` 并把结果写入 `manifest.preview`：

@@ -1,6 +1,6 @@
 # 数据模型
 
-> 原文档章节：`TECHNICAL.md` §4。领域模型集中在 `core/domain.py`，均为不可变描述符。
+> 领域模型集中在 `core/domain.py`，均为不可变描述符。
 
 ## `MediaManifest`（不可变 dataclass）
 

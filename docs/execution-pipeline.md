@@ -1,7 +1,5 @@
 # 执行链路
 
-> 原文档章节：`TECHNICAL.md` §9。
-
 1. UI 线程构建**纯执行计划**：`(node_id, 具体类, params, upstream 引用)`（`ui/main_window_execution.py` 的 `_execution_plan`）。
 2. `AsyncExecutionWorker.submit_steps` 编排协程（GUI 线程，QtAsyncio 运行中循环）把重活经守护线程池按序执行 `具体类.execute(inputs, params, backend.for_node(node_id))`；执行期间 `backend` 通过注入的 `progress_callback` 把 `(fraction, label)` 经 `progress` 信号上报 UI。
 3. 每步发出 `step_started` / `step_succeeded`，UI 线程立即应用产物、`show_preview`、`set_sequence_frames`、状态与耗时；节点库底部共用进度条由 `progress` 信号驱动（fraction 为 `None` 时进度条走忙动画、文本进独立标签——QProgressBar 忙模式下 `text()` 恒空，label 无法经 format 显示，见关键 ADR-0057）。

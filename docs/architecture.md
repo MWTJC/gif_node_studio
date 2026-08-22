@@ -1,7 +1,5 @@
 # 架构分层
 
-> 原文档章节：`TECHNICAL.md` §2。
-
 | 层 | 模块 | 职责 |
 |---|---|---|
 | 入口/引导 | 包根 `__init__.py` / `__main__.py` / `app.py` / `_nuitka_av_shim.py` | 进程入口、Nuitka 打包、应用引导（`--test` 自检） |

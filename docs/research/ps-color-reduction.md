@@ -6,7 +6,7 @@
 > 最后更新：2026-08-09。
 > 相关决策：关键 ADR-0038 /
 > 关键 ADR-0039。
-> 另见独立黑盒差分研究：`<workspace>\ps-color-reduction-research\REPORT.md`
+> 另见独立黑盒差分研究：`ps-color-reduction-research` 独立仓库的 `REPORT.md`
 > （三轮实验，含 libimagequant/kmeans 结论，见文末 §4 第 7–8 条）。
 
 ---
@@ -161,7 +161,7 @@ PS 中「减低颜色深度算法 + 颜色数」决定**调色板内容**，仿�
 6. 精确复刻 PS 需要 Adobe 私有算法逆向（黑盒差分 + 大量样本拟合），超出
    当前产品范围。
 7. **libimagequant/pngquant 已黑盒排除（2026-08 独立研究，非本文档实验）**：
-   三轮黑盒差分（脚本+报告在 `<workspace>\ps-color-reduction-research\`，
+   三轮黑盒差分（脚本+报告在 `ps-color-reduction-research` 独立仓库，
    不在仓库）实测 libimagequant（`pip install imagequant`，cffi 绑定）：
    4 色家族命中 0–2/4、64 色 10–12/64（中位 ΔE 39–51）——它优化的是感知质量
    （方差选盒 / 噪声区降权 / Voronoi 精化），选色逻辑与 PS 的频次语义系统性
@@ -186,7 +186,7 @@ PS 中「减低颜色深度算法 + 颜色数」决定**调色板内容**，仿�
 - **黑盒逆向 PS**：固定输入样本集（渐变/照片/插画 × 2..256 色 × 四算法 ×
   四仿色），解析 PS 输出的 GIF 颜色表，差分拟合选色权重（需人工采集大量
   PS 输出）。
-- **黑盒差分扩展（已推进，2026-08）**：`<workspace>\ps-color-reduction-research\`
+- **黑盒差分扩展（已推进，2026-08）**：`ps-color-reduction-research` 独立仓库
   的三轮实验已给出家族级对齐结论（§4 第 7–8 条）：排除 libimagequant，锁定
   kmeans 家族；下一步可按 REPORT.md §5.2 落地「adaptive→IM `-kmeans` /
   perceptual→Lab kmeans」并复测 PS 家族命中率。

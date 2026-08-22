@@ -1,6 +1,6 @@
 # 节点体系约定
 
-> 原文档章节：`TECHNICAL.md` §3。用户强制约定，与 GnssUAVApp `TestModuleLib` 一致。
+> 用户强制约定，与 GnssUAVApp `TestModuleLib` 一致。
 
 ## 构造注入声明（`TestModule` / `GBT43504_2023.py` 模式）
 

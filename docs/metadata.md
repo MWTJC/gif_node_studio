@@ -1,7 +1,5 @@
 # 元数据展示规则（`media/media_info.py` 的 `describe_output`）
 
-> 原文档章节：`TECHNICAL.md` §8。
-
 - `MediaManifest`：`媒体类型`、`源文件数`；
   源探测按后缀分派：
   - `.gif` → `probe_gif`（帧数、总时长、帧时间、循环、**颜色板颜色数**等）：优先走 `_gif_parse` 轻量解析器

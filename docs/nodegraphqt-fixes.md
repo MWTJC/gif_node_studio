@@ -1,7 +1,5 @@
 # NodeGraphQt 显示层修复（`StudioNodeItem`）
 
-> 原文档章节：`TECHNICAL.md` §7。
-
 两处 0.6.44 默认布局缺陷，通过**继承**修复：`BaseNode.__init__(qgraphics_item=...)` 是官方扩展点，
 `StudioNode.__init__` 传入 `StudioNodeItem(NodeItem)` 子类，无需 monkeypatch。
 
