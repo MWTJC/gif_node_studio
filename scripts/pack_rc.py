@@ -13,8 +13,8 @@ def find_ui_paths():
     ]
 
     possible_dest_paths = [
-        current_dir / "src" / "anime_gif_node_studio",
-        current_dir.parent / "src" / "anime_gif_node_studio",
+        current_dir / "src" / "gif_node_studio",
+        current_dir.parent / "src" / "gif_node_studio",
     ]
 
     # 查找包含.ui或.qrc文件的源目录
