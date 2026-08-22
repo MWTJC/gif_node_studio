@@ -74,3 +74,8 @@ def node_presets_dir() -> Path:
     对程序而言，虽然可由用户增删，但从定义而言，这算程序附带资源文件，程序仅从其中读取预设，不需要可写
     """
     return app_root_dir() / "node_presets"
+
+def im_data_dir() -> Path:
+    """im的自定义图样与固定调色板位置
+    """
+    return app_root_dir() / "data"

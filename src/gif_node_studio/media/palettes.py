@@ -8,10 +8,10 @@
 from __future__ import annotations
 
 import io
-from pathlib import Path
 from typing import Callable
-
+from core.paths import im_data_dir
 from PIL import Image
+
 
 # ImageMagick 官方 thresholds.xml 中的全部有序仿色阈值图（IM 6.9 / 7.0 / 7.1 实测一致；
 # 应用自带的 data/thresholds.xml 另有自定义映射，见 ordered_dither_map_names）。
@@ -34,7 +34,7 @@ def custom_threshold_maps() -> tuple[str, ...]:
     if _custom_maps_cache is None:
         import xml.etree.ElementTree as ElementTree
 
-        path = Path(__file__).resolve().parent.parent / "data" / "thresholds.xml"
+        path = im_data_dir() / "thresholds.xml"
         try:
             tree = ElementTree.parse(path)
             _custom_maps_cache = tuple(
@@ -114,7 +114,7 @@ def macos_palette_colors() -> tuple[tuple[int, int, int], ...]:
     return tuple(web + grads)
 
 
-_SYSTEM_PALETTE_DIR = Path(__file__).resolve().parent.parent / "data" / "palettes"
+_SYSTEM_PALETTE_DIR = im_data_dir() / "palettes"
 _SYSTEM_PALETTE_TABLES: dict[str, Callable[[], tuple[tuple[int, int, int], ...]]] = {
     "windows": windows_palette_colors,
     "macos": macos_palette_colors,
