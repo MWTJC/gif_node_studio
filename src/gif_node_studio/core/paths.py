@@ -70,12 +70,7 @@ def user_data_dir() -> Path:
 
 
 def node_presets_dir() -> Path:
-    """项目预设目录：可写用户数据 ``node_presets/``（存放 ``*.json`` 节点方案预设）。
-
-    与 settings.ini / logs / cache 同一基准（见 :func:`user_data_dir`，决策
-    ADR-0084）：开发态 = 包目录 ``node_presets/``；打包态 =
-    ``%LOCALAPPDATA%\\Ghooost\\GIF Node Studio\\node_presets/``。预设文件即
-    ``save_session_clean`` 落盘的 NodeGraphQt session JSON；菜单栏「导入预设」
-    子菜单列出本目录全部 ``*.json``，点击逐个增量导入（见 ADR-0094）。
+    """项目预设目录： ``node_presets/``（存放 ``*.json`` 节点方案预设）。
+    对程序而言，虽然可由用户增删，但从定义而言，这算程序附带资源文件，程序仅从其中读取预设，不需要可写
     """
-    return user_data_dir() / "node_presets"
+    return app_root_dir() / "node_presets"
