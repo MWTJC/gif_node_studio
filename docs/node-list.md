@@ -1,6 +1,6 @@
-# 节点清单（43 个，`NODE_CLASSES` 顺序）
+# 节点清单（46 个，`NODE_CLASSES` 顺序）
 
-> 节点库除下列 43 个节点外，另有「背景」分组的**背景框**按钮（NodeGraphQt
+> 节点库除下列 46 个节点外，另有「背景」分组的**背景框**按钮（NodeGraphQt
 > `BackdropNode`，`kind="backdrop"`）——它不是 StudioNode，不进 `NODE_CLASSES`，
 > 无端口/参数/执行，仅作画布分组框。
 
@@ -34,6 +34,7 @@
 | `length_align` | `LengthAlignNode` | 序列处理 | 序列B(待处理)/序列A(基准)→序列B | 序列长度统一：按 A 长度统一 B（B 短于 A 时按方式延长：循环复制按周期重复 [abc]→[abcab]，均匀采样重复帧均匀分布 [abcd]→[aabbccdd]、非整数倍如→[abbcdd]；B 长于 A 时截取前 len(A) 帧）；分辨率不变；供通道合并前对齐各通道长度；帧滑条预览 |
 | `ico_compose` | `IconComposeNode` | 输出 | 序列1..序列6→序列+清单 | ico合成（输出类，含「导出…」按钮）：把若干单帧序列合成为多尺寸图标序列；每个输入序列必须为单帧（长度 ≠ 1 报清晰中文错误）；「自动分级」勾选（默认）取分辨率最高的输入，按常见 icon 分辨率阶梯（16/24/32/48/64/128/256/512/1024）逐级缩小（只缩小不放大，最小保证 16×16，源小于 16×16 报错；非方形源按「适合」等比缩放居中贴方形透明画布不拉伸）；不勾选按端口顺序原样输出各输入单帧（手动提供各尺寸）；输出序列每帧=一个尺寸等级（升序）；运行写缓存 preview.ico（<256 用 32bpp BMP DIB、≥256 用 PNG 的 Vista 式容器），「导出…」弹框保存（默认 output.ico）；帧滑条预览；另输出「格式化清单」端口（各分辨率帧），供 ico分辨率查看 使用 |
 | `gif_export` | `GifExportNode` | 输出 | 序列→序列+清单 | 帧速/尺寸%（按输入**原样合成**：不做帧优化/透明优化，帧间未变化区域全幅存储；颜色数/仿色由上游「颜色量化」节点控制）；「透明预览」勾选（纯显示，绿幕/品红/棋盘格背景，便于观察透明通道）；运行写缓存 preview.gif，「导出…」弹框保存（默认 output.gif）；预览框 1:1（与图片1:1分辨率查看一致，按 GIF 原始尺寸显示）；另输出「格式化清单」端口（生成的 gif 文件），供 gif优化分析 节点查看存储情况 |
+| `gif_export_ffmpeg` | `GifExportFfmpegNode` | 输出 | 序列→序列+清单 | GIF 合成(FFmpeg)：PyAV 进程内 palettegen/paletteuse 业界事实标准管线（零新依赖，ADR-0124）——palettegen 对整段序列生成**共享调色板**（与「颜色量化」MagickQuantizeImages 语义一致防帧间闪烁）+ paletteuse 映射（仿色）+ gif 编码器；颜色数（max_colors 2–256）/调色板统计（整段 full 默认/帧间差异 diff/单帧 single）/仿色（Floyd-Steinberg 默认/none/Atkinson/Sierra2-4A/Bayer 有序/Heckbert，Bayer 粒度 0–5 仅 Bayer 生效）/帧优化（默认开 = diff_mode=rectangle，**编码时直接只存变化区域**，gifsicle -O2 级无需后处理，开启后未变化区域以透明索引存储，可用 gif优化分析 存储帧视图目检）；⚠️ FS 系误差扩散对相同帧输出不同图案（录屏冻结建议配「帧差静止保持」+无仿色或 Bayer）；透明输入按 GIF 1-bit 语义保留（半透明二值化）；「透明预览」纯显示；运行写缓存 preview.gif，「导出…」弹框保存（默认 output.gif）；预览框 1:1；另输出「格式化清单」端口 |
 | `gif_optimize` | `GifOptimizeNode` | 输出 | 清单→清单 | GIF 优化节点（gifsicle 后处理）：对 GIF 合成输出的 GIF 文件做**文件级优化**——优化级别（-O1 只存变化区域/-O2 另做透明优化/-O3 多策略择优，默认）+ 有损度（--lossy 0–200，0=关闭，数值越大体积越小伪影越明显）+ GIF 级降色（--colors+--color-method：diversity 严格子集/blend-diversity 混合/median-cut 中位切割，配合仿色 --dither：Floyd-Steinberg/Atkinson/ro64/o3/o4/o8/有序，与固定色板 --use-colormap：web 216 色/灰度/黑白/自定义文本色板或 GIF 色表）+ 兼容模式（--careful）；不保证缩小（罕见变大），--lossy/--colors 不可逆重复优化累积伪影；运行写缓存 preview.gif（优化后），「导出…」弹框保存；预览框 1:1；输出「格式化清单」端口（优化后的 gif），供 gif优化分析 目检优化效果（存储帧视图） |
 | `dither` | `DitherNode` | 一般处理 | 序列→序列 | ⚠️ **已过时**：新工作流请用「颜色量化」节点。颜色深度节点（PS「存储为 Web 所用格式」式）——降低颜色深度算法（可感知(自适应)/随样性(感知)/受限(Web)/灰度/黑白/Windows/Mac OS）+ 仿色算法（扩散/无仿色/图案/杂色）+ 颜色数 + 图案阈值图/均匀色阶；互斥控件置灰（颜色数仅可感知/随样性/灰度可用，阈值图/均匀色阶仅图案时可用）；黑白输出只有纯黑/纯白；Windows/Mac OS 走 data/palettes/ 系统色板 PNG（可替换）；帧滑条预览。 | 
 | `color_quantize` | `ColorQuantizeNode` | 一般处理 | 序列→序列 | 颜色量化节点（IM 原生）：量化色彩空间（-quantize：sRGB/RGB/灰度/透明(含Alpha)/Lab/Luv/LCH/HCL/YCbCr/HSB/HSV/HSL/HWB/CMYK/XYZ/Log）+ 颜色数（-colors 2–256，整条序列共享调色板）+ 树深度（-treedepth 0=自动）+ 仿色（-dither：扩散(Floyd-Steinberg)/Riemersma/无仿色）+ 有序仿色（-ordered-dither：阈值图+均匀色阶，勾选后仿色置灰）+ 海报化色阶（-posterize 每通道均匀色阶，0=关闭）；灰度空间=先转灰度再量化（等价 -colorspace gray -colors N）；透明空间=Alpha 纳入量化（GIF 1-bit 透明语义），其余空间保留原 Alpha 精确不变；帧滑条预览 |
@@ -45,6 +46,8 @@
 | `alpha_split` | `AlphaSplitNode` | 通道处理 | 序列→透明度通道序列 | A通道提取：提取 alpha 通道为灰度序列（灰度值=原 alpha，与 RGBA 分离的透明度通道语义一致），但只物化 1 份缓存（RGBA 分离会同时物化红/绿/蓝/透明度 4 份）；帧滑条预览 |
 | `alpha_merge` | `AlphaMergeNode` | 通道处理 | RGB序列/透明度通道→序列 | A通道合并（与 A通道提取 互逆）：RGB 序列保留彩色通道 + 透明度通道灰度值合成 RGBA；透明度通道长度自动对齐（短延长/长截取）、未连接按不透明处理；帧尺寸不一致报清晰中文错误；帧滑条预览 |
 | `png_export` | `PngExportNode` | 输出 | 序列→ | 运行写缓存 preview_frames/；「导出…」弹框保存（默认前缀 sequence_，命名 sequence_0001.png…） |
+| `webp_export` | `WebpExportNode` | 输出 | 序列→序列 | WebP 动画导出（Pillow 内建，零新依赖，ADR-0125）：RGBA 透明保留、体积通常远小于 GIF；质量 0–100/无损编码勾选；⚠️ 序列含透明时自动无损（Pillow WebP 动画有损路径丢 alpha，Pillow #8101 同类）；运行写缓存 preview.webp，「导出…」弹框保存（默认 output.webp）；预览首帧 1:1；输出「序列图片」透传端口 |
+| `apng_export` | `ApngExportNode` | 输出 | 序列→序列 | APNG 导出（Pillow 内建，零新依赖，ADR-0125）：无损格式（PNG 帧 + acTL 动画块）alpha 全保留；运行写缓存 preview.apng，「导出…」弹框保存（默认 output.apng）；预览首帧 1:1；输出「序列图片」透传端口 |
 | `palette_view` | `PaletteViewNode` | 分析 | 清单/序列→（无输出） | gif调色板查看：GIF 读颜色表条目（与元数据一致）、序列统计像素；>256 色报错不支持；禁视频 |
 | `res1to1_view` | `ResolutionViewNode` | 分析 | 清单/序列→（无输出） | 图片1:1分辨率查看：完全按素材原始尺寸显示（不缩放不裁剪）；序列可滑条逐帧查看，GIF 直接播放动画（透明 GIF 走自定义播放器），框 = 素材像素尺寸；「透明背景」勾选后预览框改用绿幕/品红色或 PS 式棋盘格（设置中可选，默认绿幕）便于观察透明通道 |
 | `gif_analysis_view` | `GifAnalysisNode` | 分析 | 清单→（无输出） | gif优化分析：特殊解码——按文件**实际存储**结构逐帧 1:1 查看（滑条逐帧），直观呈现帧优化（局部帧仅存变化区域，按偏移贴回画布、未存区域透明）与透明优化（帧间未变化像素置透明）的真实形态；「解码方式」下拉：存储帧（默认，按文件实际存储）/ 合成帧（coalesce 完整帧，与普通播放器一致，供对照）；「透明背景」纯显示勾选；元数据含帧优化/透明优化统计与逐帧明细（截断 40 帧）；透明统计按帧自身存储数据计算 |

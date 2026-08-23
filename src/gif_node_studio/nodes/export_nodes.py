@@ -5,7 +5,14 @@ from __future__ import annotations
 from typing import Any
 
 from ..core.domain import MediaKind, MediaManifest, MultiOutput
-from ..core.options import GIFSICLE_COLORMAP, GIFSICLE_COLOR_METHOD, GIFSICLE_DITHER, GIFSICLE_OPTIMIZE
+from ..core.options import (
+    FFMPEG_DITHER,
+    FFMPEG_STATS_MODE,
+    GIFSICLE_COLORMAP,
+    GIFSICLE_COLOR_METHOD,
+    GIFSICLE_DITHER,
+    GIFSICLE_OPTIMIZE,
+)
 from ..media.backend import _remove_path
 from ..media.media_info import format_bytes
 from .definitions import (
@@ -144,6 +151,94 @@ class GifExportNode(SequenceNode):
 
 
 
+class GifExportFfmpegNode(SequenceNode):
+    """GIF 合成(FFmpeg)：PyAV 进程内 palettegen/paletteuse 管线（见[关键 ADR-0124]）。
+
+    与「GIF 合成」（wand 原样合成）平行：FFmpeg 业界事实标准管线——
+    palettegen 对整段序列生成共享调色板（与 wand 共享调色板哲学一致）→
+    paletteuse 映射（含仿色）→ gif 编码器；「帧优化」勾选时编码器直接
+    产出局部帧（gifsicle -O2 级，无需 gifsicle 后处理）。
+    """
+
+    NODE_NAME = "GIF 合成(FFmpeg)"
+
+    # 导出终端节点的框架契约（与 GIF 合成/GIF 优化节点一致）：
+    # ui.py 按 EXPORT_KIND="gif" 分派导出，固定缓存 preview.gif。
+    EXPORT_KIND = "gif"
+    CACHE_FILENAME = "preview.gif"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "gif_export_ffmpeg", self.NODE_NAME, NodeCategory.OUTPUT,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(
+                    PortDefinition("序列图片", PortType.SEQUENCE),
+                    PortDefinition("格式化清单", PortType.MANIFEST),
+                ),
+                params=(
+                    FloatParam("fps", "帧速", default=12.0, minimum=0.1, maximum=100),
+                    IntParam("size_percent", "尺寸 %", default=100, minimum=1, maximum=100),
+                    IntParam("max_colors", "颜色数", default=256, minimum=2, maximum=256),
+                    ChoiceParam("stats_mode", "调色板统计", options=FFMPEG_STATS_MODE),
+                    ChoiceParam("dither", "仿色", options=FFMPEG_DITHER),
+                    IntParam("bayer_scale", "Bayer 粒度", default=5, minimum=0, maximum=5,
+                             enabled_when=("dither", ("Bayer(有序)",))),
+                    BoolParam("diff_mode", "帧优化(diff_mode=rectangle)", default=True),
+                    # 纯显示选项（与「GIF 合成」节点一致）：勾选后预览框改用
+                    # 绿幕/品红色，便于观察透明通道，不触发运行。
+                    BoolParam("transparent_preview", "透明预览", default=False),
+                ),
+            ),
+            help=(
+                "输入图片序列\n"
+                "用 FFmpeg 业界事实标准管线合成 gif（PyAV 进程内，零新依赖）：\n"
+                "palettegen 对整段序列生成**共享调色板**（与「颜色量化」节点\n"
+                "的 MagickQuantizeImages 共享调色板语义一致，防帧间闪烁）→\n"
+                "paletteuse 按调色板映射（含仿色）；\n"
+                "颜色数=palettegen max_colors 2–256；调色板统计=整段统计(full,默认)/\n"
+                "帧间差异(diff)/单帧(single)；仿色=Floyd-Steinberg(默认)/无/none/\n"
+                "Atkinson/Sierra2-4A/Bayer(有序，确定性，录屏冻结推荐)/Heckbert；\n"
+                "Bayer 粒度=0–5（仅 Bayer 生效）；\n"
+                "帧优化=diff_mode=rectangle，编码时直接只存变化区域\n"
+                "（gifsicle -O2 级，无需后处理；开启后帧间未变化区域以透明索引\n"
+                "存储，可用 gif优化分析 的存储帧视图目检）；\n"
+                "⚠️ Floyd-Steinberg/Atkinson/Sierra2-4A 为误差扩散仿色，对相同\n"
+                "帧也输出不同图案（录屏冻结工作流建议配合「帧差静止保持」+无仿色）；\n"
+                "透明输入按 GIF 1-bit 透明语义保留（半透明像素二值化）；\n"
+                "可导出到本地文件；\n"
+                "另输出格式化清单（生成的 gif），供 gif优化分析 节点查看存储情况"
+            ),
+        )
+
+    def create_panel(self):
+        # 与「GIF 合成」节点一致：预览框按 GIF 原始像素 1:1 显示；
+        # 「透明预览」接为纯显示选项。
+        return ParameterPanel(
+            self.definition,
+            export_enabled=True,
+            preview_1to1=True,
+            preview_bg_param="transparent_preview",
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        artifact = cls.sequence(inputs)
+        path = backend.export_gif_ffmpeg(
+            artifact, backend.workspace / cls.CACHE_FILENAME,
+            fps=float(params["fps"]),
+            width_percent=int(params["size_percent"]),
+            max_colors=int(params["max_colors"]),
+            stats_mode=FFMPEG_STATS_MODE.key_of(params["stats_mode"]),
+            dither=FFMPEG_DITHER.key_of(params["dither"]),
+            bayer_scale=int(params["bayer_scale"]),
+            diff_mode=bool(params["diff_mode"]),
+        )
+        manifest = MediaManifest(MediaKind.ANIMATED_IMAGE, (str(path),))
+        return MultiOutput({"序列图片": artifact, "格式化清单": manifest})
+
+
+
 class GifOptimizeNode(StudioNode):
     """GIF 优化节点：gifsicle 后处理（GIF 文件级优化，见[关键 ADR-0078]）。
 
@@ -271,3 +366,134 @@ class PngExportNode(SequenceNode):
         cache_dir = backend.workspace / cls.CACHE_FILENAME
         _remove_path(cache_dir)
         return backend.export_pngs(cls.sequence(inputs), cache_dir)
+
+
+
+class WebpExportNode(SequenceNode):
+    """WebP 动画导出：Pillow 内建动画 WebP 写入（零新依赖，见[关键 ADR-0125]）。
+
+    RGBA 逐帧无损保留 alpha；WebP 动画体积通常远小于 GIF。输出为
+    「序列图片」透传端口（供继续处理/预览），固定缓存 preview.webp。
+    """
+
+    NODE_NAME = "WebP 动画导出"
+
+    # 导出终端节点的框架契约（与其它输出节点一致）：
+    # ui.py 按 EXPORT_KIND="webp" 分派导出，固定缓存 preview.webp。
+    EXPORT_KIND = "webp"
+    CACHE_FILENAME = "preview.webp"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "webp_export", self.NODE_NAME, NodeCategory.OUTPUT,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    FloatParam("fps", "帧速", default=12.0, minimum=0.1, maximum=100),
+                    IntParam("size_percent", "尺寸 %", default=100, minimum=1, maximum=100),
+                    IntParam("quality", "质量", default=80, minimum=0, maximum=100,
+                             enabled_when=("lossless", (False,))),
+                    BoolParam("lossless", "无损编码", default=False),
+                    # 纯显示选项（与「GIF 合成」节点一致）：预览框绿幕/品红背景。
+                    BoolParam("transparent_preview", "透明预览", default=False),
+                ),
+            ),
+            help=(
+                "输入图片序列\n"
+                "导出 WebP 动画（Pillow 内建编码，零新依赖）：\n"
+                "RGBA 逐帧保留透明通道；体积通常远小于 GIF；\n"
+                "质量=0–100（无损编码勾选时忽略，改用无损模式）；\n"
+                "无损编码=WebP 无损压缩（体积更大、画质无损）；\n"
+                "⚠️ 序列含透明时**自动使用无损编码**（Pillow WebP 动画有损路径\n"
+                "丢失 alpha，见 Pillow #8101 同类缺陷）；\n"
+                "帧速=帧/秒（导出动画时长基准）；尺寸%=输出宽高比例；\n"
+                "无限循环播放。\n"
+                "运行写缓存 preview.webp，「导出…」弹框保存（默认 output.webp）；\n"
+                "输出图片序列（原样透传）"
+            ),
+        )
+
+    def create_panel(self):
+        return ParameterPanel(
+            self.definition,
+            export_enabled=True,
+            preview_1to1=True,
+            preview_bg_param="transparent_preview",
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        artifact = cls.sequence(inputs)
+        backend.export_webp(
+            artifact, backend.workspace / cls.CACHE_FILENAME,
+            fps=float(params["fps"]),
+            quality=int(params["quality"]),
+            lossless=bool(params["lossless"]),
+            width_percent=int(params["size_percent"]),
+        )
+        # 输出「序列图片」透传端口（预览取首帧；WebP/APNG 无对应分析节点，
+        # 不输出格式化清单端口）。序列含透明时后端强制无损（Pillow 有损路径
+        # 丢 alpha），元数据如实报告编码模式。
+        metadata = None
+        if artifact.has_alpha and not bool(params["lossless"]):
+            metadata = {"编码": "无损（序列含透明）"}
+        return MultiOutput({"序列图片": artifact}, metadata=metadata)
+
+
+
+class ApngExportNode(SequenceNode):
+    """APNG 动画导出：Pillow 内建 APNG 写入（零新依赖，见[关键 ADR-0125]）。
+
+    无损格式（PNG 帧 + acTL 动画块），alpha 全保留。输出为「序列图片」
+    透传端口，固定缓存 preview.apng。
+    """
+
+    NODE_NAME = "APNG 导出"
+
+    # 导出终端节点的框架契约：ui.py 按 EXPORT_KIND="apng" 分派导出。
+    EXPORT_KIND = "apng"
+    CACHE_FILENAME = "preview.apng"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "apng_export", self.NODE_NAME, NodeCategory.OUTPUT,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    FloatParam("fps", "帧速", default=12.0, minimum=0.1, maximum=100),
+                    IntParam("size_percent", "尺寸 %", default=100, minimum=1, maximum=100),
+                    # 纯显示选项（与「WebP 动画导出」节点一致）：预览框绿幕/品红背景。
+                    BoolParam("transparent_preview", "透明预览", default=False),
+                ),
+            ),
+            help=(
+                "输入图片序列\n"
+                "导出 APNG 动画（Pillow 内建编码，零新依赖）：\n"
+                "APNG 为无损格式（PNG 帧 + acTL 动画块），alpha 全保留；\n"
+                "帧速=帧/秒；尺寸%=输出宽高比例；无限循环播放。\n"
+                "运行写缓存 preview.apng，「导出…」弹框保存（默认 output.apng）；\n"
+                "输出图片序列（原样透传）"
+            ),
+        )
+
+    def create_panel(self):
+        return ParameterPanel(
+            self.definition,
+            export_enabled=True,
+            preview_1to1=True,
+            preview_bg_param="transparent_preview",
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        artifact = cls.sequence(inputs)
+        backend.export_apng(
+            artifact, backend.workspace / cls.CACHE_FILENAME,
+            fps=float(params["fps"]),
+            width_percent=int(params["size_percent"]),
+        )
+        # 输出「序列图片」透传端口（预览取首帧；WebP/APNG 无对应分析节点，
+        # 不输出格式化清单端口）。
+        return MultiOutput({"序列图片": artifact})

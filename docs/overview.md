@@ -19,6 +19,7 @@
     - `image_utils.py` — wand/PIL 像素与字节转换、缓存 PNG 压缩常量（`PNG_EXPORT_WORKERS` / `_wand_rgba_bytes` 等）。
     - `imagemagick.py` — ImageMagick 运行时探测与环境变量注入（仅 Wand：定位 DLL 目录并验证可用性，不派生 CLI）。
     - `gifsicle.py` — gifsicle 运行时探测与 CLI 参数构造（GIF 优化后端）。
+    - `ffmpeg_gif.py` — FFmpeg GIF 管线（PyAV 进程内 palettegen/paletteuse，零新依赖；GIF 合成(FFmpeg)后端，见关键 ADR-0124）。
     - `media_info.py` — 输出元数据描述（GIF 探测、视频探测、格式化显示）；截取换算用探测（`video_duration_seconds` / `source_frame_count`）。
     - `sequence.py` — 文件名连续数字序列发现。
   - `nodes/` — 节点类（nodeclass，2026-08 拆分，见关键 ADR-0082）：

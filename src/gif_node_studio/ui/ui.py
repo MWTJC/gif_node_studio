@@ -1741,7 +1741,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def export_node(self, node):
         """导出按钮统一出口：按节点类声明的 EXPORT_KIND 分发
         （gif 合成 → 复制缓存 GIF；格式化 PNG 输出 → 复制缓存 PNG 序列到用户目录；
-        ico 合成 → 复制缓存 ICO）。"""
+        ico 合成 → 复制缓存 ICO；webp/apng 动画 → 复制缓存动画文件）。"""
         export_kind = getattr(type(node), "EXPORT_KIND", None)
         if export_kind == "gif":
             self.export_gif(node)
@@ -1749,6 +1749,40 @@ class MainWindow(QtWidgets.QMainWindow):
             self.export_png(node)
         elif export_kind == "ico":
             self.export_ico(node)
+        elif export_kind == "webp":
+            self.export_webp(node)
+        elif export_kind == "apng":
+            self.export_apng(node)
+
+
+    def _export_cache_file(self, node, title, default_name, file_filter):
+        """通用单文件导出：弹保存框（默认文件名），把节点固定缓存文件复制到目标。"""
+        if self.worker.busy:
+            self.statusBar().showMessage("已有任务运行中")
+            return
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(None, title, default_name, file_filter)
+        if not path:
+            return
+        preview = self.preview_export_path(node)
+        if node.dirty or not preview.exists():
+            QtWidgets.QMessageBox.information(self, "尚未生成缓存", "请先运行节点生成缓存文件，再点击导出。")
+            return
+        shutil.copy2(preview, path)
+        self.statusBar().showMessage(f"已导出：{path}")
+
+
+    def export_webp(self, node):
+        """导出缓存 WebP 动画：复制节点工作区的 preview.webp 到用户路径。"""
+        if getattr(type(node), "EXPORT_KIND", None) != "webp":
+            return
+        self._export_cache_file(node, "导出 WebP", "output.webp", "WebP (*.webp)")
+
+
+    def export_apng(self, node):
+        """导出缓存 APNG 动画：复制节点工作区的 preview.apng 到用户路径。"""
+        if getattr(type(node), "EXPORT_KIND", None) != "apng":
+            return
+        self._export_cache_file(node, "导出 APNG", "output.apng", "PNG (*.apng *.png)")
 
 
     def export_ico(self, node):

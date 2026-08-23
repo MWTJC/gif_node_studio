@@ -40,6 +40,7 @@ from .gifsicle import (
     configure_gifsicle,
     require_gifsicle,
 )
+from .ffmpeg_gif import encode_gif_frames
 from .image_utils import (
     DEFAULT_SEQUENCE_FPS,
     ICON_SIZES,
@@ -1693,6 +1694,143 @@ class MediaBackend:
             colors=colors, dither_index=dither_method,
             loop=loop,
         )
+
+
+    def export_gif_ffmpeg(
+        self,
+        artifact: SequenceArtifact,
+        path: str | Path,
+        *,
+        fps: float | None = None,
+        width_percent: int = 100,
+        max_colors: int = 256,
+        stats_mode: str = "full",
+        dither: str = "floyd_steinberg",
+        bayer_scale: int = 5,
+        diff_mode: bool = True,
+    ) -> Path:
+        """GIF 导出（FFmpeg palettegen/paletteuse 管线，PyAV 进程内）。
+
+        对应[关键 ADR-0124]的「GIF 合成(FFmpeg)」节点后端：业界事实标准
+        管线 palettegen（整段序列共享调色板，与 wand MagickQuantizeImages
+        哲学一致）→ paletteuse（仿色/帧优化）→ gif 编码器；``diff_mode``
+        开启时编码器**直接产出局部帧**（gifsicle -O2 级帧优化，无需后处理）。
+
+        与 ``export_gif``（wand 原样合成）平行：wand 管共享调色板精确控制
+        （录屏冻结等需要确定性调色板的场景），FFmpeg 管线管「调色板 + 编码
+        时帧优化」一体。参数（机器键）见 ``ffmpeg_gif.encode_gif_frames``。
+        """
+        return encode_gif_frames(
+            artifact.frames,
+            path,
+            fps=fps,
+            width_percent=width_percent,
+            max_colors=max_colors,
+            stats_mode=stats_mode,
+            dither=dither,
+            bayer_scale=bayer_scale,
+            diff_mode=diff_mode,
+            progress=self._progress,
+        )
+
+
+    def export_webp(
+        self,
+        artifact: SequenceArtifact,
+        path: str | Path,
+        *,
+        fps: float | None = None,
+        quality: int = 80,
+        lossless: bool = False,
+        width_percent: int = 100,
+    ) -> Path:
+        """WebP 动画导出（Pillow 内建，零新依赖，见[关键 ADR-0125]）。
+
+        RGBA 逐帧保留 alpha（WebP 动画支持全透明通道）；``lossless`` 勾选时
+        用无损编码（体积更大），否则 ``quality`` 0–100 有损编码。
+
+        ⚠️ 透明序列强制无损：实测 Pillow 的 WebP 动画**有损**路径丢失 alpha
+        （透明区域写为不透明黑；单帧/无损均正常，Pillow #8101 同类缺陷）。
+        含透明通道的序列自动 ``lossless=True``（调用方在元数据中如实报告）。
+        """
+        if artifact.has_alpha:
+            lossless = True
+        return self._export_animated_pillow(
+            artifact, path, fmt="WEBP", fps=fps, width_percent=width_percent,
+            save_kwargs={"quality": quality, "lossless": lossless},
+        )
+
+
+    def export_apng(
+        self,
+        artifact: SequenceArtifact,
+        path: str | Path,
+        *,
+        fps: float | None = None,
+        width_percent: int = 100,
+    ) -> Path:
+        """APNG 动画导出（Pillow 内建，零新依赖，见[关键 ADR-0125]）。
+
+        APNG 为无损格式（PNG 帧 + acTL 动画块），alpha 全保留。
+        """
+        return self._export_animated_pillow(
+            artifact, path, fmt="PNG", fps=fps, width_percent=width_percent,
+            save_kwargs={},
+        )
+
+
+    def _export_animated_pillow(
+        self,
+        artifact: SequenceArtifact,
+        path: str | Path,
+        *,
+        fmt: str,
+        fps: float | None,
+        width_percent: int,
+        save_kwargs: dict,
+    ) -> Path:
+        """Pillow 动画导出共用实现（WebP/APNG）：逐帧 RGBA → save_all。
+
+        帧速由调用方（节点的「帧速」参数）输入（同 GIF 合成语义，序列产物
+        不携带帧率）；duration = 1000/fps 毫秒。loop=0（无限循环）。
+        """
+        if not fps or fps <= 0:
+            raise ValueError("导出动画需要帧速参数（请设置节点的「帧速」）")
+        duration = max(1, round(1000 / fps))
+        target_w = artifact.width
+        target_h = artifact.height
+        if width_percent != 100:
+            target_w = max(1, round(target_w * width_percent / 100))
+            target_h = max(1, round(target_h * width_percent / 100))
+        frames = [Path(p) for p in artifact.frames]
+        if not frames:
+            raise ValueError("导出动画：输入序列为空")
+        first: Image.Image | None = None
+        rest: list[Image.Image] = []
+        total = len(frames)
+        for index, source in enumerate(frames):
+            with Image.open(source) as image:
+                rgba = image.convert("RGBA")
+                if (rgba.width, rgba.height) != (target_w, target_h):
+                    rgba = rgba.resize((target_w, target_h), Image.Resampling.LANCZOS)
+                if first is None:
+                    first = rgba
+                else:
+                    rest.append(rgba)
+            self._progress((index + 1) / total, "导出动画")
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        first.save(
+            path,
+            format=fmt,
+            save_all=True,
+            append_images=rest,
+            duration=duration,
+            loop=0,
+            **save_kwargs,
+        )
+        self._progress(1.0, "导出完成")
+        return path
 
 
     def optimize_gif(

@@ -15,7 +15,15 @@ from __future__ import annotations
 from .analysis_nodes import GifAnalysisNode, IcoAnalysisNode, PaletteViewNode, ResolutionViewNode
 from .channel_nodes import AlphaMergeNode, AlphaSplitNode, ChannelMergeNode, ChannelSplitNode
 from .definitions import NodeDefinition
-from .export_nodes import GifExportNode, GifOptimizeNode, IconComposeNode, PngExportNode
+from .export_nodes import (
+    ApngExportNode,
+    GifExportFfmpegNode,
+    GifExportNode,
+    GifOptimizeNode,
+    IconComposeNode,
+    PngExportNode,
+    WebpExportNode,
+)
 from .input_nodes import (
     BlankSequenceNode,
     GifInputNode,
@@ -83,6 +91,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     LengthAlignNode,
     IconComposeNode,
     GifExportNode,
+    GifExportFfmpegNode,
     GifOptimizeNode,
     DitherNode,
     ColorQuantizeNode,
@@ -94,6 +103,8 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     AlphaSplitNode,
     AlphaMergeNode,
     PngExportNode,
+    WebpExportNode,
+    ApngExportNode,
     PaletteViewNode,
     ResolutionViewNode,
     GifAnalysisNode,

@@ -376,3 +376,38 @@ STATIC_HOLD_REFERENCE = ChoiceGroup(
     ),
     default="前一帧",
 )
+
+# GIF 合成(FFmpeg)节点（PyAV 进程内 palettegen/paletteuse，见关键 ADR-0124）：
+# palettegen 的 stats_mode（机器键 = ffmpeg 滤镜参数值）。
+# - full（默认）：对**整段序列**统计颜色，生成全局共享调色板——与项目
+#   MagickQuantizeImages 共享调色板防闪烁哲学一致（区别于 gifski 的每帧
+#   本地色表）；
+# - diff：只统计相邻帧差异区域的颜色（运动区域主导，静止帧颜色不被稀释）；
+# - single：只取第一帧统计。
+FFMPEG_STATS_MODE = ChoiceGroup(
+    "stats_mode",
+    (
+        ChoiceOption("整段统计(full)", "full"),
+        ChoiceOption("帧间差异(diff)", "diff"),
+        ChoiceOption("单帧(single)", "single"),
+    ),
+    default="整段统计(full)",
+)
+
+# GIF 合成(FFmpeg)节点：paletteuse 的仿色方法（机器键 = ffmpeg 滤镜参数值，
+# 直接拼进滤镜参数串）。floyd_steinberg 与项目「颜色量化」默认一致；
+# sierra2_4a 为 ffmpeg paletteuse 默认。⚠️ FS 系误差扩散对相同帧输出不同
+# 图案（ADR-0120 实测「变化敏感」）——录屏冻结工作流配 none 或确定性
+# 有序仿色 bayer（bayer_scale 调图案粒度）。
+FFMPEG_DITHER = ChoiceGroup(
+    "dither",
+    (
+        ChoiceOption("Floyd-Steinberg", "floyd_steinberg"),
+        ChoiceOption("无仿色(none)", "none"),
+        ChoiceOption("Atkinson", "atkinson"),
+        ChoiceOption("Sierra2-4A", "sierra2_4a"),
+        ChoiceOption("Bayer(有序)", "bayer"),
+        ChoiceOption("Heckbert", "heckbert"),
+    ),
+    default="Floyd-Steinberg",
+)
