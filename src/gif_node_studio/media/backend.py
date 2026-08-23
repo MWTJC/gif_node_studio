@@ -2320,22 +2320,24 @@ class MediaBackend:
 
 
     def palette_swatch(self, colors: list[tuple[int, int, int]], has_transparency: bool) -> str:
-        """把调色板绘制为色板图（20px 色块 + 间距，含透明时附棋盘格色块）。"""
-        from math import ceil
+        """把调色板绘制为固定 16×16 色块图（RGBA，缺色格透明）。
 
+        固定 16 列 × 16 行对齐（256 格），颜色按行优先铺入；颜色不足
+        256 时其余色块为**透明**（alpha=0，预览框 1:1 显示时透出底纹）。
+        含透明时在颜色之后附一个棋盘格色块（仅在有空位时；256 色全满时
+        省略，透明信息由元数据「含透明」承担）。
+        """
         from PIL import ImageDraw
 
         cell, gap = 12, 1
+        columns = rows = 16
+        capacity = columns * rows
         entries: list[tuple[int, int, int] | None] = list(colors)
-        if has_transparency:
+        if has_transparency and len(entries) < capacity:
             entries.append(None)  # None = 透明（棋盘格）
-        if not entries:
-            entries = [None]
-        columns = ceil(len(entries) ** 0.5)
-        rows = ceil(len(entries) / columns)
         width = columns * cell + (columns - 1) * gap
         height = rows * cell + (rows - 1) * gap
-        image = Image.new("RGB", (width, height), (22, 24, 28))
+        image = Image.new("RGBA", (width, height), (0, 0, 0, 0))
         draw = ImageDraw.Draw(image)
         for index, color in enumerate(entries):
             x = (index % columns) * (cell + gap)
@@ -2346,10 +2348,10 @@ class MediaBackend:
                     for xx in range(cell):
                         draw.point(
                             (x + xx, y + yy),
-                            fill=(150, 150, 158) if ((xx // 5) + (yy // 5)) % 2 else (40, 40, 44),
+                            fill=(150, 150, 158, 255) if ((xx // 5) + (yy // 5)) % 2 else (40, 40, 44, 255),
                         )
             else:
-                draw.rectangle([x, y, x + cell - 1, y + cell - 1], fill=color)
+                draw.rectangle([x, y, x + cell - 1, y + cell - 1], fill=(*color, 255))
         output = self._job_dir("palette")
         target = output / "palette.png"
         image.save(target, "PNG")
@@ -2374,7 +2376,8 @@ class MediaBackend:
         透明像素统计按**帧自身存储数据**（GCE 透明索引实际生效的像素）计算，
         不含存储帧模式贴画布产生的合成透明区。返回 ``(首帧路径, 全部帧路径,
         元数据)``；元数据含画布/帧数/循环/解码方式、帧优化统计（局部帧数）、
-        透明优化统计（含透明像素帧数、占比）与逐帧明细（大 GIF 截断前 40 帧）。
+        透明优化统计（含透明像素帧数、占比）——不含逐帧明细（按需求收敛为
+        关键统计，逐帧信息由滑条逐帧查看承担）。
         """
         if manifest is None or not manifest.sources:
             raise ValueError("gif优化分析：节点无输入")
@@ -2386,11 +2389,9 @@ class MediaBackend:
             raise ValueError(f"gif优化分析：无法解析 GIF 文件结构：{path}")
         canvas_w, canvas_h = info["width"], info["height"]
         frame_count = info["frame_count"]
-        durations = info["durations_ms"] or []
         loop = info["loop"]
         output = self._job_dir("gif_analysis")
         frames: list[str] = []
-        per_frame: list[str] = []
         partial_count = 0
         transp_frames = 0
         transp_pixels = 0
@@ -2433,14 +2434,6 @@ class MediaBackend:
                     target = output / f"frame_{index:06d}.png"
                     rgba.save(target, "PNG", compress_level=PNG_CACHE_COMPRESS_LEVEL)
                     frames.append(str(target))
-                    region = (
-                        f"局部{width}×{height}@({left},{top})" if partial else "全幅"
-                    )
-                    delay = durations[index] if index < len(durations) else 0
-                    per_frame.append(
-                        f"帧{index + 1} {region} "
-                        f"透明{transparent / area * 100:.1f}% 延迟{delay}ms"
-                    )
                     self._progress((index + 1) / frame_count, "gif优化分析")
         except ValueError:
             # 仅 ImageMagick 缺失等显式错误向上抛（coalesce 合成帧必须 wand）。
@@ -2449,7 +2442,6 @@ class MediaBackend:
             # 回退 PIL：seek 逐帧，存储帧取 tile 区域贴回透明画布。
             # （wand 路径若中途失败，先复位统计再从头解码。）
             frames = []
-            per_frame = []
             partial_count = 0
             transp_frames = 0
             transp_pixels = 0
@@ -2481,25 +2473,11 @@ class MediaBackend:
                         target = output / f"frame_{index:06d}.png"
                         canvas.save(target, "PNG", compress_level=PNG_CACHE_COMPRESS_LEVEL)
                         frames.append(str(target))
-                        region_label = (
-                            f"局部{region.width}×{region.height}@({left},{top})"
-                            if partial
-                            else "全幅"
-                        )
-                        delay = durations[index] if index < len(durations) else 0
-                        per_frame.append(
-                            f"帧{index + 1} {region_label} "
-                            f"透明{transparent / area * 100:.1f}% 延迟{delay}ms"
-                        )
                         self._progress((index + 1) / count, "gif优化分析")
             except Exception as exc:
                 raise ValueError(f"gif优化分析：GIF 解码失败：{exc}") from exc
         if not frames:
             raise ValueError("gif优化分析：未能解出任何帧")
-        detail_limit = 40
-        details = " · ".join(per_frame[:detail_limit])
-        if len(per_frame) > detail_limit:
-            details += f" …（共 {len(per_frame)} 帧）"
         metadata = {
             "画布尺寸": f"{canvas_w} × {canvas_h}",
             "帧数": frame_count,
@@ -2518,7 +2496,6 @@ class MediaBackend:
                 if transp_frames
                 else "无透明像素（未做透明优化）"
             ),
-            "帧明细": details,
         }
         return frames[0], tuple(frames), metadata
 

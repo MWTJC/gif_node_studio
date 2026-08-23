@@ -1559,7 +1559,7 @@ class MainWindow(QtWidgets.QMainWindow):
         current.output_metadata = (
             timed_result.metadata
             if isinstance(timed_result, TimedResult) and timed_result.metadata is not None
-            else describe_output(result)
+            else describe_output(result, current)
         )
         current.dirty = False
         if getattr(type(current), "EXPORT_KIND", None) == "gif":
@@ -1586,7 +1586,7 @@ class MainWindow(QtWidgets.QMainWindow):
             order[0].output_metadata = (
                 timed_result.metadata
                 if timed_result is not None and timed_result.metadata is not None
-                else describe_output(result)
+                else describe_output(result, order[0])
             )
             order[0].preview_output = None
             order[0].dirty = False

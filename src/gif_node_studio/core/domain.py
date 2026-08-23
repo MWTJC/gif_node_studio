@@ -213,8 +213,9 @@ class MultiOutput:
     输出端口名取出对应值喂给下游（见 ``ui._execution_plan`` / ``_execute_step``）。
     ``preview_path_for_node`` / ``describe_output`` 对多输出节点取首个可显示通道。
 
-    ``metadata`` 为可选的节点自定义摘要（如 GIF 优化节点的优化前/后大小），
-    ``describe_output`` 在端口摘要之后合并显示；其余多输出节点留空不受影响。
+    ``metadata`` 为可选的节点自定义摘要（如 GIF 优化节点的优化前/后大小）；
+    ``describe_output`` 对**输出类节点**（EXPORT_KIND）仅显示该摘要（不再逐端口
+    展开），其余多输出节点在端口摘要之后合并显示。
     """
 
     ports: dict[str, Any] = field(default_factory=dict)

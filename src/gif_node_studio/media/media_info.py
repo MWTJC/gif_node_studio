@@ -397,7 +397,19 @@ def source_frame_count(manifest: MediaManifest) -> int | None:
     return None
 
 
-def describe_output(output: Any) -> dict[str, Any]:
+def describe_output(output: Any, node: Any = None) -> dict[str, Any]:
+    """节点输出元数据（``node`` 为产出节点的类或实例，可为 None）。
+
+    ``node`` 带 ``EXPORT_KIND`` 类属性 = **输出类节点**（GIF 合成/优化、
+    WebP/APNG/ico/PNG 导出）：元数据仅显示**关键信息**——execute 已把
+    可读形式的文件大小等附到 ``MultiOutput.metadata``，此处直接透出，
+    不再逐端口展开/深度探测（大 GIF 的 probe_gif 九字段、序列帧数尺寸等
+    对导出节点是噪音）。PNG 序列导出返回文件元组，仍走通用分支
+    （输出文件数/输出总大小，可读）。其余节点（分析/序列/通道等）行为不变。
+    """
+    if node is not None and getattr(node, "EXPORT_KIND", None) is not None:
+        if isinstance(output, MultiOutput):
+            return dict(output.metadata or {})
     if isinstance(output, MultiOutput):
         # 多输出节点（RGBA 通道分离 / gif 合成 / ico 合成）：按端口名逐通道给出摘要。
         # 清单端口（gif 合成/ico 合成的「格式化清单」）合并首个源文件信息。

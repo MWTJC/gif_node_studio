@@ -231,7 +231,8 @@ class AsyncExecutionWorker(QtCore.QObject):
     def _run_with_metadata(self, operation, step, produced, report):
         """线程池内执行（与旧 _Runner 的工作线程语义一致）：execute + 元数据探测。"""
         result = operation(step, produced, report)
-        metadata = describe_output(result)
+        # 传入节点类：输出类节点（EXPORT_KIND）走精简元数据（仅关键信息）。
+        metadata = describe_output(result, step[1])
         return result, metadata
 
     def _run_single_with_metadata(self, operation, report):

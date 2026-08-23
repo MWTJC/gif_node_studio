@@ -35,8 +35,13 @@ class PaletteViewNode(StudioNode):
             help=(
                 "输入图片序列/格式化清单\n"
                 "查看图片序列及 GIF 的调色板，可能不准确，不支持视频；"
+                "色板图为固定 16×16 色块（缺色格透明），预览框按原始像素 1:1 显示；"
             ),
         )
+
+    def create_panel(self):
+        # 色板图按原始像素尺寸 1:1 显示（固定 16×16 网格，不缩放不裁剪）。
+        return ParameterPanel(self.definition, preview_1to1=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):

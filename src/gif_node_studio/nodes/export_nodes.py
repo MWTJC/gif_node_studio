@@ -80,10 +80,15 @@ class IconComposeNode(SequenceNode):
         # 多输入节点：未连接的端口在执行计划中占位为 None，后端自行过滤。
         artifact = backend.icon_compose(inputs, auto_grade=bool(params["auto_grade"]))
         # 固定缓存 .ico（导出按钮把该文件复制到用户选择的路径）。
-        backend.write_ico(artifact, backend.workspace / cls.CACHE_FILENAME)
+        ico_path = backend.write_ico(artifact, backend.workspace / cls.CACHE_FILENAME)
         # 清单输出端口：把各分辨率帧作为清单源（ico分辨率查看 按源逐张 1:1 拼贴）。
         manifest = MediaManifest(MediaKind.STATIC_SEQUENCE, tuple(artifact.frames))
-        return MultiOutput({"序列图片": artifact, "格式化清单": manifest})
+        # 输出类节点元数据契约：仅关键信息（可读文件大小），describe_output
+        # 按 EXPORT_KIND 精简分支直接透出，不再逐端口展开。
+        return MultiOutput(
+            {"序列图片": artifact, "格式化清单": manifest},
+            metadata={"文件大小": format_bytes(ico_path.stat().st_size)},
+        )
 
 
 
@@ -146,7 +151,11 @@ class GifExportNode(SequenceNode):
         )
         # 清单输出端口：携带生成的 gif 文件路径（gif优化分析 按文件结构解码）。
         manifest = MediaManifest(MediaKind.ANIMATED_IMAGE, (str(path),))
-        return MultiOutput({"序列图片": artifact, "格式化清单": manifest})
+        # 输出类节点元数据契约：仅关键信息（可读文件大小）。
+        return MultiOutput(
+            {"序列图片": artifact, "格式化清单": manifest},
+            metadata={"文件大小": format_bytes(path.stat().st_size)},
+        )
 
 
 
@@ -160,7 +169,7 @@ class GifExportFfmpegNode(SequenceNode):
     产出局部帧（gifsicle -O2 级，无需 gifsicle 后处理）。
     """
 
-    NODE_NAME = "GIF 合成(FFmpeg)"
+    NODE_NAME = "GIF 合成（FFmpeg）"
 
     # 导出终端节点的框架契约（与 GIF 合成/GIF 优化节点一致）：
     # ui.py 按 EXPORT_KIND="gif" 分派导出，固定缓存 preview.gif。
@@ -235,7 +244,11 @@ class GifExportFfmpegNode(SequenceNode):
             diff_mode=bool(params["diff_mode"]),
         )
         manifest = MediaManifest(MediaKind.ANIMATED_IMAGE, (str(path),))
-        return MultiOutput({"序列图片": artifact, "格式化清单": manifest})
+        # 输出类节点元数据契约：仅关键信息（可读文件大小）。
+        return MultiOutput(
+            {"序列图片": artifact, "格式化清单": manifest},
+            metadata={"文件大小": format_bytes(path.stat().st_size)},
+        )
 
 
 
@@ -425,19 +438,21 @@ class WebpExportNode(SequenceNode):
     @classmethod
     def execute(cls, inputs, params, backend):
         artifact = cls.sequence(inputs)
+        cache = backend.workspace / cls.CACHE_FILENAME
         backend.export_webp(
-            artifact, backend.workspace / cls.CACHE_FILENAME,
+            artifact, cache,
             fps=float(params["fps"]),
             quality=int(params["quality"]),
             lossless=bool(params["lossless"]),
             width_percent=int(params["size_percent"]),
         )
         # 输出「序列图片」透传端口（预览取首帧；WebP/APNG 无对应分析节点，
-        # 不输出格式化清单端口）。序列含透明时后端强制无损（Pillow 有损路径
-        # 丢 alpha），元数据如实报告编码模式。
-        metadata = None
+        # 不输出格式化清单端口）。输出类节点元数据契约：仅关键信息（可读
+        # 文件大小）。序列含透明时后端强制无损（Pillow 有损路径丢 alpha），
+        # 元数据如实报告编码模式。
+        metadata: dict[str, Any] = {"文件大小": format_bytes(cache.stat().st_size)}
         if artifact.has_alpha and not bool(params["lossless"]):
-            metadata = {"编码": "无损（序列含透明）"}
+            metadata["编码"] = "无损（序列含透明）"
         return MultiOutput({"序列图片": artifact}, metadata=metadata)
 
 
@@ -489,11 +504,15 @@ class ApngExportNode(SequenceNode):
     @classmethod
     def execute(cls, inputs, params, backend):
         artifact = cls.sequence(inputs)
+        cache = backend.workspace / cls.CACHE_FILENAME
         backend.export_apng(
-            artifact, backend.workspace / cls.CACHE_FILENAME,
+            artifact, cache,
             fps=float(params["fps"]),
             width_percent=int(params["size_percent"]),
         )
         # 输出「序列图片」透传端口（预览取首帧；WebP/APNG 无对应分析节点，
-        # 不输出格式化清单端口）。
-        return MultiOutput({"序列图片": artifact})
+        # 不输出格式化清单端口）。输出类节点元数据契约：仅关键信息（可读文件大小）。
+        return MultiOutput(
+            {"序列图片": artifact},
+            metadata={"文件大小": format_bytes(cache.stat().st_size)},
+        )
