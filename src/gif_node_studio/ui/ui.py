@@ -186,6 +186,28 @@ class MainWindow(QtWidgets.QMainWindow):
     # faulthandler 定时器线程调用 emit → 自动排队到 GUI 线程执行槽。
     unstable_detected = QtCore.Signal(str)
 
+    # --- 工具栏动作别名（构建时经 setattr 挂载，见 actions.ACTIONS[].alias） ---
+    # 类级注解仅供 IDE 静态解析（from __future__ import annotations 下为惰性
+    # 字符串，不产生类属性、零运行时开销）；实际挂载仍由 _create_pure_action /
+    # _build_menu_items / _build_toolbar 完成。
+    stop_action: QtGui.QAction
+    auto_action: QtGui.QAction
+    undo_action: QtGui.QAction
+    redo_action: QtGui.QAction
+    save_json_action: QtGui.QAction
+    read_json_action: QtGui.QAction
+    open_presets_folder_action: QtGui.QAction
+    del_node_action: QtGui.QAction
+    select_all_action: QtGui.QAction
+    clone_action: QtGui.QAction
+    fit_to_selection_action: QtGui.QAction
+    reset_zoom_action: QtGui.QAction
+    layout_down_action: QtGui.QAction
+    clc_cache_action: QtGui.QAction
+    settings_action: QtGui.QAction
+    pipe_toggle_action: QtGui.QAction
+    bg_toggle_action: QtGui.QAction
+
     def __init__(self, workspace=None, settings: SettingsManager | None = None):
         super().__init__()
         # 设置管理器（QSettings，用户数据目录 settings.ini）：应用启动时恢复
