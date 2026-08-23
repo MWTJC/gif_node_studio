@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import av
 from PySide6 import QtCore, QtGui, QtWidgets
 
 # 资源注册（qInitResources）：关于页图标经 :/ico/* 读取（build_src/img_resource.qrc
@@ -39,6 +40,7 @@ from ..core.paths import APP_NAME, user_data_dir
 APP_ICON_RESOURCE = ":/ico/app_icon.ico"
 WAND_ICON_RESOURCE = ":/ico/wand.png"
 GIFSICLE_ICON_RESOURCE = ":/ico/gifsicle.gif"
+PYAV_ICON_RESOURCE = ":/ico/pyav.png"
 
 # ---------------------------------------------------------------------------
 # 设定项取值
@@ -590,7 +592,7 @@ class SettingsDialog(QtWidgets.QDialog):
         about_layout.addSpacing(4)
         about_layout.addWidget(self._separator())
 
-        # ImageMagick（Wand 后端）：wand 图标 + 运行时摘要。
+        # ImageMagick：wand 图标 + 运行时摘要。
         im_header = QtWidgets.QHBoxLayout()
         im_header.setSpacing(8)
         im_icon = QtWidgets.QLabel()
@@ -601,7 +603,7 @@ class SettingsDialog(QtWidgets.QDialog):
             )
         )
         im_header.addWidget(im_icon)
-        im_title = QtWidgets.QLabel("ImageMagick（Wand 后端）")
+        im_title = QtWidgets.QLabel("ImageMagick(Wand)")
         im_title.setStyleSheet("font-weight:bold")
         im_header.addWidget(im_title)
         im_header.addStretch()
@@ -612,7 +614,7 @@ class SettingsDialog(QtWidgets.QDialog):
         about_layout.addSpacing(4)
         about_layout.addWidget(self._separator())
 
-        # gifsicle（GIF 优化后端）：gifsicle 图标（60×132 竖版，按高度等比缩放）
+        # gifsicle：图标（60×132 竖版，按高度等比缩放）
         # + 运行时摘要。
         gifsicle_header = QtWidgets.QHBoxLayout()
         gifsicle_header.setSpacing(8)
@@ -623,13 +625,35 @@ class SettingsDialog(QtWidgets.QDialog):
             )
         )
         gifsicle_header.addWidget(gifsicle_icon)
-        gifsicle_title = QtWidgets.QLabel("gifsicle（GIF 优化后端）")
+        gifsicle_title = QtWidgets.QLabel("gifsicle")
         gifsicle_title.setStyleSheet("font-weight:bold")
         gifsicle_header.addWidget(gifsicle_title)
         gifsicle_header.addStretch()
         about_layout.addLayout(gifsicle_header)
         gifsicle_runtime = _about_label(self._gifsicle_runtime_text(), selectable=True)
         about_layout.addWidget(gifsicle_runtime)
+
+        about_layout.addSpacing(4)
+        about_layout.addWidget(self._separator())
+
+        # pyav：图标
+        # + 运行时摘要。
+        pyav_header = QtWidgets.QHBoxLayout()
+        pyav_header.setSpacing(8)
+        pyav_icon = QtWidgets.QLabel()
+        pyav_icon.setPixmap(
+            QtGui.QPixmap(PYAV_ICON_RESOURCE).scaledToHeight(
+                32, QtCore.Qt.TransformationMode.SmoothTransformation
+            )
+        )
+        pyav_header.addWidget(pyav_icon)
+        pyav_title = QtWidgets.QLabel("pyav")
+        pyav_title.setStyleSheet("font-weight:bold")
+        pyav_header.addWidget(pyav_title)
+        pyav_header.addStretch()
+        about_layout.addLayout(pyav_header)
+        pyav_runtime = _about_label(self._pyav_text(), selectable=True)
+        about_layout.addWidget(pyav_runtime)
 
         about_layout.addSpacing(4)
         about_layout.addWidget(self._separator())
@@ -706,6 +730,13 @@ class SettingsDialog(QtWidgets.QDialog):
         if runtime.version_line:
             lines.append(runtime.version_line)
         return "\n".join(lines)
+
+    @staticmethod
+    def _pyav_text() -> str:
+        """关于页的 pyav 运行时摘要
+        """
+        return (f"版本：{av.__version__ or '（未知）'}\n"
+                f"ffmpeg版本：{av.ffmpeg_version_info}")
 
     # --- 事件 ---
 
