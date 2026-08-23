@@ -1,4 +1,9 @@
-"""输出/导出节点：ico 合成、GIF 合成/优化、PNG 序列导出（EXPORT_KIND 分派）。"""
+"""输出/导出节点：ico 合成、GIF 合成/优化、PNG 序列导出（EXPORT_KIND 分派）。
+
+输出类节点**自身定义元数据展示**：覆写 ``StudioNode.describe_output``——
+execute 把可读摘要（文件大小等）附到 MultiOutput.metadata，直接透出，
+不再逐端口展开/深度探测；PNG 导出返回文件元组，不覆写走默认行为。
+"""
 
 from __future__ import annotations
 
@@ -76,6 +81,18 @@ class IconComposeNode(SequenceNode):
         return ParameterPanel(self.definition, scrub_frames=True, export_enabled=True)
 
     @classmethod
+    def describe_output(cls, output):
+        """输出类节点元数据契约：仅关键信息（节点自身定义展示）。
+
+        execute 已把可读摘要（文件大小等）附到 MultiOutput.metadata，直接
+        透出，不再逐端口展开/深度探测（大 GIF 的 probe_gif 九字段、序列
+        帧数/尺寸对导出节点是噪音）；其余输出形状回落默认行为。
+        """
+        if isinstance(output, MultiOutput):
+            return dict(output.metadata or {})
+        return super().describe_output(output)
+
+    @classmethod
     def execute(cls, inputs, params, backend):
         # 多输入节点：未连接的端口在执行计划中占位为 None，后端自行过滤。
         artifact = backend.icon_compose(inputs, auto_grade=bool(params["auto_grade"]))
@@ -83,8 +100,8 @@ class IconComposeNode(SequenceNode):
         ico_path = backend.write_ico(artifact, backend.workspace / cls.CACHE_FILENAME)
         # 清单输出端口：把各分辨率帧作为清单源（ico分辨率查看 按源逐张 1:1 拼贴）。
         manifest = MediaManifest(MediaKind.STATIC_SEQUENCE, tuple(artifact.frames))
-        # 输出类节点元数据契约：仅关键信息（可读文件大小），describe_output
-        # 按 EXPORT_KIND 精简分支直接透出，不再逐端口展开。
+        # 输出类节点元数据契约：仅关键信息（可读文件大小）——由本节点的
+        # describe_output 覆写直接透出，不再逐端口展开。
         return MultiOutput(
             {"序列图片": artifact, "格式化清单": manifest},
             metadata={"文件大小": format_bytes(ico_path.stat().st_size)},
@@ -140,6 +157,18 @@ class GifExportNode(SequenceNode):
         )
 
     @classmethod
+    def describe_output(cls, output):
+        """输出类节点元数据契约：仅关键信息（节点自身定义展示）。
+
+        execute 已把可读摘要（文件大小等）附到 MultiOutput.metadata，直接
+        透出，不再逐端口展开/深度探测（大 GIF 的 probe_gif 九字段、序列
+        帧数/尺寸对导出节点是噪音）；其余输出形状回落默认行为。
+        """
+        if isinstance(output, MultiOutput):
+            return dict(output.metadata or {})
+        return super().describe_output(output)
+
+    @classmethod
     def execute(cls, inputs, params, backend):
         # 无路径参数：始终写入本节点工作区的固定缓存文件 preview.gif，
         # 导出按钮把该文件复制到用户选择的路径。
@@ -151,7 +180,8 @@ class GifExportNode(SequenceNode):
         )
         # 清单输出端口：携带生成的 gif 文件路径（gif优化分析 按文件结构解码）。
         manifest = MediaManifest(MediaKind.ANIMATED_IMAGE, (str(path),))
-        # 输出类节点元数据契约：仅关键信息（可读文件大小）。
+        # 输出类节点元数据契约：仅关键信息（可读文件大小）——由本节点的
+        # describe_output 覆写直接透出。
         return MultiOutput(
             {"序列图片": artifact, "格式化清单": manifest},
             metadata={"文件大小": format_bytes(path.stat().st_size)},
@@ -231,6 +261,18 @@ class GifExportFfmpegNode(SequenceNode):
         )
 
     @classmethod
+    def describe_output(cls, output):
+        """输出类节点元数据契约：仅关键信息（节点自身定义展示）。
+
+        execute 已把可读摘要（文件大小等）附到 MultiOutput.metadata，直接
+        透出，不再逐端口展开/深度探测（大 GIF 的 probe_gif 九字段、序列
+        帧数/尺寸对导出节点是噪音）；其余输出形状回落默认行为。
+        """
+        if isinstance(output, MultiOutput):
+            return dict(output.metadata or {})
+        return super().describe_output(output)
+
+    @classmethod
     def execute(cls, inputs, params, backend):
         artifact = cls.sequence(inputs)
         path = backend.export_gif_ffmpeg(
@@ -244,7 +286,8 @@ class GifExportFfmpegNode(SequenceNode):
             diff_mode=bool(params["diff_mode"]),
         )
         manifest = MediaManifest(MediaKind.ANIMATED_IMAGE, (str(path),))
-        # 输出类节点元数据契约：仅关键信息（可读文件大小）。
+        # 输出类节点元数据契约：仅关键信息（可读文件大小）——由本节点的
+        # describe_output 覆写直接透出。
         return MultiOutput(
             {"序列图片": artifact, "格式化清单": manifest},
             metadata={"文件大小": format_bytes(path.stat().st_size)},
@@ -317,6 +360,18 @@ class GifOptimizeNode(StudioNode):
         return ParameterPanel(self.definition, export_enabled=True, preview_1to1=True)
 
     @classmethod
+    def describe_output(cls, output):
+        """输出类节点元数据契约：仅关键信息（节点自身定义展示）。
+
+        execute 已把可读摘要（优化前/后大小、压缩率）附到
+        MultiOutput.metadata，直接透出，不再逐端口展开/深度探测；
+        其余输出形状回落默认行为。
+        """
+        if isinstance(output, MultiOutput):
+            return dict(output.metadata or {})
+        return super().describe_output(output)
+
+    @classmethod
     def execute(cls, inputs, params, backend):
         manifest = cls.require_input(inputs)
         if not isinstance(manifest, MediaManifest):
@@ -370,6 +425,10 @@ class PngExportNode(SequenceNode):
     def create_panel(self):
         # 与 gif 合成节点一致：运行写入本节点缓存，导出按钮弹框选择目标路径。
         return ParameterPanel(self.definition, export_enabled=True)
+
+    # 不覆写 describe_output：PNG 导出返回文件元组（非 MultiOutput），
+    # 默认行为（default_describe_output 的文件元组分支）给出
+    # 「输出文件数/输出总大小」可读摘要——输出类节点契约的唯一例外。
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -436,6 +495,17 @@ class WebpExportNode(SequenceNode):
         )
 
     @classmethod
+    def describe_output(cls, output):
+        """输出类节点元数据契约：仅关键信息（节点自身定义展示）。
+
+        execute 已把可读摘要（文件大小/编码模式）附到 MultiOutput.metadata，
+        直接透出，不再逐端口展开/深度探测；其余输出形状回落默认行为。
+        """
+        if isinstance(output, MultiOutput):
+            return dict(output.metadata or {})
+        return super().describe_output(output)
+
+    @classmethod
     def execute(cls, inputs, params, backend):
         artifact = cls.sequence(inputs)
         cache = backend.workspace / cls.CACHE_FILENAME
@@ -500,6 +570,17 @@ class ApngExportNode(SequenceNode):
             preview_1to1=True,
             preview_bg_param="transparent_preview",
         )
+
+    @classmethod
+    def describe_output(cls, output):
+        """输出类节点元数据契约：仅关键信息（节点自身定义展示）。
+
+        execute 已把可读摘要（文件大小）附到 MultiOutput.metadata，直接
+        透出，不再逐端口展开/深度探测；其余输出形状回落默认行为。
+        """
+        if isinstance(output, MultiOutput):
+            return dict(output.metadata or {})
+        return super().describe_output(output)
 
     @classmethod
     def execute(cls, inputs, params, backend):

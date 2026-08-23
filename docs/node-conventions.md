@@ -35,3 +35,16 @@
 
 - `InputNode` / `ManifestNode` / `SequenceNode` / `ColorAdjustmentNode` 只拥有共享行为
   （源解析、必填输入校验 `require_input`/`manifest`/`sequence`、通道类执行），无自身 `__init__`。
+
+## 元数据展示（节点自身定义，默认行为接管）
+
+- 输出元数据由**节点自身**通过继承定义：基类 `StudioNode.describe_output(output)`
+  （类方法）为默认行为——按输出值类型给出通用摘要；无特殊需求时**不覆写**。
+- 需要自定义展示的节点在类内覆写 `describe_output`（可用
+  `super().describe_output(output)` 回落默认行为），例如输出类节点仅显示
+  execute 附到 `MultiOutput.metadata` 的关键信息（见 `export_nodes.py`）。
+- 禁止把节点特例写回 `media/media_info.py` 的中央函数（曾以
+  `EXPORT_KIND` 类属性在 `describe_output` 内 if 分派，节点多样化后不可扩展，
+  已改为继承实现，见 关键 ADR-0130）。
+- 类方法约束：元数据探测在工作线程进行且只持有**节点类**（`worker` 传
+  `step[1]`），覆写不能依赖实例状态。

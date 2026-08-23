@@ -23,7 +23,7 @@
 | [预览机制](preview.md) | 清单携带预览图、链式预览、帧滑条、1:1 查看 |
 | [规格合成语义](spec-composition.md) | 裁剪/截取链式「合成」而非「替换」 |
 | [NodeGraphQt 显示层修复](nodegraphqt-fixes.md) | `StudioNodeItem` 标题撑宽 / widget 居中 |
-| [元数据展示规则](metadata.md) | `media_info.describe_output` 探测与格式化 |
+| [元数据展示规则](metadata.md) | `StudioNode.describe_output`（节点自身定义，默认接管）探测与格式化 |
 
 ### 3. 决策记录（按时间线分卷）
 

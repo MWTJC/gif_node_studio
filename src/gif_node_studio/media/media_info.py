@@ -397,19 +397,15 @@ def source_frame_count(manifest: MediaManifest) -> int | None:
     return None
 
 
-def describe_output(output: Any, node: Any = None) -> dict[str, Any]:
-    """节点输出元数据（``node`` 为产出节点的类或实例，可为 None）。
+def default_describe_output(output: Any) -> dict[str, Any]:
+    """节点输出元数据**默认行为**：按输出值类型给出通用摘要（与产出节点无关）。
 
-    ``node`` 带 ``EXPORT_KIND`` 类属性 = **输出类节点**（GIF 合成/优化、
-    WebP/APNG/ico/PNG 导出）：元数据仅显示**关键信息**——execute 已把
-    可读形式的文件大小等附到 ``MultiOutput.metadata``，此处直接透出，
-    不再逐端口展开/深度探测（大 GIF 的 probe_gif 九字段、序列帧数尺寸等
-    对导出节点是噪音）。PNG 序列导出返回文件元组，仍走通用分支
-    （输出文件数/输出总大小，可读）。其余节点（分析/序列/通道等）行为不变。
+    具体节点无特殊需求时无需覆写；需要自定义展示的节点覆写基类
+    ``StudioNode.describe_output``（本函数即基类默认实现，见
+    ``nodes/node_base.py``）。MultiOutput 按端口名逐通道摘要；导出类节点
+    （GIF 合成/优化、WebP/APNG/ico 导出）覆写后仅显示 execute 附的摘要，
+    见 ``nodes/export_nodes.py``。
     """
-    if node is not None and getattr(node, "EXPORT_KIND", None) is not None:
-        if isinstance(output, MultiOutput):
-            return dict(output.metadata or {})
     if isinstance(output, MultiOutput):
         # 多输出节点（RGBA 通道分离 / gif 合成 / ico 合成）：按端口名逐通道给出摘要。
         # 清单端口（gif 合成/ico 合成的「格式化清单」）合并首个源文件信息。
@@ -440,7 +436,7 @@ def describe_output(output: Any, node: Any = None) -> dict[str, Any]:
         info: dict[str, Any] = {}
         path = Path(output.path)
         if path.is_file():
-            info.update(describe_output(path))
+            info.update(default_describe_output(path))
         info.update(output.metadata or {})
         return info
     if isinstance(output, MediaManifest):
@@ -480,6 +476,23 @@ def describe_output(output: Any, node: Any = None) -> dict[str, Any]:
         files = [Path(item) for item in output if isinstance(item, (str, Path))]
         return {"输出文件数": len(files), "输出总大小": sum(path.stat().st_size for path in files if path.is_file())}
     return {}
+
+
+def describe_output(output: Any, node: Any = None) -> dict[str, Any]:
+    """节点输出元数据统一出口：优先委托给**产出节点自身**定义的展示。
+
+    ``node`` 为产出节点的类或实例（可为 None）：有节点时调用
+    ``node.describe_output(output)``——不同节点的元数据显示定义由节点类
+    通过继承实现（无特殊需求时基类 ``StudioNode.describe_output`` 回落
+    ``default_describe_output`` 默认行为，见 ``nodes/node_base.py``）；
+    无节点（单操作运行等）时直接走默认行为。
+
+    工作线程只持有节点类（``step[1]``），UI 兜底分支持有节点实例，
+    二者均可经类方法分派，故 ``describe_output`` 为类方法。
+    """
+    if node is not None:
+        return node.describe_output(output)
+    return default_describe_output(output)
 
 
 def display_metadata(metadata: dict[str, Any]) -> str:

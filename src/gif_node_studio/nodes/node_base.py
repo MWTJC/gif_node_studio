@@ -14,6 +14,7 @@ from NodeGraphQt.qgraphics.node_base import NodeItem
 from PySide6 import QtCore, QtWidgets
 
 from ..media.backend import MediaBackend
+from ..media.media_info import default_describe_output
 from .definitions import NodeDefinition, PortType
 from .parameter_panel import ParameterPanel
 
@@ -234,6 +235,19 @@ class StudioNode(BaseNode, ABC):
     def create_panel(self) -> ParameterPanel:
         """Override in a concrete node when its controls need a custom layout."""
         return ParameterPanel(self.definition)
+
+    @classmethod
+    def describe_output(cls, output: Any) -> dict[str, Any]:
+        """节点输出元数据展示：**默认行为**——按输出值类型给出通用摘要。
+
+        不同节点的元数据显示定义由节点自身通过继承实现：无特殊需求时
+        无需覆写（默认行为接管，委托 ``media_info.default_describe_output``）；
+        需要自定义展示的节点覆写本方法（如导出终端节点仅显示 execute 附的
+        关键信息，见 ``export_nodes.py``），可用 ``super().describe_output``
+        回落默认行为。执行与元数据探测均在工作线程进行且只持有**节点类**
+        （``worker`` 传 ``step[1]``），故本方法为类方法，不能依赖实例状态。
+        """
+        return default_describe_output(output)
 
     @classmethod
     @abstractmethod
