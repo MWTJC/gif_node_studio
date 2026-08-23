@@ -65,6 +65,21 @@ def release_previews(nodes):
         app.processEvents()
 
 
+def _pump_startup_events() -> None:
+    """启动构建期间的轻量事件泵动（ADR-0131）。
+
+    ``MainWindow.__init__`` 是主线程同步块：期间 QMovie 帧定时器无法触发，
+    splash 动画冻结（ADR-0093 只异步化了重量级库导入，未覆盖控件构建段）。
+    在构造阶段边界与节点定义缓存热点内部周期调用本函数，让动画持续推进。
+    ``ExcludeUserInputEvents``：只处理定时器/投递事件，不重入处理用户
+    点击/按键（构造期窗口未就绪，嵌套输入无意义）。测试/自检环境无待处理
+    事件时本调用为微秒级空转，无副作用。
+    """
+    app = QtWidgets.QApplication.instance()
+    if app is not None:
+        app.processEvents(QtCore.QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+
+
 
 
 
@@ -219,10 +234,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setStatusBar(StatusBar(self))
         # 不稳定警告：faulthandler 检测到疑似卡死时常驻状态栏右侧（红色），
         # 运行成功/保存方案后自动隐藏（软件已恢复响应）。
-        self._unstable_warning = QtWidgets.QLabel("⚠ 软体不稳定！请注意保存！")
+        self._unstable_warning = QtWidgets.QLabel("软体不稳定！请注意保存！")  # 此处不使用特殊符号能减少addPermanentWidget的阻塞时间
         self._unstable_warning.setStyleSheet("color:#ff6b6b;font-weight:bold;")
         self._unstable_warning.hide()
-        self.statusBar().addPermanentWidget(self._unstable_warning)
+        _pump_startup_events()
+        self.statusBar().addPermanentWidget(self._unstable_warning)  # 此步耗时较长
+        _pump_startup_events()
         self.unstable_detected.connect(self._on_unstable_detected)
         add_faulthandler_observer(self.unstable_detected.emit)
         # GUI 心跳：5 秒一次；faulthandler 转储时据此判断主线程是否已卡死
@@ -248,6 +265,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._auto_timer.timeout.connect(self._flush_auto_run)
         # 画布重绘冻结状态（窗口最小化时 setUpdatesEnabled(False)，恢复时解冻）。
         self._view_frozen = False
+        # 构造期事件泵动（ADR-0131）：splash 动画在阶段间隙持续推进。
+        _pump_startup_events()
         self.graph = NodeGraph()
         # 右键菜单命令引用表（单 action 管理器）：_build_graph_context_menu 登记，
         # _build_toolbar 复用同一 QAction（工具栏不再为同一命令创建独立动作）。
@@ -259,6 +278,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # 代码内不再散落赋值。
         self._session_path: Path | None = None
         self._clean_undo_pos: tuple[int, int] | None = None
+        _pump_startup_events()
         # 移除 NodeGraphQt 视图自带的撤销/重做菜单项：顶栏撤销/重做为唯一来源，
         # 否则同一窗口内两个 Ctrl+Z 动作在 Qt 快捷键映射中歧义，两者都不触发。
         graph_qmenu = self.graph.get_context_menu("graph").qmenu
@@ -280,6 +300,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # 同样得到就地重命名能力）。内建注册在 NodeGraph.__init__ 时写入工厂，
         # 公共 API 无「按类型替换」能力（重复注册会抛错），故先清空工厂再整体
         # 注册（内建仅注册了 BackdropNode，无其他内置节点，清空无副作用）。
+        _pump_startup_events()
         factory = self.graph.node_factory
         factory.clear_registered_nodes()
         self.graph.register_node(EditableBackdropNode, alias="Backdrop")
@@ -295,13 +316,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self.node_category_groups = {}
         self._hovered_button: LibraryButton | None = None
         self._selected_node: StudioNode | None = None
+        _pump_startup_events()
         self._build_node_library()
+        _pump_startup_events()
         self._build_toolbar()
+        _pump_startup_events()
         self._build_context_menus()
         # 主窗口菜单栏（QMenuBar）最后构建：画布菜单命令经 _ctx_commands 复用，
         # 纯工具栏动作经 alias 解析（_action_for_key 对未构建者按需物化，
         # 因此 TOOLBAR 精简后 MENUBAR 引用的动作仍可用）。
+        _pump_startup_events()
         self._build_menu_bar()
+        _pump_startup_events()
         self.graph.node_created.connect(self._on_node_created)
         self.graph.node_selected.connect(self._on_selected)
         self.graph.node_selection_changed.connect(self._on_selection_changed)
@@ -467,7 +493,10 @@ class MainWindow(QtWidgets.QMainWindow):
             box = QtWidgets.QGroupBox(category.value)
             group = QtWidgets.QVBoxLayout(box)
             self.node_category_groups[category] = box
-            for definition in (d for d in node_definitions() if d.category is category):
+            # pump（ADR-0131）：node_definitions 首次调用 = 46 个节点控件
+            # 实例化的耗时热点（~0.6s），其内部每 4 个节点泵动一次事件循环，
+            # splash 动画在热点期间持续推进；缓存命中后 pump 不再被调用。
+            for definition in (d for d in node_definitions(pump=_pump_startup_events) if d.category is category):
                 button = LibraryButton(definition, node_help_by_kind(definition.kind))
                 button.hover_entered.connect(self._on_library_hover)
                 button.hover_left.connect(self._on_library_leave)

@@ -12,6 +12,8 @@ process_nodes/motion_nodes/channel_nodes/export_nodes/analysis_nodes），
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from .analysis_nodes import GifAnalysisNode, IcoAnalysisNode, PaletteViewNode, ResolutionViewNode
 from .channel_nodes import AlphaMergeNode, AlphaSplitNode, ChannelMergeNode, ChannelSplitNode
 from .definitions import NodeDefinition
@@ -118,11 +120,24 @@ _definitions_by_class_cache: dict[type[StudioNode], NodeDefinition] | None = Non
 # 节点帮助文本（实例上的 help）缓存：与定义缓存共用同一份实例化，不重复建节点。
 _help_by_kind_cache: dict[str, str] | None = None
 
+# 启动泵动（ADR-0131）：缓存构建 = MainWindow 构造的最大热点（46 个节点
+# 控件实例化，真实显示 ~0.6s）。pump 每 PUMP_EVERY 个节点泵动一次事件循环，
+# 让 splash 的 QMovie 动画在实例化间隙持续推进。仅首次构建时生效（缓存命中
+# 后不再调用）；运行时工作线程调用（executors.py 经 node_class_by_kind）不传
+# pump，绝不从非主线程 processEvents。
+PUMP_EVERY = 1
 
-def _definitions_by_class() -> dict[type[StudioNode], NodeDefinition]:
+
+def _definitions_by_class(
+    pump: Callable[[], None] | None = None,
+) -> dict[type[StudioNode], NodeDefinition]:
     global _definitions_by_class_cache, _help_by_kind_cache
     if _definitions_by_class_cache is None:
-        instances = {node_class: node_class() for node_class in NODE_CLASSES}
+        instances: dict[type[StudioNode], StudioNode] = {}
+        for index, node_class in enumerate(NODE_CLASSES):
+            instances[node_class] = node_class()
+            if pump is not None and index % PUMP_EVERY == 0:
+                pump()
         _definitions_by_class_cache = {
             node_class: instance.definition for node_class, instance in instances.items()
         }
@@ -149,9 +164,15 @@ def node_class_by_kind(kind: str) -> type[StudioNode]:
     raise KeyError(kind)
 
 
-def node_definitions() -> tuple[NodeDefinition, ...]:
-    """按注册顺序返回全部节点定义（替代 NODE_DEFINITIONS 全局元组）。"""
-    return tuple(_definitions_by_class()[node_class] for node_class in NODE_CLASSES)
+def node_definitions(pump: Callable[[], None] | None = None) -> tuple[NodeDefinition, ...]:
+    """按注册顺序返回全部节点定义（替代 NODE_DEFINITIONS 全局元组）。
+
+    ``pump``：可选事件泵动回调（ADR-0131）——仅在**首次**构建定义缓存
+    （实例化全部节点类，启动耗时热点）期间每 PUMP_EVERY 个节点调用一次；
+    缓存命中后不再调用。启动画面用它推进 QMovie 动画；运行时调用方
+    （含工作线程）不传，默认 None = 不泵动。
+    """
+    return tuple(_definitions_by_class(pump=pump)[node_class] for node_class in NODE_CLASSES)
 
 
 def definition_by_kind(kind: str) -> NodeDefinition:
