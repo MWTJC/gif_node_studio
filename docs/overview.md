@@ -37,9 +37,8 @@
     - `executors.py` — `execute_node(kind, ...)` 兼容边界（当前无调用方，保留给持久化 kind 场景）。
     - `engine.py` — 框架无关的 `ExecutionGraph`/`RuntimeNode`，**当前无任何模块引用**（历史遗留，见[已知限制](limitations.md)）。
     - `async_runner.py` — QtAsyncio 迁移原型（`AsyncPlanRunner` / `PlanStep`）。
-  - `ui/` — UI 适配层（2026-08 拆分，见关键 ADR-0082）：
-    - `ui.py` — `MainWindow` 组合类（实例状态 + 六个职责 mixin 汇总 + `__init__` 信号接线）。
-    - `main_window_menus.py` / `main_window_node.py` / `main_window_view.py` / `main_window_execution.py` / `main_window_preview.py` / `main_window_session.py` — MainWindow 六个职责 mixin（菜单/节点库构建、节点创建绑定、视图操作、执行计划运行、预览导出、预设存取）。
+  - `ui/` — UI 适配层（2026-08 收敛为单类，见关键 ADR-0122）：
+    - `ui.py` — `MainWindow` 单类（实例状态 + 信号接线 + 全部行为；菜单/节点/视图/执行/预览/存档六职责以区段注释分组，无状态辅助为模块级纯函数）。
     - `session.py` — 节点方案存档保存/旧存档兼容清洗（`save_session_clean` / `sanitize_session_data` / `SessionLoadReport`）。
     - `widgets.py` — 节点说明面板（`HelpWidget`）/ 节点库按钮（`LibraryButton`）/ 底部状态栏（`StatusBar`）。
     - `theme.py` — 全局主题应用（`apply_theme`）。

@@ -15,7 +15,7 @@
 
 - `NODE_NAME` — NodeGraphQt 注册索引与 Tab 搜索按类级读取（`NodeItem` 注册必需）。
 - `MEDIA_KIND`（输入族）/ `CHANNEL`（颜色族）— 被共享的 `classmethod execute` 读取的每类执行常量。
-- `EXPORT_KIND` / `CACHE_FILENAME`（导出终端节点）— `ui/main_window_preview.py` 按类属性派生导出按钮
+- `EXPORT_KIND` / `CACHE_FILENAME`（导出终端节点）— `ui/ui.py` 按类属性派生导出按钮
   分派与固定缓存保留，不再平行维护 kind 字符串集合/缓存文件名常量（关键 ADR-0051）。
 - `PORT_COLORS` / `__identifier__` — 家族共享常量。
 
