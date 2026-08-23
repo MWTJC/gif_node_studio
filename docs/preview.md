@@ -19,7 +19,7 @@
   `ParameterPanel(..., crop_overlay=True, preview_1to1=True)`，预览区为
   `CropOverlayWidget`（`nodes/crop_overlay.py`）——**1:1 模式**：预览框 =
   素材物理像素 ÷ 当前 DPR（跟随图片，与 `CheckerPreviewLabel` 1:1 终版同语义，
-  见 ADR-0082），内容按设备像素 1:1 绘制（关平滑），裁剪交互直接面对原始像素；
+  见 ADR-0086），内容按设备像素 1:1 绘制（关平滑），裁剪交互直接面对原始像素；
   `set_1to1(False)` 可退回旧「固定 200×200 等比适配」交互区。
   在源图上绘制四条红色裁剪线（框外压暗即被裁部分，含三分构图辅助线与四角手柄），
   支持鼠标拖边/拖角/框内平移，越界自动钳制（保证左<右、上<下，最小约 2px，
@@ -59,7 +59,7 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
   `ParameterPanel(..., preview_1to1=True)` 按素材原始像素尺寸 1:1 显示（GIF 合成产物
   `preview.gif` 的预览框 = 动画画布尺寸，不缩放；见关键 ADR-0040）。
 
-## 预览框高 DPI 像素校正（ADR-0082）
+## 预览框高 DPI 像素校正（ADR-0086）
 
 - 模糊根源：QLabel 内建 `setPixmap` 把 pixmap 当「UI 元素」按逻辑单位绘制——
   256px 的图在 175% 屏幕被放大到 448 设备像素（1.75× 插值）→ 边缘模糊。

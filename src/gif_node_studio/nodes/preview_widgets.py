@@ -108,7 +108,7 @@ class GifPreviewPlayer(QtCore.QObject):
 
 
 class CheckerPreviewLabel(QtWidgets.QLabel):
-    """预览框：自绘背景/棋盘格/边框/内容；1:1 内容按设备像素绘制（ADR-0082 终版）。
+    """预览框：自绘背景/棋盘格/边框/内容；1:1 内容按设备像素绘制（ADR-0086 终版）。
 
     高 DPI 问题的根源：QLabel 内建 ``setPixmap`` 把 pixmap 当「UI 元素」按
     **逻辑单位**绘制——256px 的图在 175% 屏幕被放大到 448 设备像素

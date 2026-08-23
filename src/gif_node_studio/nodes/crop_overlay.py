@@ -14,7 +14,7 @@ class CropOverlayWidget(QtWidgets.QWidget):
     - 显示模式：
       * ``1:1``（默认，``set_1to1(True)``）：预览框 = 素材物理像素 ÷ 当前
         DPR（跟随图片，不缩放不裁剪），内容按设备像素 1:1 绘制（关平滑）——
-        与 ``CheckerPreviewLabel`` 的 1:1 终版语义一致（见预览 DPI ADR-0082），
+        与 ``CheckerPreviewLabel`` 的 1:1 终版语义一致（见预览 DPI ADR-0086），
         裁剪交互直接面对原始像素；跨屏后由 MainWindow 按窗口实时 DPR 调
         ``refresh_dpr(dpr)`` 重建框尺寸；
       * 适配（``set_1to1(False)``）：图像等比适配到固定 200×200 控件内
@@ -134,7 +134,7 @@ class CropOverlayWidget(QtWidgets.QWidget):
         self.update()
 
     # ------------------------------------------------------------------
-    # 1:1 模式与跨屏 DPR 重建（与 CheckerPreviewLabel 同约定，见预览 DPI ADR-0082）
+    # 1:1 模式与跨屏 DPR 重建（与 CheckerPreviewLabel 同约定，见预览 DPI ADR-0086）
     # ------------------------------------------------------------------
 
     def set_1to1(self, enabled: bool) -> None:
