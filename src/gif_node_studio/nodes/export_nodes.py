@@ -6,6 +6,7 @@ from typing import Any
 
 from ..core.domain import MediaKind, MediaManifest, MultiOutput
 from ..core.options import GIFSICLE_COLORMAP, GIFSICLE_COLOR_METHOD, GIFSICLE_DITHER, GIFSICLE_OPTIMIZE
+from ..media.backend import _remove_path
 from ..media.media_info import format_bytes
 from .definitions import (
     BoolParam,
@@ -268,5 +269,5 @@ class PngExportNode(SequenceNode):
         # 导出按钮把其中的帧复制到用户选择的目录（默认前缀 sequence_）。
         # 重新运行时先清空该固定缓存，避免残留上一轮的旧帧（导出会一并复制）。
         cache_dir = backend.workspace / cls.CACHE_FILENAME
-        backend._remove_path(cache_dir)
+        _remove_path(cache_dir)
         return backend.export_pngs(cls.sequence(inputs), cache_dir)
