@@ -166,6 +166,42 @@ def logs_dir() -> Path:
     return path
 
 
+def install_exception_hooks() -> None:
+    """全局异常钩子：所有未捕获异常（Qt 槽、后台线程、回调）记录到 loguru。
+
+    - ``sys.excepthook``：主线程/Qt 槽未捕获异常（PySide6 会把槽异常路由到
+      它，默认只打印 stderr——用户看到弹窗/闪退却查不到日志）；
+    - ``threading.excepthook``：后台线程（asyncio.to_thread 的 executor 线程、
+      守护线程等）未捕获异常。
+
+    先写 loguru（含 traceback）再交给默认实现（stderr 打印 / 异常退出），
+    进程内幂等：重复调用不重复包装。
+    """
+    global _exception_hooks_installed
+    if _exception_hooks_installed:
+        return
+
+    def _log_and_delegate(exc_type, exc, tb) -> None:
+        logger.opt(exception=(exc_type, exc, tb)).critical(
+            "未捕获异常（{}）", exc_type.__name__
+        )
+        return sys.__excepthook__(exc_type, exc, tb)
+
+    def _thread_hook(args: threading.ExceptHookArgs) -> None:
+        logger.opt(exception=(args.exc_type, args.exc_value, args.exc_traceback)).critical(
+            "后台线程未捕获异常（{}）", args.exc_type.__name__
+        )
+        return threading.__excepthook__(args)
+
+    sys.excepthook = _log_and_delegate
+    threading.excepthook = _thread_hook
+    _exception_hooks_installed = True
+    logger.success("异常钩子已安装（sys.excepthook / threading.excepthook）")
+
+
+_exception_hooks_installed = False
+
+
 def setup_logging() -> None:
     """配置 loguru 文件日志（进程内幂等，可重复调用）。
 

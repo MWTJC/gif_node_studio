@@ -30,7 +30,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 import qtawesome as qta
 
 from ..core.domain import AnalysisResult, MediaKind, MediaManifest, MultiOutput, SequenceArtifact
-from ..core.logging_setup import add_faulthandler_observer, heartbeat, setup_logging
+from ..core.logging_setup import add_faulthandler_observer, heartbeat, logs_dir, setup_logging
 from ..core.paths import node_presets_dir
 from ..media.backend import MediaBackend
 from ..media.media_info import describe_output, format_bytes
@@ -1484,6 +1484,7 @@ class MainWindow(QtWidgets.QMainWindow):
             plan = self._execution_plan(order)
         except ValueError as exc:
             self.statusBar().showMessage(f"无法运行：{exc}")
+            logger.warning("运行计划校验失败：{}", exc)
             if not self.auto_mode:
                 # 手动运行时计划校验失败（如端口类型不符）弹窗提示；
                 # 自动模式下不弹窗、不关闭自动模式（改善用户注意力体验）。
@@ -1685,13 +1686,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self.active_request = None; self.active_revisions = {}
         self.stop_action.setEnabled(False)
         self._hide_progress()
+        logger.error("节点运行失败（request={}）：{}", request_id, message)
         if self.auto_mode:
             # 自动模式下遇节点报错：不弹窗警告、不关闭自动模式（改善用户注意力
             # 体验）——错误由底部状态栏显示即可；节点面板已标记为 error。
             self.statusBar().showMessage(f"运行失败：{message}")
         else:
             self.statusBar().showMessage(f"运行失败：{message}")
-            QtWidgets.QMessageBox.critical(self, "节点运行失败", message)
+            QtWidgets.QMessageBox.critical(
+                self,
+                "节点运行失败",
+                f"{message}\n\n（详见日志 {logs_dir() / 'app.log'}）",
+            )
 
     # ===== 区段 5：预览/导出（原 MainWindowPreviewMixin） =====
 
@@ -1890,35 +1896,51 @@ class MainWindow(QtWidgets.QMainWindow):
 
         与 ``import_preset`` 相同的合并语义（``clear_session=False``、不清空
         现有节点），但路径直接传入、不弹文件框；运行中拒绝执行。
+
+        阻塞处理：反序列化（NodeGraphQt 建图）与面板绑定（Qt 控件）必须在
+        主线程，弱机器上大方案可能阻塞数秒——无法安全异步化（QGraphicsScene/
+        QWidget 线程限制），故在**阻塞前**先展示加载状态 + 忙碌光标，并在
+        绑定阶段按批泵动事件循环让状态栏文字实际渲染。
         """
         if self.worker.busy:
             self.statusBar().showMessage("节点运行中，暂不能导入方案")
             return
-        data, report = self._read_session_compat(str(path))
-        if data is None:
-            return
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
         try:
-            self.graph.deserialize_session(data, clear_session=False, clear_undo_stack=True)
-        except Exception as exc:
-            logger.exception("导入方案失败: %s", path)
-            QtWidgets.QMessageBox.critical(self, "无法导入方案", f"导入 {path} 失败：{exc}")
-            return
-        imported = 0
-        for node in self.graph.all_nodes():
-            if not isinstance(node, StudioNode) or node.id in self.panels:
-                continue
-            self._bind_node(node)
-            node.params = {k: node.get_property(k) for k in node.params}
-            node.panel.set_values(node.params)
-            node.output_data = None
-            node.preview_output = None
-            node.output_metadata = {}
-            node.dirty = True
-            node.set_status("dirty")
-            imported += 1
-        # 导入 = 合并进当前画布，属未保存更改。deserialize_session 末尾清空
-        # 撤销栈（count/index 归零），不置 None 会误判干净（ADR-0085）。
-        self._clean_undo_pos = None
+            self.statusBar().showMessage("正在读取方案…")
+            data, report = self._read_session_compat(str(path))
+            if data is None:
+                return
+            self.statusBar().showMessage("正在创建节点…")
+            try:
+                self.graph.deserialize_session(data, clear_session=False, clear_undo_stack=True)
+            except Exception as exc:
+                logger.exception("导入方案失败: %s", path)
+                QtWidgets.QMessageBox.critical(self, "无法导入方案", f"导入 {path} 失败：{exc}")
+                return
+            all_nodes = self.graph.all_nodes()
+            total = len(all_nodes)
+            imported = 0
+            for index, node in enumerate(all_nodes):
+                if not isinstance(node, StudioNode) or node.id in self.panels:
+                    continue
+                self._bind_node(node)
+                node.params = {k: node.get_property(k) for k in node.params}
+                node.panel.set_values(node.params)
+                node.output_data = None
+                node.preview_output = None
+                node.output_metadata = {}
+                node.dirty = True
+                node.set_status("dirty")
+                imported += 1
+                if imported % 10 == 0:
+                    self.statusBar().showMessage(f"正在初始化节点 {imported}/{total}…")
+                    QtWidgets.QApplication.processEvents()
+            # 导入 = 合并进当前画布，属未保存更改。deserialize_session 末尾清空
+            # 撤销栈（count/index 归零），不置 None 会误判干净（ADR-0085）。
+            self._clean_undo_pos = None
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
         self._show_load_report(report, f"已导入 {imported} 个节点")
 
     def open_presets_folder(self, *_args):
@@ -1931,9 +1953,11 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             directory.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
+            logger.warning("创建预设文件夹失败 {}：{}", directory, exc)
             QtWidgets.QMessageBox.warning(self, "无法创建预设文件夹", f"创建 {directory} 失败：{exc}")
             return
         if not QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(directory))):
+            logger.warning("无法打开预设文件夹 {}", directory)
             QtWidgets.QMessageBox.warning(self, "无法打开预设文件夹", f"无法打开：{directory}")
 
 
@@ -2024,43 +2048,60 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         path, _ = QtWidgets.QFileDialog.getOpenFileName(None, "读取节点预设", "", "节点方案 (*.json)")
         if not path: return
-        data, report = self._read_session_compat(path)
-        if data is None:
-            return
-        old_nodes = [node for node in self.graph.all_nodes() if isinstance(node, StudioNode)]
-        release_previews(old_nodes)
-        for node in old_nodes:
-            self.backend.for_node(node.id).clear_cache()
-            self.panels.pop(node.id, None)
+        # 阻塞处理：反序列化（NodeGraphQt 建图）与面板绑定（Qt 控件）必须在
+        # 主线程，弱机器上大方案（数十节点）可能阻塞数秒——无法安全异步化
+        # （QGraphicsScene/QWidget 线程限制），故在**阻塞前**先展示加载状态 +
+        # 忙碌光标，并在绑定阶段按批泵动事件循环让状态栏文字实际渲染。
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
         try:
-            self.graph.deserialize_session(data, clear_session=True, clear_undo_stack=True)
-        except Exception as exc:
-            # 清洗已拦截「节点参数变更」类失败（NodePropertyError）；这里兜底
-            # 其它意外（损坏 JSON 结构等）。load_session 的 clear_session 已在
-            # 反序列化前执行，画布可能已被清空——提示用户不要覆盖原文件。
-            logger.exception("读取方案失败: %s", path)
-            QtWidgets.QMessageBox.critical(
-                self,
-                "无法读取方案",
-                f"读取 {path} 失败：{exc}\n\n画布可能已被清空，请勿保存覆盖原文件。",
-            )
-            return
-        for node in self.graph.all_nodes():
-            if isinstance(node, StudioNode):
-                self._bind_node(node)
-                node.params = {k: node.get_property(k) for k in node.params}
-                node.panel.set_values(node.params)
-                node.output_data = None
-                node.preview_output = None
-                node.output_metadata = {}
-                node.dirty = True
-                node.set_status("dirty")
-        self._session_path = Path(path)
-        # deserialize_session(clear_undo_stack=True) 末尾清栈 → count/index
-        # 归零；记录实际位置作为干净标记（绑定面板的 set_values 值与模型
-        # 一致，不会压入新撤销命令）。
-        stack = self.graph.undo_stack()
-        self._clean_undo_pos = (stack.count(), stack.index())
+            self.statusBar().showMessage("正在读取方案…")
+            data, report = self._read_session_compat(path)
+            if data is None:
+                return
+            old_nodes = [node for node in self.graph.all_nodes() if isinstance(node, StudioNode)]
+            release_previews(old_nodes)
+            for node in old_nodes:
+                self.backend.for_node(node.id).clear_cache()
+                self.panels.pop(node.id, None)
+            self.statusBar().showMessage("正在创建节点…")
+            try:
+                self.graph.deserialize_session(data, clear_session=True, clear_undo_stack=True)
+            except Exception as exc:
+                # 清洗已拦截「节点参数变更」类失败（NodePropertyError）；这里兜底
+                # 其它意外（损坏 JSON 结构等）。load_session 的 clear_session 已在
+                # 反序列化前执行，画布可能已被清空——提示用户不要覆盖原文件。
+                logger.exception("读取方案失败: %s", path)
+                QtWidgets.QMessageBox.critical(
+                    self,
+                    "无法读取方案",
+                    f"读取 {path} 失败：{exc}\n\n画布可能已被清空，请勿保存覆盖原文件。",
+                )
+                return
+            all_nodes = self.graph.all_nodes()
+            total = len(all_nodes)
+            bound = 0
+            for index, node in enumerate(all_nodes):
+                if isinstance(node, StudioNode):
+                    self._bind_node(node)
+                    node.params = {k: node.get_property(k) for k in node.params}
+                    node.panel.set_values(node.params)
+                    node.output_data = None
+                    node.preview_output = None
+                    node.output_metadata = {}
+                    node.dirty = True
+                    node.set_status("dirty")
+                    bound += 1
+                    if bound % 10 == 0:
+                        self.statusBar().showMessage(f"正在初始化节点 {bound}/{total}…")
+                        QtWidgets.QApplication.processEvents()
+            self._session_path = Path(path)
+            # deserialize_session(clear_undo_stack=True) 末尾清栈 → count/index
+            # 归零；记录实际位置作为干净标记（绑定面板的 set_values 值与模型
+            # 一致，不会压入新撤销命令）。
+            stack = self.graph.undo_stack()
+            self._clean_undo_pos = (stack.count(), stack.index())
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
         self._show_load_report(report, f"已读取：{path}")
 
 
@@ -2074,6 +2115,7 @@ class MainWindow(QtWidgets.QMainWindow):
             with open(path, "r", encoding="utf-8") as file_in:
                 data = json.load(file_in)
         except (OSError, ValueError) as exc:
+            logger.warning("无法读取方案文件 {}：{}", path, exc)
             QtWidgets.QMessageBox.critical(self, "无法读取方案", f"无法读取文件：{exc}")
             return None, None
         report = sanitize_session_data(data, self.graph.node_factory)

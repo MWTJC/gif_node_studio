@@ -10,7 +10,11 @@ from loguru import logger
 from PySide6.QtWidgets import QApplication, QMessageBox
 from PySide6 import QtAsyncio, QtGui, QtCore
 from .core.paths import APP_NAME, ORG_NAME
-from .core.logging_setup import install_hang_diagnostics, setup_logging
+from .core.logging_setup import (
+    install_exception_hooks,
+    install_hang_diagnostics,
+    setup_logging,
+)
 
 
 # 生产启动引导的退出码：0 = 正常；运行时不可用/加载失败 = 1。QtAsyncio.run
@@ -49,6 +53,8 @@ def main(argv: list[str] | None = None) -> int:
         argv = [arg for arg in argv if arg != "--test"]
     # 日志先行：节点执行日志写入用户数据目录 logs/app.log（1 MB 覆盖）。
     setup_logging()
+    # 全局异常钩子：Qt 槽/后台线程未捕获异常也写入日志（否则只有弹窗/stderr）。
+    install_exception_hooks()
     # 卡死诊断（日志先行后安装）：进程挂起 30s 后自动把全部线程的
     # Python 栈转储到 logs/faulthandler.log，用于定位节点运行莫名卡死。
     install_hang_diagnostics()

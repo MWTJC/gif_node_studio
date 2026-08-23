@@ -113,6 +113,16 @@ def configure_imagemagick(candidates: Iterable[Path] | None = None) -> ImageMagi
     if home is not None:
         os.environ["MAGICK_HOME"] = str(home)
         os.environ["MAGICK_MODULE_PATH"] = str(home / "modules")
+        # 关键：MagickCore 的 GetMagickModulePath 只认
+        # MAGICK_CODER_MODULE_PATH / MAGICK_FILTER_MODULE_PATH（**不是**
+        # MAGICK_MODULE_PATH），且 Windows 分支不自动拼 coders/ 子目录——
+        # 值必须直接指向含 coder/filter DLL 的目录。缺失时 MagickCore 会
+        # 依次回退 MAGICK_HOME 根目录、exe 目录、注册表 CoderModulesPath
+        # （指向系统 IM 安装路径，改名/换机即失效）——这就是「完全独立
+        # runtime」失败的根源（2026-08 实测：随包 coder 在
+        # modules/coders/ 下，而搜索链从不访问该子目录）。
+        os.environ["MAGICK_CODER_MODULE_PATH"] = str(home / "modules" / "coders")
+        os.environ["MAGICK_FILTER_MODULE_PATH"] = str(home / "modules" / "filters")
         os.environ["PATH"] = str(home) + os.pathsep + os.environ.get("PATH", "")
         configure_path += os.pathsep + str(home)
     os.environ["MAGICK_CONFIGURE_PATH"] = configure_path
