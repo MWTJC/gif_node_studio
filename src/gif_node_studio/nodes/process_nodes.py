@@ -9,14 +9,17 @@ from PIL import Image
 from ..core.domain import CropSpec, SequenceArtifact
 from ..core.options import COLOR_REDUCE_ALGORITHM, CROP_ASPECT, DITHER, QUANTIZE_COLORSPACE, QUANTIZE_DITHER
 from ..media.palettes import POSTERIZE_LEVELS, ordered_dither_map_names
+from .crop_overlay import make_crop_panel
 from .definitions import (
     BoolParam,
     ChoiceParam,
     ColorParam,
+    CropOverlayParam,
     FloatParam,
     IntParam,
     NodeCategory,
     NodeDefinition,
+    PanelSpec,
     PortDefinition,
     PortType,
 )
@@ -136,6 +139,7 @@ class BinarizeNode(SequenceNode):
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(IntParam("threshold", "阈值", default=128, minimum=0, maximum=255),),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n"
@@ -143,9 +147,6 @@ class BinarizeNode(SequenceNode):
                 "输出图片序列"
             ),
         )
-
-    def create_panel(self):
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -163,12 +164,10 @@ class GrayscaleNode(SequenceNode):
                 "grayscale", self.NODE_NAME, NodeCategory.PROCESS,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help="输入图片序列\n转灰度（R==G==B），Alpha 保留。\n输出图片序列",
         )
-
-    def create_panel(self):
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -187,12 +186,10 @@ class ContrastNode(SequenceNode):
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(FloatParam("amount", "对比度", default=0.0, minimum=-100, maximum=100),),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help="输入图片序列\n调整对比度（正值增强、负值减弱），Alpha 保留。\n输出图片序列",
         )
-
-    def create_panel(self):
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -210,6 +207,7 @@ class InvertNode(SequenceNode):
                 "invert", self.NODE_NAME, NodeCategory.PROCESS,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n"
@@ -217,10 +215,6 @@ class InvertNode(SequenceNode):
                 "输出图片序列"
             ),
         )
-
-    def create_panel(self):
-        # 与其它一般处理节点一致：可拖动滑条逐帧预览序列图片。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -246,6 +240,7 @@ class SuperKeyNode(SequenceNode):
                     ColorParam("key_color", "背景色", default="#00ff00"),
                     FloatParam("edge_strength", "边缘处理强弱 %", default=50.0, minimum=0, maximum=100),
                 ),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n"
@@ -255,10 +250,6 @@ class SuperKeyNode(SequenceNode):
                 "输出图片序列"
             ),
         )
-
-    def create_panel(self):
-        # 与其它一般处理节点一致：可拖动滑条逐帧预览序列图片。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -296,6 +287,7 @@ class RotateNode(SequenceNode):
                     FloatParam("angle", "角度", default=0.0, minimum=-180.0, maximum=180.0),
                     BoolParam("inscribe", "内接最大矩形裁剪", default=False),
                 ),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n"
@@ -305,10 +297,6 @@ class RotateNode(SequenceNode):
                 "输出图片序列"
             ),
         )
-
-    def create_panel(self):
-        # 与其它一般处理节点一致：可拖动滑条逐帧预览序列图片。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @staticmethod
     def _rotated_size(width: int, height: int, angle: float) -> tuple[int, int]:
@@ -408,6 +396,7 @@ class AspectRatioNode(SequenceNode):
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(FloatParam("factor", "挤压程度", default=1.0, minimum=0.2, maximum=5.0),),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n"
@@ -416,10 +405,6 @@ class AspectRatioNode(SequenceNode):
                 "输出图片序列"
             ),
         )
-
-    def create_panel(self):
-        # 与其它一般处理节点一致：可拖动滑条逐帧预览序列图片。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -454,7 +439,18 @@ class SequenceCropNode(SequenceNode):
                     FloatParam("top", "上 %", default=0.0, minimum=0, maximum=99),
                     FloatParam("right", "右 %", default=100.0, minimum=1, maximum=100),
                     FloatParam("bottom", "下 %", default=100.0, minimum=1, maximum=100),
+                    # 接管型参数（ADR-0140）：面板用 CropOverlayPanel 接管
+                    # left/top/right/bottom 四参数（1:1 源图拖拽），纵横比
+                    # 下拉保留常规行并联动锁定裁剪框比例。
+                    CropOverlayParam(
+                        "crop", "可视化裁剪",
+                        owned=("left", "top", "right", "bottom"),
+                        linked=("aspect",),
+                        data_source="first_frame",
+                        widget_factory=make_crop_panel,
+                    ),
                 ),
+                panel=PanelSpec(preview_1to1=True),
             ),
             help=(
                 "输入图片序列\n"
@@ -464,11 +460,6 @@ class SequenceCropNode(SequenceNode):
                 "输出图片序列（每帧裁剪后的结果）"
             ),
         )
-
-    def create_panel(self):
-        # 可视化裁剪面板：1:1 源图（框 = 素材像素尺寸，跟随图片）+ 红色裁剪线
-        # 拖拽，替代左/上/右/下四个滑条；结果缩略图按当前参数实时裁剪。
-        return ParameterPanel(self.definition, crop_overlay=True, preview_1to1=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -502,6 +493,7 @@ class DitherNode(SequenceNode):
                     ChoiceParam("levels", "均匀色阶", default="13", choices=POSTERIZE_LEVELS,
                                 enabled_when=("dither", DITHER.labels_of_keys("pattern"))),
                 ),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "⚠️ 已过时：本节点按 PS「存储为 Web 所用格式」语义设计，"
@@ -519,10 +511,6 @@ class DitherNode(SequenceNode):
                 "输出图片序列。"
             ),
         )
-
-    def create_panel(self):
-        # 与格式化节点一致：可拖动滑条逐帧预览序列图片。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -574,6 +562,7 @@ class ColorQuantizeNode(SequenceNode):
                     IntParam("posterize_levels", "海报化色阶(0=关)", default=0,
                              minimum=0, maximum=256, widget="spin"),
                 ),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n"
@@ -589,10 +578,6 @@ class ColorQuantizeNode(SequenceNode):
                 "输出图片序列。"
             ),
         )
-
-    def create_panel(self):
-        # 与格式化节点一致：可拖动滑条逐帧预览序列图片。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):

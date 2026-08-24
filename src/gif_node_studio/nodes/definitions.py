@@ -108,8 +108,6 @@ class ColorParam(ParamDefinition):
 
 
 @dataclass(frozen=True)
-
-
 class ChoiceParam(ParamDefinition):
     """下拉选择参数：``choices`` 手写选项元组，或提供 ``options=ChoiceGroup`` 作为唯一源头。
 
@@ -142,6 +140,77 @@ class ChoiceParam(ParamDefinition):
         if self.choices:
             if self.default not in self.choices:
                 raise ValueError(f"参数 {self.name}: 默认值 {self.default!r} 不在选项 {self.choices} 内")
+
+
+@dataclass(frozen=True)
+class TakeoverParam(ParamDefinition):
+    """接管型参数声明：面板不生成常规行，由复合控件接管（序列剃刀/可视化裁剪等）。
+
+    ``ParameterPanel`` 对 ``TakeoverParam`` 子类统一处理（不再按面板构造标志
+    特判，见 ADR-0140）：接管 ``owned`` 参数的值读写、保留 ``linked`` 参数的
+    常规行并与控件联动、按 ``data_source`` 声明外部数据需求。
+
+    - ``owned`` —— 本控件接管（不生成常规行）的参数名；值由控件统一读写
+      （控件契约：``values()`` / ``set_values(dict)`` / ``changed`` 信号）；
+    - ``linked`` —— 保留常规行但需与本控件联动的参数名（如裁剪纵横比下拉）；
+    - ``data_source`` —— 外部数据源需求：
+      * ``"sequence_frames"`` —— 上游序列全帧（ui 经 ``panel.feed_sequence_frames`` 喂入）；
+      * ``"first_frame"`` —— 上游序列首帧/清单预览（ui 按预览路径喂入）；
+      * ``None`` —— 无需外部数据；
+    - ``widget_factory`` —— 控件工厂 ``callable(panel, param) -> QWidget``，
+      由控件侧模块提供（定义处不 import Qt，保持声明层纯净）。
+
+    ``default=None`` 的接管声明（纯声明，无自身值，如可视化裁剪）不进入
+    ``default_params()`` / 节点模型属性；有默认值的（如剃刀切割下标）照常
+    参与属性与存档，值类型与普通参数一致。
+    """
+
+    owned: tuple[str, ...] = ()
+    linked: tuple[str, ...] = ()
+    data_source: str | None = None
+    widget_factory: Any = None
+
+    def make_widget(self, panel):
+        """构造接管控件（控件工厂由参数声明提供，Qt 侧模块定义）。"""
+        if self.widget_factory is None:
+            raise NotImplementedError(f"{type(self).__name__} 未声明 widget_factory")
+        return self.widget_factory(panel, self)
+
+
+@dataclass(frozen=True)
+class RazorCutParam(TakeoverParam):
+    """序列剃刀切割参数：面板用胶片条（RazorStripPanel）接管，值仍为 int（切割下标）。
+
+    构造示例：``RazorCutParam("cut", "切割帧", default=1, minimum=1, maximum=1000000,
+    owned=("cut",), data_source="sequence_frames", widget_factory=make_razor_panel)``
+    """
+
+    minimum: int | None = None
+    maximum: int | None = None
+
+
+@dataclass(frozen=True)
+class CropOverlayParam(TakeoverParam):
+    """可视化裁剪接管声明：接管 ``left/top/right/bottom`` 四参数，保留纵横比
+    下拉（``linked``）常规行并与裁剪框联动。纯声明（``default=None``），不进入
+    节点模型属性。
+    """
+
+
+@dataclass(frozen=True)
+class PanelSpec:
+    """面板显示/装饰声明（与 Qt 无关）：替代 ParameterPanel 构造标志（ADR-0140）。
+
+    - ``scrub_frames`` —— 预览区加可拖动帧滑条（不承载参数值）；
+    - ``preview_1to1`` —— 预览框按素材原始像素 1:1（框 = 物理像素 ÷ 当前 DPR）；
+    - ``preview_bg_param`` —— 该 bool 参数变化只刷新预览框背景色，不触发运行；
+    - ``export_enabled`` —— 面板显示「导出…」按钮。
+    """
+
+    scrub_frames: bool = False
+    preview_1to1: bool = False
+    preview_bg_param: str | None = None
+    export_enabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -224,6 +293,9 @@ class NodeDefinition:
     inputs: tuple[PortDefinition, ...] = ()
     outputs: tuple[PortDefinition, ...] = ()
     params: tuple[ParamDefinition, ...] = ()
+    # 面板显示/装饰声明（scrub 滑条/1:1/透明背景/导出按钮）；接管型组件
+    # 由 params 里的 TakeoverParam 声明，面板按类型统一处理（ADR-0140）。
+    panel: PanelSpec = PanelSpec()
 
     def __post_init__(self) -> None:
         # 互斥规则（enabled_when）一致性校验：被依赖参数必须存在，且允许取值
@@ -246,4 +318,10 @@ class NodeDefinition:
                     )
 
     def default_params(self) -> dict[str, Any]:
-        return {parameter.name: deepcopy(parameter.default) for parameter in self.params}
+        return {
+            parameter.name: deepcopy(parameter.default)
+            for parameter in self.params
+            # 接管声明且无自身值（default=None，如可视化裁剪）不进入参数字典；
+            # 有默认值的接管声明（如剃刀切割下标）照常参与属性/存档/执行取参。
+            if not (isinstance(parameter, TakeoverParam) and parameter.default is None)
+        }

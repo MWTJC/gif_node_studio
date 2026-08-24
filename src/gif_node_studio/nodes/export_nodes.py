@@ -28,6 +28,7 @@ from .definitions import (
     NodeCategory,
     NodeDefinition,
     PaletteFileParam,
+    PanelSpec,
     PortDefinition,
     PortType,
 )
@@ -63,6 +64,7 @@ class IconComposeNode(SequenceNode):
                     PortDefinition("格式化清单", PortType.MANIFEST),
                 ),
                 params=(BoolParam("auto_grade", "自动分级", default=True),),
+                panel=PanelSpec(scrub_frames=True, export_enabled=True),
             ),
             help=(
                 "输入若干图片序列（每个序列必须为单帧）\n"
@@ -75,10 +77,6 @@ class IconComposeNode(SequenceNode):
                 "另输出格式化清单（各分辨率帧），供 ico分辨率查看 等分析节点使用"
             ),
         )
-
-    def create_panel(self):
-        # 与其它序列处理节点一致：可拖动滑条逐帧预览各尺寸图标；含导出按钮。
-        return ParameterPanel(self.definition, scrub_frames=True, export_enabled=True)
 
     @classmethod
     def describe_output(cls, output):
@@ -134,6 +132,7 @@ class GifExportNode(SequenceNode):
                     # 勾选后预览框改用绿幕/品红色，便于观察透明通道，不触发运行。
                     BoolParam("transparent_preview", "透明预览", default=False),
                 ),
+                panel=PanelSpec(export_enabled=True, preview_1to1=True, preview_bg_param="transparent_preview"),
             ),
             help=(
                 "输入图片序列\n"
@@ -143,17 +142,6 @@ class GifExportNode(SequenceNode):
                 "可导出到本地文件；\n"
                 "另输出格式化清单（生成的 gif），供 gif优化分析 节点查看存储情况"
             ),
-        )
-
-    def create_panel(self):
-        # preview_1to1：预览框与「图片1:1分辨率查看」节点一致——按 GIF 原始
-        # 像素尺寸显示，不缩放、不裁剪（gif 合成产物 preview.gif 为最终画布尺寸）；
-        # preview_bg_param：把「透明预览」勾选框接为纯显示选项（绿幕/品红背景）。
-        return ParameterPanel(
-            self.definition,
-            export_enabled=True,
-            preview_1to1=True,
-            preview_bg_param="transparent_preview",
         )
 
     @classmethod
@@ -228,6 +216,7 @@ class GifExportFfmpegNode(SequenceNode):
                     # 绿幕/品红色，便于观察透明通道，不触发运行。
                     BoolParam("transparent_preview", "透明预览", default=False),
                 ),
+                panel=PanelSpec(export_enabled=True, preview_1to1=True, preview_bg_param="transparent_preview"),
             ),
             help=(
                 "输入图片序列\n"
@@ -248,16 +237,6 @@ class GifExportFfmpegNode(SequenceNode):
                 "可导出到本地文件；\n"
                 "另输出格式化清单（生成的 gif），供 gif优化分析 节点查看存储情况"
             ),
-        )
-
-    def create_panel(self):
-        # 与「GIF 合成」节点一致：预览框按 GIF 原始像素 1:1 显示；
-        # 「透明预览」接为纯显示选项。
-        return ParameterPanel(
-            self.definition,
-            export_enabled=True,
-            preview_1to1=True,
-            preview_bg_param="transparent_preview",
         )
 
     @classmethod
@@ -338,6 +317,7 @@ class GifOptimizeNode(StudioNode):
                                      enabled_when=("colormap", ("自定义文件",))),
                     BoolParam("careful", "兼容模式(--careful)", default=False),
                 ),
+                panel=PanelSpec(export_enabled=True, preview_1to1=True),
             ),
             help=(
                 "输入格式化清单（GIF 合成节点生成的 GIF 文件）\n"
@@ -354,10 +334,6 @@ class GifOptimizeNode(StudioNode):
                 "优化效果可用 gif优化分析 节点目检（存储帧视图）"
             ),
         )
-
-    def create_panel(self):
-        # 与 GIF 合成节点一致：导出按钮 + 预览框按 GIF 原始像素 1:1 显示。
-        return ParameterPanel(self.definition, export_enabled=True, preview_1to1=True)
 
     @classmethod
     def describe_output(cls, output):
@@ -418,13 +394,10 @@ class PngExportNode(SequenceNode):
             definition=NodeDefinition(
                 "png_export", self.NODE_NAME, NodeCategory.OUTPUT,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                panel=PanelSpec(export_enabled=True),
             ),
             help="输入图片序列\n把上游 RGBA PNG 序列输出到所选文件夹。",
         )
-
-    def create_panel(self):
-        # 与 gif 合成节点一致：运行写入本节点缓存，导出按钮弹框选择目标路径。
-        return ParameterPanel(self.definition, export_enabled=True)
 
     # 不覆写 describe_output：PNG 导出返回文件元组（非 MultiOutput），
     # 默认行为（default_describe_output 的文件元组分支）给出
@@ -470,6 +443,7 @@ class WebpExportNode(SequenceNode):
                     # 纯显示选项（与「GIF 合成」节点一致）：预览框绿幕/品红背景。
                     BoolParam("transparent_preview", "透明预览", default=False),
                 ),
+                panel=PanelSpec(export_enabled=True, preview_1to1=True, preview_bg_param="transparent_preview"),
             ),
             help=(
                 "输入图片序列\n"
@@ -484,14 +458,6 @@ class WebpExportNode(SequenceNode):
                 "运行写缓存 preview.webp，「导出…」弹框保存（默认 output.webp）；\n"
                 "输出图片序列（原样透传）"
             ),
-        )
-
-    def create_panel(self):
-        return ParameterPanel(
-            self.definition,
-            export_enabled=True,
-            preview_1to1=True,
-            preview_bg_param="transparent_preview",
         )
 
     @classmethod
@@ -552,6 +518,7 @@ class ApngExportNode(SequenceNode):
                     # 纯显示选项（与「WebP 动画导出」节点一致）：预览框绿幕/品红背景。
                     BoolParam("transparent_preview", "透明预览", default=False),
                 ),
+                panel=PanelSpec(export_enabled=True, preview_1to1=True, preview_bg_param="transparent_preview"),
             ),
             help=(
                 "输入图片序列\n"
@@ -561,14 +528,6 @@ class ApngExportNode(SequenceNode):
                 "运行写缓存 preview.apng，「导出…」弹框保存（默认 output.apng）；\n"
                 "输出图片序列（原样透传）"
             ),
-        )
-
-    def create_panel(self):
-        return ParameterPanel(
-            self.definition,
-            export_enabled=True,
-            preview_1to1=True,
-            preview_bg_param="transparent_preview",
         )
 
     @classmethod

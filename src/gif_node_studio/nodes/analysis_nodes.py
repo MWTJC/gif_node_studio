@@ -12,6 +12,7 @@ from .definitions import (
     ChoiceParam,
     NodeCategory,
     NodeDefinition,
+    PanelSpec,
     PortDefinition,
     PortType,
 )
@@ -31,6 +32,7 @@ class PaletteViewNode(StudioNode):
                     PortDefinition("格式化清单", PortType.MANIFEST),
                     PortDefinition("序列图片", PortType.SEQUENCE),
                 ),
+                panel=PanelSpec(preview_1to1=True),
             ),
             help=(
                 "输入图片序列/格式化清单\n"
@@ -38,10 +40,6 @@ class PaletteViewNode(StudioNode):
                 "色板图为固定 16×16 色块（缺色格透明），预览框按原始像素 1:1 显示；"
             ),
         )
-
-    def create_panel(self):
-        # 色板图按原始像素尺寸 1:1 显示（固定 16×16 网格，不缩放不裁剪）。
-        return ParameterPanel(self.definition, preview_1to1=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -70,20 +68,13 @@ class ResolutionViewNode(StudioNode):
                     PortDefinition("序列图片", PortType.SEQUENCE),
                 ),
                 params=(BoolParam("transparent_bg", "透明背景", default=True),),
+                panel=PanelSpec(scrub_frames=True, preview_1to1=True, preview_bg_param="transparent_bg"),
             ),
             help=(
                 "输入图片序列/格式化清单\n"
                 "完全按素材原始像素尺寸 1:1 显示，不缩放、不裁剪。\n"
                 "便于观察序列的透明通道。"
             ),
-        )
-
-    def create_panel(self):
-        # 序列输入可逐帧滑条查看；GIF 清单走 QMovie 播放；预览框 1:1 不缩放；
-        # 「透明背景」勾选框为纯显示选项（只刷新预览框背景色，不触发运行）。
-        return ParameterPanel(
-            self.definition, scrub_frames=True, preview_1to1=True,
-            preview_bg_param="transparent_bg",
         )
 
     @classmethod
@@ -140,6 +131,7 @@ class GifAnalysisNode(StudioNode):
                     ChoiceParam("view_mode", "解码方式", default="存储帧", choices=("存储帧", "合成帧")),
                     BoolParam("transparent_bg", "透明背景", default=False),
                 ),
+                panel=PanelSpec(scrub_frames=True, preview_1to1=True, preview_bg_param="transparent_bg"),
             ),
             help=(
                 "输入格式化清单（GIF 文件）\n"
@@ -149,13 +141,6 @@ class GifAnalysisNode(StudioNode):
                 "解码方式：存储帧=按文件实际存储（默认），合成帧=coalesce 完整帧供对照；\n"
                 "透明背景：勾选后预览框改用绿幕/品红或棋盘格底纹，便于观察透明像素。"
             ),
-        )
-
-    def create_panel(self):
-        # 存储帧逐帧 1:1 查看（滑条逐帧）；「透明背景」勾选框为纯显示选项。
-        return ParameterPanel(
-            self.definition, scrub_frames=True, preview_1to1=True,
-            preview_bg_param="transparent_bg",
         )
 
     @classmethod
@@ -184,6 +169,7 @@ class IcoAnalysisNode(StudioNode):
                 params=(
                     BoolParam("transparent_bg", "透明背景", default=True),
                 ),
+                panel=PanelSpec(preview_1to1=True, preview_bg_param="transparent_bg"),
             ),
             help=(
                 "输入格式化清单（ico 合成输出的各分辨率帧）\n"
@@ -191,10 +177,6 @@ class IcoAnalysisNode(StudioNode):
                 "透明区域透出棋盘格底纹；元数据列出各分辨率。"
             ),
         )
-
-    def create_panel(self):
-        # 拼贴图按原始像素尺寸 1:1 显示（框 = 拼贴图尺寸，不缩放）。
-        return ParameterPanel(self.definition, preview_1to1=True, preview_bg_param="transparent_bg",)
 
     @classmethod
     def execute(cls, inputs, params, backend):

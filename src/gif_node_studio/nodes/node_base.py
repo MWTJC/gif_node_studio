@@ -233,7 +233,13 @@ class StudioNode(BaseNode, ABC):
         self.embedded.sync_geometry()
 
     def create_panel(self) -> ParameterPanel:
-        """Override in a concrete node when its controls need a custom layout."""
+        """构造参数面板：完全由节点声明驱动（ADR-0140），无需覆写。
+
+        - ``definition.panel``（``PanelSpec``）—— 显示/装饰特征（scrub 滑条、
+          1:1 预览、透明背景、导出按钮）；
+        - ``definition.params`` 里的 ``TakeoverParam`` —— 接管型复合控件
+          （序列剃刀 / 可视化裁剪）由面板按声明统一构造。
+        """
         return ParameterPanel(self.definition)
 
     @classmethod

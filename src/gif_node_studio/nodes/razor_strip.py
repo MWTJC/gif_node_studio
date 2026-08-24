@@ -1,6 +1,6 @@
 """序列剃刀可视化：帧缩略图胶片条 + 可拖动的红色剃刀线（PR 剃刀工具式切割）。
 
-``RazorStripWidget`` 是「序列剃刀」节点的鼠标交互组件（新实现）：
+``RazorStripWidget`` 是「序列剃刀」节点的鼠标交互组件（胶片条画布，ADR-0135）：
 
 - 输入序列全部帧以缩略图横向铺成胶片条（等比缩放到固定行高，长序列自动
   跨帧采样显示——采样只影响**显示**，切割位置始终按帧边界精确映射）；
@@ -10,6 +10,10 @@
 - 信号：拖拽期间实时发 ``cut_changed(int)``（切割边界下标）；手势开始/结束
   发 ``gesture_begin`` / ``gesture_end``，供上层把整个拖拽折叠为一条撤销记录
   （与 ``CropOverlayWidget`` 同约定）；帧集合变化发 ``frames_changed``。
+
+``RazorStripPanel`` 是接管面板（ADR-0140）：容器内嵌胶片条 + 切割处两侧帧
+实时预览（段A末帧/段B首帧）+ 切割位置只读，作为 ``RazorCutParam`` 的复合
+控件直接在节点内声明使用。
 
 绘制坐标约定：逻辑空间 = (0..N) × (0..THUMB_HEIGHT)（每个帧占 1 个逻辑单位
 宽）；绘制/命中时按 ``scale = min(1, 条宽 / (N·cell_w))`` 均匀缩放（长序列
@@ -22,6 +26,8 @@ from __future__ import annotations
 import math
 
 from PySide6 import QtCore, QtGui, QtWidgets
+
+from .preview_widgets import CheckerPreviewLabel
 
 class RazorStripWidget(QtWidgets.QWidget):
     """帧胶片条 + 可拖动剃刀线。
@@ -121,6 +127,10 @@ class RazorStripWidget(QtWidgets.QWidget):
 
     def cut(self) -> int:
         return self._cut
+
+    def frames(self) -> list[str]:
+        """当前胶片条帧路径列表（只读副本，供接管面板取切割处帧）。"""
+        return list(self._frames)
 
     def frame_count(self) -> int:
         return len(self._frames)
@@ -289,3 +299,126 @@ class RazorStripWidget(QtWidgets.QWidget):
             ])
         )
         painter.end()
+
+
+class RazorStripPanel(QtWidgets.QWidget):
+    """序列剃刀接管面板（复合控件，ADR-0140）：胶片条 + 切割处两侧帧预览 + 只读。
+
+    作为 ``RazorCutParam`` 的接管控件（``widget_factory=make_razor_panel``）在
+    节点 params 中声明即排版，替代旧面板 ``razor_strip=True`` 构造标志。
+
+    接管控件契约：
+    - ``changed`` —— 拖拽切割后发出（面板据此发 ``changed(values())``）；
+    - ``values()`` / ``set_values(dict)`` —— 按参数名读写（``{"cut": int}``）；
+    - ``gesture_begin`` / ``gesture_end`` —— 拖拽手势（上层折叠为一条撤销记录）；
+    - ``set_frames`` —— 喂入上游序列帧路径（``data_source="sequence_frames"``）；
+    - ``release_content`` —— 清空两侧预览与只读（**不误伤胶片条帧**：帧由
+      ``set_frames`` 显式管理，与旧面板 release_preview 同语义）。
+    """
+
+    changed = QtCore.Signal()
+    gesture_begin = QtCore.Signal()
+    gesture_end = QtCore.Signal()
+
+    SIDE_PREVIEW_SIZE = 96  # 两侧预览适配框边长
+
+    def __init__(self, panel=None, param=None):
+        super().__init__(None)
+        self._panel = panel
+        self.strip = RazorStripWidget()  # 胶片条画布（原交互控件）
+        self.strip.cut_changed.connect(self._on_cut_changed)
+        self.strip.gesture_begin.connect(self.gesture_begin)
+        self.strip.gesture_end.connect(self.gesture_end)
+        self.side_a, self.preview_a = self._side_preview("段A末帧")
+        self.side_b, self.preview_b = self._side_preview("段B首帧")
+        sides = QtWidgets.QHBoxLayout()
+        sides.setContentsMargins(0, 0, 0, 0)
+        sides.addWidget(self.side_a, 1)
+        sides.addWidget(self.side_b, 1)
+        sides_wrap = QtWidgets.QWidget()
+        sides_wrap.setLayout(sides)
+        self.readout = QtWidgets.QLabel("切割位置：—")
+        self.readout.setWordWrap(True)
+        self.readout.setStyleSheet("color:#ff8a8a;")
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.strip)
+        layout.addWidget(sides_wrap)
+        layout.addWidget(self.readout)
+
+    def _side_preview(self, caption: str) -> tuple[QtWidgets.QWidget, CheckerPreviewLabel]:
+        """切割处一侧预览：标题 + 96×96 适配框（与旧面板 RESULT_PREVIEW_SIZE 一致）。"""
+        column = QtWidgets.QVBoxLayout()
+        column.setContentsMargins(0, 0, 0, 0)
+        cap = QtWidgets.QLabel(caption)
+        cap.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        cap.setStyleSheet("color:#b8bdc7;")
+        label = CheckerPreviewLabel("—")
+        label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        label.set_fit_box(self.SIDE_PREVIEW_SIZE, self.SIDE_PREVIEW_SIZE)
+        column.addWidget(cap)
+        column.addWidget(label, 1)
+        wrap = QtWidgets.QWidget()
+        wrap.setLayout(column)
+        return wrap, label
+
+    # --- 接管契约 ---
+
+    def set_frames(self, frames: list[str]) -> None:
+        """喂入上游序列帧路径（空列表 = 无预览）；随后刷新两侧预览与只读。"""
+        self.strip.set_frames(list(frames or []))
+        self._refresh_ui()
+
+    def set_cut(self, cut: int) -> None:
+        self.strip.set_cut(cut)
+        self._refresh_ui()
+
+    def cut(self) -> int:
+        return self.strip.cut()
+
+    def values(self) -> dict:
+        return {"cut": self.cut()}
+
+    def set_values(self, values: dict) -> None:
+        if "cut" in values:
+            self.set_cut(int(values["cut"]))
+
+    def release_content(self) -> None:
+        """清空两侧预览与只读（不误伤胶片条帧，帧由 set_frames 显式管理）。"""
+        self.preview_a.clear_content()
+        self.preview_b.clear_content()
+        self.readout.setText("切割位置：—")
+
+    # --- 内部 ---
+
+    def _on_cut_changed(self, _cut: int) -> None:
+        self._refresh_ui()
+        self.changed.emit()
+
+    def _refresh_ui(self) -> None:
+        """刷新两侧帧预览（段A末帧/段B首帧）与切割位置只读（拖拽/程序化共用）。"""
+        cut = self.strip.cut()
+        total = self.strip.frame_count()
+        frames = self.strip.frames()
+        if not frames or not (1 <= cut <= total - 1):
+            self.preview_a.clear_content()
+            self.preview_b.clear_content()
+            self.readout.setText("切割位置：—")
+            return
+        a_pixmap = QtGui.QPixmap(frames[cut - 1])  # 段A末帧（切割线左侧）
+        b_pixmap = QtGui.QPixmap(frames[cut])      # 段B首帧（切割线右侧）
+        if a_pixmap.isNull() or b_pixmap.isNull():
+            self.preview_a.clear_content()
+            self.preview_b.clear_content()
+            self.readout.setText("切割位置：—")
+            return
+        self.preview_a.set_content(a_pixmap)
+        self.preview_b.set_content(b_pixmap)
+        self.readout.setText(
+            f"切割位置：第 {cut} 帧后（段A 1..{cut} / 段B {cut + 1}..{total}）"
+        )
+
+
+def make_razor_panel(panel, param):
+    """``RazorCutParam`` 的控件工厂（供 ``TakeoverParam.widget_factory`` 引用）。"""
+    return RazorStripPanel(panel, param)

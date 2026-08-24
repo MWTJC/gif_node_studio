@@ -15,21 +15,24 @@
   调用 `backend.crop_sequence`，直接裁剪**已格式化**的图片序列，节点可放在处理链
   任意位置（旋转/缩放/叠加等前后均可）。旧 kind `crop` 已删除，旧存档读取时该
   节点被跳过并弹窗提示（ADR-0080 的 unknown_types 路径）。
-- **可视化裁剪（1:1）**：`SequenceCropNode.create_panel()` 返回
-  `ParameterPanel(..., crop_overlay=True, preview_1to1=True)`，预览区为
-  `CropOverlayWidget`（`nodes/crop_overlay.py`）——**1:1 模式**：预览框 =
-  素材物理像素 ÷ 当前 DPR（跟随图片，与 `CheckerPreviewLabel` 1:1 终版同语义，
-  见 ADR-0086），内容按设备像素 1:1 绘制（关平滑），裁剪交互直接面对原始像素；
-  `set_1to1(False)` 可退回旧「固定 200×200 等比适配」交互区。
+- **可视化裁剪（1:1）**：`SequenceCropNode` 声明接管型参数
+  `CropOverlayParam("crop", ..., owned=("left","top","right","bottom"),
+  linked=("aspect",), data_source="first_frame", widget_factory=make_crop_panel)`
+  + `PanelSpec(preview_1to1=True)`（ADR-0140）——面板按声明自动构造
+  `CropOverlayPanel`（`nodes/crop_overlay.py`：画布 + 结果缩略图 + 数值只读，
+  内嵌纵横比联动），**1:1 模式**：预览框 = 素材物理像素 ÷ 当前 DPR（跟随图片，
+  与 `CheckerPreviewLabel` 1:1 终版同语义，见 ADR-0086），内容按设备像素 1:1
+  绘制（关平滑），裁剪交互直接面对原始像素；`set_1to1(False)` 可退回旧「固定
+  200×200 等比适配」交互区。
   在源图上绘制四条红色裁剪线（框外压暗即被裁部分，含三分构图辅助线与四角手柄），
   支持鼠标拖边/拖角/框内平移，越界自动钳制（保证左<右、上<下，最小约 2px，
   杜绝非法 `CropSpec`）；拖拽实时发 `values_changed`（归一化）→ 面板 `changed`
   （百分比）→ 参数/自动运行（限频 1/3s）；面板「结果」缩略图（96×96）按当前
   参数**实时裁剪源图**（不依赖运行）。
 - overlay 的源图 = 上游输出序列首帧（未应用本节点裁剪）：`ui.preview_path_for_node`
-  对 `kind=="sequence_crop"` 优先返回 `_crop_overlay_source`（上游
-  `SequenceArtifact.frames[0]`，链式语义一致：第二个裁剪的红框画在第一个裁剪的
-  结果上）；无上游时回退自身输出预览。
+  按 `panel.takeover_data_sources()` 能力探测（含 `"first_frame"` 时）返回
+  `_upstream_first_frame_path`（上游 `SequenceArtifact.frames[0]`，链式语义一致：
+  第二个裁剪的红框画在第一个裁剪的结果上）；无上游时回退自身输出预览。
 - **1:1 框跟随图片 + 跨屏重建**：overlay 尺寸 = 素材物理像素 ÷ 当前 DPR，换图/
   跨屏后 `_update_size` 发 `geometry_changed` → 面板 → 节点重排；窗口跨屏时
   `MainWindow._refresh_all_preview_dpr` → `panel.refresh_preview_dpr(dpr)` →
@@ -48,27 +51,29 @@
   `razor_a_*` / `razor_b_*` 两个 job 目录，越界/单帧序列报清晰中文错误），
   按 `MultiOutput` 端口名 `段A` / `段B` 输出（多输出端口名解析，与 RGBA
   通道分离同款）。
-- `create_panel()` 返回 `ParameterPanel(..., razor_strip=True)`，预览区为
-  `RazorStripWidget`（`nodes/razor_strip.py`，新鼠标组件）——帧缩略图横向铺成
-  胶片条（等比缩放到固定行高 56px，条宽上限 420px；**长序列跨帧采样显示**
-  ——采样只影响显示，切割位置始终按全部帧边界精确映射），红色剃刀线 + 顶部
-  三角刀柄标记切割边界；鼠标在条上按下/拖动移动剃刀（吸附最近帧边界，两端
-  各留 1 帧保证两段非空）；拖拽实时发 `cut_changed(int)` → 面板 `changed`
-  （携带 cut）→ 参数/自动运行（限频 1/3s）。
+- `SequenceRazorNode` 声明接管型参数 `RazorCutParam("cut", "切割帧", ...,
+  owned=("cut",), data_source="sequence_frames", widget_factory=make_razor_panel)`
+  （ADR-0140）——面板按声明自动构造 `RazorStripPanel`（`nodes/razor_strip.py`：
+  胶片条 + 切割处两侧预览 + 只读，替代旧 `ParameterPanel(..., razor_strip=True)`），
+  帧缩略图横向铺成胶片条（等比缩放到固定行高 56px，条宽上限 420px；**长序列
+  跨帧采样显示**——采样只影响显示，切割位置始终按全部帧边界精确映射），红色
+  剃刀线 + 顶部三角刀柄标记切割边界；鼠标在条上按下/拖动移动剃刀（吸附最近帧
+  边界，两端各留 1 帧保证两段非空）；拖拽实时发 `cut_changed(int)` → 面板
+  `changed`（携带 cut）→ 参数/自动运行（限频 1/3s）。
 - 面板在胶片条下方显示**切割处两侧帧实时预览**：段A末帧（切割线左侧）/
   段B首帧（切割线右侧），96×96 适配框，从上游帧直接读图（**不依赖运行**）；
   只读行显示「切割位置：第 i 帧后（段A 1..i / 段B i+1..N）」。
 - 剃刀条帧 = 上游输出序列产物（未应用本节点切割）：`ui.preview_path_for_node`
-  对 `kind=="sequence_razor"` 调用 `_razor_source`（上游 `SequenceArtifact`
-  全帧；上游为多输出节点取首个可显示序列；上游为清单时无帧，胶片条清空
-  显示「无预览」）；无上游时同样清空。
+  按 `panel.takeover_data_sources()` 能力探测（含 `"sequence_frames"` 时）调用
+  `_upstream_sequence_frames`（上游 `SequenceArtifact` 全帧；上游为多输出节点取
+  首个可显示序列；上游为清单时无帧，胶片条清空显示「无预览」）；无上游时同样清空。
 - **拖拽撤销折叠**：与裁剪节点同款 `MainWindow._param_gesture_*`——整个拖拽
   手势折叠为一条撤销记录；空手势不产生撤销记录。
 
 ## 帧滑动预览（格式化 / 序列往复 / 颜色深度 / 抽帧节点）
 
-- `FormatNode`、`PingPongNode`（序列倒带）、`DitherNode`、`SamplingNode` 的 `create_panel()`
-  返回 `ParameterPanel(..., scrub_frames=True)`，
+- `FormatNode`、`PingPongNode`（序列倒带）、`DitherNode`、`SamplingNode` 等节点的
+  `NodeDefinition` 声明 `panel=PanelSpec(scrub_frames=True)`（ADR-0140），
   预览区下方有帧滑条 + 「帧 i/N」标签；无输出时禁用。
 - UI 在步骤成功/单节点成功后，若结果为 `SequenceArtifact`，
   调用 `panel.set_sequence_frames(result.frames)` 喂入帧路径；拖动滑条即时切换预览帧。
@@ -81,7 +86,7 @@ node.preview_output（GIF 导出专用预览） → SequenceArtifact.frames[0] �
 
 - 预览框固定为 **200×200（1:1）**，不随预览内容变化；显示内容大于预览框时保持纵横比缩小显示，小于等于预览框时原尺寸显示（`CheckerPreviewLabel` 适配模式，见下方 DPI 说明）。
   两个例外：**图片1:1分辨率查看**（`res1to1_view`）与 **GIF 合成节点**（`gif_export`）通过
-  `ParameterPanel(..., preview_1to1=True)` 按素材原始像素尺寸 1:1 显示（GIF 合成产物
+  `PanelSpec(preview_1to1=True)` 按素材原始像素尺寸 1:1 显示（GIF 合成产物
   `preview.gif` 的预览框 = 动画画布尺寸，不缩放；见关键 ADR-0040）。
 
 ## 预览框高 DPI 像素校正（ADR-0086）

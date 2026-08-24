@@ -6,6 +6,7 @@ from ..core.domain import MultiOutput
 from .definitions import (
     NodeCategory,
     NodeDefinition,
+    PanelSpec,
     PortDefinition,
     PortType,
 )
@@ -28,6 +29,7 @@ class ChannelSplitNode(SequenceNode):
                     PortDefinition("B", PortType.SEQUENCE, show_name=True),
                     PortDefinition("A", PortType.SEQUENCE, show_name=True),
                 ),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n"
@@ -35,9 +37,6 @@ class ChannelSplitNode(SequenceNode):
                 "输出四个图片序列"
             ),
         )
-
-    def create_panel(self):
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -68,6 +67,7 @@ class ChannelMergeNode(SequenceNode):
                     PortDefinition("A", PortType.SEQUENCE, show_name=True),
                 ),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列RGBA\n"
@@ -76,10 +76,6 @@ class ChannelMergeNode(SequenceNode):
                 "输出图片序列"
             ),
         )
-
-    def create_panel(self):
-        # 与格式化/通道分离节点一致：可拖动滑条逐帧预览合并结果。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -105,6 +101,7 @@ class AlphaSplitNode(SequenceNode):
                 "alpha_split", self.NODE_NAME, NodeCategory.CHANNEL,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("透明度通道", PortType.SEQUENCE),),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n"
@@ -112,10 +109,6 @@ class AlphaSplitNode(SequenceNode):
                 "输出透明度通道序列"
             ),
         )
-
-    def create_panel(self):
-        # 与通道分离节点一致：可拖动滑条逐帧预览 alpha 灰度序列。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -138,6 +131,7 @@ class AlphaMergeNode(SequenceNode):
                     PortDefinition("透明度通道", PortType.SEQUENCE, show_name=True),
                 ),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列 RGB序列、透明度通道\n"
@@ -147,10 +141,6 @@ class AlphaMergeNode(SequenceNode):
                 "输出图片序列"
             ),
         )
-
-    def create_panel(self):
-        # 与通道合并节点一致：可拖动滑条逐帧预览合并结果。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):

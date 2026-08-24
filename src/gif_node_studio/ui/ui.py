@@ -1707,20 +1707,22 @@ class MainWindow(QtWidgets.QMainWindow):
 
 
     def preview_path_for_node(self, node):
-        if node.KIND == "sequence_razor":
-            # 序列剃刀：面板胶片条显示「未应用本节点切割」的上游序列帧（拖拽
-            # 实时预览切割处两侧帧，不依赖运行）；随上游变化刷新，无上游时清空。
-            source = self._razor_source(node)
-            if source is not None:
-                node.panel.set_razor_frames(source.frames)
-            else:
-                node.panel.set_razor_frames([])
+        # 接管组件（TakeoverParam，ADR-0140）：按面板声明的数据源需求分发，
+        # 不再按节点 KIND 特判——新接管组件（胶片条/裁剪框等）无需改 ui。
+        sources = node.panel.takeover_data_sources()
+        if "sequence_frames" in sources:
+            # 胶片条类接管（序列剃刀）：面板显示「未应用本节点切割」的上游
+            # 序列帧（拖拽实时预览切割处两侧帧，不依赖运行）；随上游变化
+            # 刷新，无上游时清空。
+            source = self._upstream_sequence_frames(node)
+            node.panel.feed_sequence_frames(source.frames if source else [])
             return None
-        if node.KIND == "sequence_crop":
-            # 可视化裁剪：面板 overlay 显示「未应用本节点裁剪」的源图
-            # （上游输出序列首帧/清单预览，不依赖本节点是否已运行），红框即
-            # 本节点裁剪范围；裁剪结果由面板的结果缩略图按当前参数实时裁剪源图生成。
-            source = self._crop_overlay_source(node)
+        if "first_frame" in sources:
+            # 裁剪框类接管（可视化裁剪）：面板 overlay 显示「未应用本节点
+            # 裁剪」的源图（上游输出序列首帧/清单预览，不依赖本节点是否已
+            # 运行），红框即本节点裁剪范围；裁剪结果由面板的结果缩略图按
+            # 当前参数实时裁剪源图生成。
+            source = self._upstream_first_frame_path(node)
             if source is not None:
                 return source
         output = node.preview_output or node.output_data
@@ -1745,8 +1747,8 @@ class MainWindow(QtWidgets.QMainWindow):
         return None
 
 
-    def _crop_overlay_source(self, node):
-        """裁剪节点可视化 overlay 的源图：上游输出（未应用本节点裁剪）。
+    def _upstream_first_frame_path(self, node):
+        """裁剪框类接管的源图：上游输出（未应用本节点裁剪）的首帧路径。
 
         链式裁剪时上游也是裁剪节点，其输出序列首帧已是「被上游裁过」的图，
         与链式语义一致（本节点的红框画在上游结果上）。上游输出可能是：
@@ -1763,8 +1765,8 @@ class MainWindow(QtWidgets.QMainWindow):
                     return Path(data.preview)
         return None
 
-    def _razor_source(self, node):
-        """剃刀节点胶片条的源序列：上游输出序列产物（未应用本节点切割）。
+    def _upstream_sequence_frames(self, node):
+        """胶片条类接管的源序列：上游输出序列产物（未应用本节点切割）。
 
         链式剃刀时上游也是剃刀节点，其输出为多输出（段A/段B），取首个可显示
         序列（与预览优先级一致）；上游为清单（未格式化）时无帧可显示，返回

@@ -17,6 +17,7 @@ from .definitions import (
     IntParam,
     NodeCategory,
     NodeDefinition,
+    PanelSpec,
     PortDefinition,
     PortType,
     VideoFileParam,
@@ -128,6 +129,7 @@ class BlankSequenceNode(StudioNode):
                     IntParam("frames", "帧数", default=1, minimum=1, maximum=100000, widget="spin"),
                     ColorParam("key_color", "背景色", default="#ffffff"),
                 ),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "无输入\n"
@@ -136,10 +138,6 @@ class BlankSequenceNode(StudioNode):
                 "输出图片序列"
             ),
         )
-
-    def create_panel(self):
-        # 与格式化节点一致：可拖动滑条逐帧预览序列图片。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -175,6 +173,7 @@ class GradientSequenceNode(StudioNode):
                     ColorParam("end_color", "终点颜色", default="#ffffff"),
                     FloatParam("angle", "渐变角度", default=0, minimum=-180, maximum=180, widget="slider"),
                 ),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "无输入\n"
@@ -182,10 +181,6 @@ class GradientSequenceNode(StudioNode):
                 "输出图片序列"
             ),
         )
-
-    def create_panel(self):
-        # 与「空白序列」一致：可拖动滑条逐帧预览序列图片。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):

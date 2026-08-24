@@ -11,11 +11,14 @@ from .definitions import (
     IntParam,
     NodeCategory,
     NodeDefinition,
+    PanelSpec,
     PortDefinition,
     PortType,
+    RazorCutParam,
 )
 from .node_base import StudioNode
 from .parameter_panel import ParameterPanel
+from .razor_strip import make_razor_panel
 
 class SequenceNode(StudioNode):
     """序列族基类：只拥有共享的输入校验。"""
@@ -36,6 +39,7 @@ class PingPongNode(SequenceNode):
                 "ping_pong", self.NODE_NAME, NodeCategory.SEQUENCE,
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n"
@@ -43,10 +47,6 @@ class PingPongNode(SequenceNode):
                 "输出图片序列"
             ),
         )
-
-    def create_panel(self):
-        # 与格式化节点一致：可拖动滑条逐帧预览序列图片。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -79,6 +79,7 @@ class SequenceAddNode(SequenceNode):
                     ChoiceParam("resample", "缩放算法", options=RESAMPLE),
                     ChoiceParam("strategy", "缩放策略", options=SCALE_STRATEGY),
                 ),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列B（待处理，被缩放后追加）、序列A（基准，决定画布与输出顺序）\n"
@@ -86,9 +87,6 @@ class SequenceAddNode(SequenceNode):
                 "输出图片序列（= A 全部帧 + 缩放后的 B 帧）"
             ),
         )
-
-    def create_panel(self):
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -132,6 +130,7 @@ class SequenceOverlayNode(SequenceNode):
                     ChoiceParam("resample", "缩放算法", options=RESAMPLE),
                     ChoiceParam("strategy", "缩放策略", options=SCALE_STRATEGY),
                 ),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列A（基础，画布/底层）、序列B（叠加，顶层）\n"
@@ -142,10 +141,6 @@ class SequenceOverlayNode(SequenceNode):
                 "输出图片序列"
             ),
         )
-
-    def create_panel(self):
-        # 与「序列相加」一致：可拖动滑条逐帧预览叠加结果。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -178,6 +173,7 @@ class SequenceTrimNode(SequenceNode):
                     IntParam("start", "起始帧", default=0, minimum=0, maximum=1000000, widget="spin"),
                     IntParam("end", "结束帧", default=0, minimum=0, maximum=1000000, widget="spin"),
                 ),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n"
@@ -185,10 +181,6 @@ class SequenceTrimNode(SequenceNode):
                 "输出图片序列"
             ),
         )
-
-    def create_panel(self):
-        # 与格式化/抽帧节点一致：可拖动滑条逐帧预览截取结果。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -223,7 +215,15 @@ class SequenceRazorNode(SequenceNode):
                     PortDefinition("段B", PortType.SEQUENCE, show_name=True),
                 ),
                 params=(
-                    IntParam("cut", "切割帧", default=1, minimum=1, maximum=1000000, widget="spin"),
+                    # 接管型参数（ADR-0140）：面板用胶片条（RazorStripPanel）
+                    # 接管 cut 参数行，值由拖拽直接读写，不再生成数值滑条。
+                    RazorCutParam(
+                        "cut", "切割帧",
+                        default=1, minimum=1, maximum=1000000,
+                        owned=("cut",),
+                        data_source="sequence_frames",
+                        widget_factory=make_razor_panel,
+                    ),
                 ),
             ),
             help=(
@@ -235,10 +235,6 @@ class SequenceRazorNode(SequenceNode):
                 "输出两个图片序列（段A、段B）"
             ),
         )
-
-    def create_panel(self):
-        # 剃刀条面板：胶片条 + 可拖动剃刀线 + 切割处两侧帧实时预览。
-        return ParameterPanel(self.definition, razor_strip=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -272,6 +268,7 @@ class ResolutionAlignNode(SequenceNode):
                     ChoiceParam("resample", "缩放算法", options=RESAMPLE),
                     ChoiceParam("strategy", "缩放策略", options=SCALE_STRATEGY),
                 ),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列B（待处理，被缩放）、序列A（基准，决定目标分辨率）\n"
@@ -279,10 +276,6 @@ class ResolutionAlignNode(SequenceNode):
                 "输出处理后的 B 序列（帧数不变，尺寸 = A 的尺寸）。"
             ),
         )
-
-    def create_panel(self):
-        # 与「序列相加」一致：可拖动滑条逐帧预览处理后的 B 序列。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -322,6 +315,7 @@ class LengthAlignNode(SequenceNode):
                 ),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(ChoiceParam("method", "方式", options=LENGTH_ALIGN_METHOD),),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列B（待处理，被统一长度）、序列A（基准，决定目标长度）\n"
@@ -333,10 +327,6 @@ class LengthAlignNode(SequenceNode):
                 "输出图片序列"
             ),
         )
-
-    def create_panel(self):
-        # 与「序列截取」一致：可拖动滑条逐帧预览截取后的 B 序列。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -370,16 +360,13 @@ class SamplingNode(SequenceNode):
                     IntParam("input_fps", "定义帧速", default=30, minimum=1, maximum=100000, widget="spin"),
                     IntParam("output_fps", "输出帧速", default=12, minimum=1, maximum=100000, widget="spin"),
                 ),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n按定义帧速与输出帧速的比值抽帧；"
                 "\n输出图片序列"
             ),
         )
-
-    def create_panel(self):
-        # 与格式化节点一致：可拖动滑条逐帧预览序列图片。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -418,6 +405,7 @@ class StaticHoldNode(SequenceNode):
                     ChoiceParam("reference", "参考帧", options=STATIC_HOLD_REFERENCE),
                     IntParam("neighbors", "邻域判定", default=4, minimum=0, maximum=8),
                 ),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n"
@@ -434,10 +422,6 @@ class StaticHoldNode(SequenceNode):
                 "共享调色板量化无帧间闪烁，gifsicle 可把静止区域合并为未变化区域（体积下降）。"
             ),
         )
-
-    def create_panel(self):
-        # 与其它序列处理节点一致：可拖动滑条逐帧预览序列图片。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):
@@ -473,6 +457,7 @@ class FrameFreezeNode(SequenceNode):
                     ChoiceParam("end", "冻结位置", options=FREEZE_END),
                     IntParam("count", "冻结延长帧数", default=1, minimum=0, maximum=100000, widget="spin"),
                 ),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n"
@@ -485,10 +470,6 @@ class FrameFreezeNode(SequenceNode):
                 "输出图片序列"
             ),
         )
-
-    def create_panel(self):
-        # 与其它序列处理节点一致：可拖动滑条逐帧预览冻结结果。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):

@@ -1,4 +1,12 @@
-"""画面裁剪可视化：源图上绘制红色裁剪线，拖拽实时调整（百分比参数接管）。"""
+"""画面裁剪可视化：源图上绘制红色裁剪线，拖拽实时调整（百分比参数接管）。
+
+``CropOverlayWidget`` 是裁剪交互画布：源图上绘制四条红色裁剪线，支持鼠标
+拖动调整裁剪范围（归一化值，与 ``CropSpec`` 一致）。
+
+``CropOverlayPanel`` 是接管面板（ADR-0140）：容器内嵌画布 + 结果缩略图 +
+数值只读，并联动纵横比下拉（``CropOverlayParam.linked``），作为接管控件
+直接在节点 params 中声明使用（替代旧面板 ``crop_overlay=True`` 构造标志）。
+"""
 
 from __future__ import annotations
 
@@ -6,6 +14,8 @@ import math
 from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtWidgets
+
+from .definitions import ChoiceParam
 
 class CropOverlayWidget(QtWidgets.QWidget):
     """可视化裁剪控件：在源图上绘制四条红色裁剪线，支持鼠标拖动调整裁剪范围。
@@ -651,3 +661,150 @@ class CropOverlayWidget(QtWidgets.QWidget):
                 QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignTop,
                 label,
             )
+
+
+class CropOverlayPanel(QtWidgets.QWidget):
+    """可视化裁剪接管面板（复合控件，ADR-0140）：画布 + 结果缩略图 + 数值只读。
+
+    作为 ``CropOverlayParam`` 的接管控件（``widget_factory=make_crop_panel``）
+    在节点 params 中声明即排版，替代旧面板 ``crop_overlay=True`` 构造标志：
+    接管 ``owned``（left/top/right/bottom）参数的值读写，保留 ``linked``
+    （纵横比）参数常规行并联动锁定裁剪框比例。
+
+    接管控件契约：
+    - ``changed`` —— 拖拽/纵横比联动后发出（面板据此发 ``changed(values())``）；
+    - ``values()`` / ``set_values(dict)`` —— 按参数名读写**百分比**（面板侧
+      值域，内部归一化换算由本控件承担）；
+    - ``gesture_begin`` / ``gesture_end`` —— 拖拽手势（上层折叠为一条撤销记录）；
+    - ``set_image`` —— 喂入上游源图（``data_source="first_frame"``）；
+    - ``release_content`` —— 清空源图、结果缩略图与只读；
+    - ``refresh_dpr`` —— 跨屏重建 1:1 画布（与 CheckerPreviewLabel 同约定）。
+    """
+
+    changed = QtCore.Signal()
+    gesture_begin = QtCore.Signal()
+    gesture_end = QtCore.Signal()
+    geometry_changed = QtCore.Signal()
+
+    RESULT_PREVIEW_SIZE = 96  # 结果缩略图边长（随拖拽实时更新，不依赖运行）
+
+    def __init__(self, panel=None, param=None):
+        super().__init__(None)
+        self._panel = panel
+        self._param = param
+        self.canvas = CropOverlayWidget()
+        # 1:1 显示模式由节点面板声明（PanelSpec.preview_1to1）派生；
+        # 适配模式退回画布固定 200×200。
+        if panel is not None:
+            self.canvas.set_1to1(panel.definition.panel.preview_1to1)
+        self.canvas.values_changed.connect(self._on_values_changed)
+        self.canvas.gesture_begin.connect(self.gesture_begin)
+        self.canvas.gesture_end.connect(self.gesture_end)
+        # 1:1 框跟随图片尺寸变化 → 面板几何变化 → 节点重排（与预览标签同约定）。
+        self.canvas.geometry_changed.connect(self.geometry_changed.emit)
+        self.result_preview = QtWidgets.QLabel("—")
+        self.result_preview.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.result_preview.setFixedSize(self.RESULT_PREVIEW_SIZE, self.RESULT_PREVIEW_SIZE)
+        self.result_preview.setStyleSheet("background:#14161a;border:1px solid #444;color:#8a9099;")
+        self.readout = QtWidgets.QLabel("左 0% · 上 0% · 右 100% · 下 100%")
+        self.readout.setWordWrap(True)
+        self.readout.setStyleSheet("color:#ff8a8a;")
+        result_row = QtWidgets.QHBoxLayout()
+        result_row.setContentsMargins(0, 0, 0, 0)
+        result_row.addWidget(QtWidgets.QLabel("结果"), 1)
+        result_row.addWidget(self.result_preview)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.canvas)
+        layout.addLayout(result_row)
+        layout.addWidget(self.readout)
+        self._link_aspect(panel, param)
+
+    # --- 纵横比联动（linked 参数常规行 → 画布锁定） ---
+
+    def _link_aspect(self, panel, param) -> None:
+        """连接纵横比下拉（``linked`` 参数，常规行）→ ``set_aspect_ratio``。
+
+        控件在面板常规行之后构造（linked 行已存在），故此处可直接取控件。
+        """
+        self._aspect_def = None
+        if panel is None or param is None or not param.linked:
+            return
+        aspect_name = param.linked[0]
+        for p in panel.definition.params:
+            if p.name == aspect_name and isinstance(p, ChoiceParam):
+                self._aspect_def = p
+                break
+        widget = panel.widgets.get(aspect_name)
+        if widget is not None and hasattr(widget, "currentTextChanged"):
+            widget.currentTextChanged.connect(self._on_aspect_changed)
+
+    def _on_aspect_changed(self, label: str) -> None:
+        """纵横比下拉变化：锁定画布并重投影裁剪框，按面板惯例发 changed。"""
+        ratio = (
+            self._aspect_def.options.value_of(label)
+            if self._aspect_def is not None and self._aspect_def.options is not None
+            else None
+        )
+        self.canvas.set_aspect_ratio(ratio, label=label)
+        self._refresh()
+        self.changed.emit()
+
+    # --- 接管契约 ---
+
+    def set_image(self, path) -> None:
+        """喂入上游源图（None 清空）；随后刷新结果缩略图与只读。"""
+        self.canvas.set_image(path)
+        self._refresh()
+
+    def values(self) -> dict:
+        """当前裁剪值（百分比，面板侧值域；内部归一化由画布承担）。"""
+        return {k: round(v * 100.0, 2) for k, v in self.canvas.values().items()}
+
+    def set_values(self, values: dict) -> None:
+        normalized = {k: float(v) / 100.0 for k, v in values.items()}
+        self.canvas.set_values(normalized)
+        self._refresh()
+
+    def release_content(self) -> None:
+        """清空源图、结果缩略图与只读（不触发 changed）。"""
+        self.canvas.set_image(None)
+        self.result_preview.setPixmap(QtGui.QPixmap())
+        self.result_preview.setText("—")
+        self.readout.setText("左 0% · 上 0% · 右 100% · 下 100%")
+
+    def refresh_dpr(self, dpr: float) -> None:
+        """窗口跨屏/系统缩放变化后重建 1:1 画布（与预览标签同约定）。"""
+        self.canvas.refresh_dpr(dpr)
+
+    # --- 内部 ---
+
+    def _on_values_changed(self, values: dict) -> None:
+        self._refresh()
+        self.changed.emit()
+
+    def _refresh(self) -> None:
+        """刷新结果缩略图与数值只读（拖拽/程序化/纵横比联动共用，不触发 changed）。"""
+        values = self.canvas.values()
+        self.readout.setText(
+            f"左 {values['left'] * 100:.1f}% · 上 {values['top'] * 100:.1f}% · "
+            f"右 {values['right'] * 100:.1f}% · 下 {values['bottom'] * 100:.1f}%"
+        )
+        pixmap = self.canvas.source_pixmap()
+        if pixmap is None or pixmap.isNull():
+            self.result_preview.setPixmap(QtGui.QPixmap())
+            self.result_preview.setText("—")
+            return
+        rect = CropOverlayWidget.crop_rect(values, pixmap.size())
+        cropped = pixmap.copy(rect)
+        self.result_preview.setPixmap(cropped.scaled(
+            self.RESULT_PREVIEW_SIZE,
+            self.RESULT_PREVIEW_SIZE,
+            QtCore.Qt.AspectRatioMode.KeepAspectRatio,
+            QtCore.Qt.TransformationMode.SmoothTransformation,
+        ))
+
+
+def make_crop_panel(panel, param):
+    """``CropOverlayParam`` 的控件工厂（供 ``TakeoverParam.widget_factory`` 引用）。"""
+    return CropOverlayPanel(panel, param)

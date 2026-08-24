@@ -12,6 +12,7 @@ from .definitions import (
     IntParam,
     NodeCategory,
     NodeDefinition,
+    PanelSpec,
     PortDefinition,
     PortType,
 )
@@ -35,6 +36,7 @@ class PanScrollNode(SequenceNode):
                     ChoiceParam("curve", "速度曲线", options=SPEED_CURVE),
                     ChoiceParam("interpolation", "插值方式", options=PAN_INTERPOLATION),
                 ),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n"
@@ -47,10 +49,6 @@ class PanScrollNode(SequenceNode):
                 "输出图片序列"
             ),
         )
-
-    def create_panel(self):
-        # 与序列处理节点一致：可拖动滑条逐帧预览平移结果。
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):

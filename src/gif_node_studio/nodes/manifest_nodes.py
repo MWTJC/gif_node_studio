@@ -13,6 +13,7 @@ from .definitions import (
     IntParam,
     NodeCategory,
     NodeDefinition,
+    PanelSpec,
     PortDefinition,
     PortType,
 )
@@ -142,14 +143,12 @@ class FormatNode(ManifestNode):
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(IntParam("scale_percent", "解码分辨率 %", default=100, minimum=1, maximum=100),),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入格式化清单\n解码节点，将清单格式化为图片序列；\n输出图片序列。"
             ),
         )
-
-    def create_panel(self):
-        return ParameterPanel(self.definition, scrub_frames=True)
 
     @classmethod
     def execute(cls, inputs, params, backend):

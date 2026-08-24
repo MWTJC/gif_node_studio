@@ -11,6 +11,30 @@
   `self.NODE_NAME = definition.title`（实例遮蔽类属性，使新创建节点按声明标题命名）。
 - 声明只存在于实例上（`self.definition`），**不得**放模块级全局变量，也不得拆成平行类属性。
 
+## 面板声明（`PanelSpec` + 接管型参数，ADR-0140）
+
+- **禁止覆写 `create_panel()`**：面板完全由节点声明驱动，
+  `ParameterPanel(definition)` 单参数构造（基类默认实现即全部行为）。
+- **显示/装饰特征** → `NodeDefinition(..., panel=PanelSpec(...))`：
+  - `scrub_frames=True` —— 预览区加可拖动帧滑条（不承载参数值）；
+  - `preview_1to1=True` —— 预览框按素材原始像素 1:1（框 = 物理像素 ÷ 当前 DPR）；
+  - `preview_bg_param="..."` —— 该 bool 参数变化只刷新预览框背景色，不触发运行；
+  - `export_enabled=True` —— 面板显示「导出…」按钮。
+- **接管型复合控件** → params 里声明 `TakeoverParam` 子类（如
+  `RazorCutParam` / `CropOverlayParam`）：
+  - `owned` —— 接管（不生成常规行）的参数名；值由控件统一读写；
+  - `linked` —— 保留常规行并联动本控件的参数名（如裁剪纵横比下拉）；
+  - `data_source` —— 外部数据源需求（`"sequence_frames"` / `"first_frame"`），
+    ui 按 `panel.takeover_data_sources()` 能力探测喂数据，不再按节点 KIND 特判；
+  - `widget_factory` —— 控件工厂 `callable(panel, param) -> QWidget`，定义在
+    控件侧模块（声明层不 import Qt）。
+  - 接管控件契约：`values()` / `set_values(dict)` / `changed` 信号，可选
+    `gesture_begin` / `gesture_end` / `geometry_changed` / `refresh_dpr` /
+    `release_content` 与数据源方法。新增交互组件只需「参数类型 + 复合控件」，
+    **面板与 ui 无需改动**。
+- 存档兼容：`default=None` 的接管声明（纯声明，如裁剪）不进入参数字典/模型
+  属性；有默认值的接管声明（如剃刀 `cut`）照常参与属性与存档。
+
 ## 允许保留的类属性（仅限框架契约或单类执行常量）
 
 - `NODE_NAME` — NodeGraphQt 注册索引与 Tab 搜索按类级读取（`NodeItem` 注册必需）。
