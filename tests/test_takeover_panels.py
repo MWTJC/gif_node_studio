@@ -21,6 +21,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from PySide6 import QtCore
 from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QApplication
 
@@ -102,6 +103,57 @@ def test_razor_feed_sequence_frames(razor, tmp_path):
     assert widget.strip.frame_count() == 4
     panel.feed_sequence_frames([])
     assert widget.strip.frame_count() == 0
+
+
+def test_razor_side_previews_stay_fixed_size(razor, tmp_path):
+    """切割处两侧预览框固定 96×96（适配模式），高分帧不把框撑大。"""
+    pytest.importorskip("PIL")
+    from PIL import Image
+
+    panel = razor.panel
+    widget = panel._takeover_widgets["cut"]
+    paths = []
+    for i in range(4):
+        p = tmp_path / f"big{i}.png"
+        Image.new("RGB", (400, 300), (i * 60, 0, 0)).save(p)
+        paths.append(str(p))
+    panel.feed_sequence_frames(paths)
+    # 400×300 帧下框仍为固定适配框边长（1:1 跟随模式的旧行为会撑到 ~400×300）
+    expected = QtCore.QSize(widget.SIDE_PREVIEW_SIZE, widget.SIDE_PREVIEW_SIZE)
+    assert widget.preview_a.size() == expected
+    assert widget.preview_b.size() == expected
+    # 内容确实喂入（适配 contain，不放大）
+    assert widget.preview_a._content is not None
+    panel.release_preview()
+    assert widget.preview_a.size() == expected
+
+
+def test_razor_show_preview_none_keeps_side_previews(razor, tmp_path):
+    """运行后刷新（show_preview(None)）不清空切割处两侧帧预览（与一般节点
+    运行后显示结果一致）；release_preview（节点删除）仍显式清空。"""
+    pytest.importorskip("PIL")
+    from PIL import Image
+
+    panel = razor.panel
+    widget = panel._takeover_widgets["cut"]
+    paths = []
+    for i in range(4):
+        p = tmp_path / f"f{i}.png"
+        Image.new("RGB", (40, 30), (i * 60, 0, 0)).save(p)
+        paths.append(str(p))
+    panel.feed_sequence_frames(paths)
+    assert widget.preview_a._content is not None
+    assert widget.preview_b._content is not None
+    # 运行完成路径：preview_path_for_node 先喂帧，随后 show_preview(None)
+    # （胶片条类接管的预览路径恒为 None）——不得把刚喂入的预览清空。
+    panel.show_preview(None)
+    assert widget.preview_a._content is not None
+    assert widget.preview_b._content is not None
+    assert widget.readout.text().startswith("切割位置：第")
+    # 节点删除/移除路径仍显式清空。
+    panel.release_preview()
+    assert widget.preview_a._content is None
+    assert widget.preview_b._content is None
 
 
 def test_razor_data_sources(razor):

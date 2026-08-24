@@ -821,7 +821,9 @@ class MediaBackend:
             diff = rgba[..., :3].astype(np.float32) - key
             distance = np.sqrt((diff * diff).sum(axis=2) / 3.0) / 255.0
             if outer > inner:
-                factor = np.clip((distance - inner) / (outer - inner), 0.0, 1.0)
+                # 过渡带：距离 ≤ inner 完全键出（透明）、≥ outer 完全保留，
+                # 之间线性过渡（羽化）——距背景色越近 factor 越接近 1。
+                factor = np.clip((outer - distance) / (outer - inner), 0.0, 1.0)
             else:
                 # 0% 硬边：距离 ≤ 阈值全键出，其余全保留（二值）。
                 factor = (distance <= inner).astype(np.float32)

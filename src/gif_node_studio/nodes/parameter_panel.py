@@ -376,6 +376,17 @@ class ParameterPanel(QtWidgets.QWidget):
         # A QMovie keeps its source file open on Windows.  Always detach the
         # previous preview before replacing it, otherwise old cache files stay
         # locked even though a different preview is visible.
+        if path is None and any(
+            takeover.data_source == "sequence_frames" for takeover in self._takeovers
+        ):
+            # 胶片条类接管（序列剃刀）：内容由 ``feed_sequence_frames`` 显式
+            # 管理——``preview_path_for_node`` 在调用本方法前已把上游全帧喂入，
+            # 「预览路径」概念不适用（恒返回 None）。此处若照常 release_preview
+            # 会把刚喂入的切割处两侧帧预览清空：运行完成后预览框空白，与
+            # 一般节点「运行后显示结果」的行为不符。真正的清空由
+            # ``release_preview``（节点删除/移除）与 ``set_frames([])``
+            # （上游无帧）承担。
+            return
         self.release_preview()
         if not path:
             return

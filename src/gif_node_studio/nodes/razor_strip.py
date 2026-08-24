@@ -320,7 +320,7 @@ class RazorStripPanel(QtWidgets.QWidget):
     gesture_begin = QtCore.Signal()
     gesture_end = QtCore.Signal()
 
-    SIDE_PREVIEW_SIZE = 96  # 两侧预览适配框边长
+    SIDE_PREVIEW_SIZE = 200  # 两侧预览适配框边长
 
     def __init__(self, panel=None, param=None):
         super().__init__(None)
@@ -347,7 +347,12 @@ class RazorStripPanel(QtWidgets.QWidget):
         layout.addWidget(self.readout)
 
     def _side_preview(self, caption: str) -> tuple[QtWidgets.QWidget, CheckerPreviewLabel]:
-        """切割处一侧预览：标题 + 96×96 适配框（与旧面板 RESULT_PREVIEW_SIZE 一致）。"""
+        """切割处一侧预览：标题 + 固定适配框（边长 ``SIDE_PREVIEW_SIZE``，不随分辨率放大）。
+
+        与一般节点的预览框同语义（``ParameterPanel`` 固定框 + 只缩不放）：
+        ``set_1to1(False)`` 关闭 1:1 跟随模式，否则高分帧会把框撑到素材
+        像素尺寸 ÷ DPR（旧行为，见「剃刀节点预览框随分辨率变大」）。
+        """
         column = QtWidgets.QVBoxLayout()
         column.setContentsMargins(0, 0, 0, 0)
         cap = QtWidgets.QLabel(caption)
@@ -356,6 +361,9 @@ class RazorStripPanel(QtWidgets.QWidget):
         label = CheckerPreviewLabel("—")
         label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         label.set_fit_box(self.SIDE_PREVIEW_SIZE, self.SIDE_PREVIEW_SIZE)
+        # 适配模式：固定适配框，内容等比 contain（只缩不放）——与一般
+        # 节点固定预览框一致，不随输入序列分辨率放大。
+        label.set_1to1(False)
         column.addWidget(cap)
         column.addWidget(label, 1)
         wrap = QtWidgets.QWidget()
