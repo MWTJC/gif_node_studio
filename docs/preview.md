@@ -40,6 +40,31 @@
   （保证宏内第一条 `PropertyChangedCmd` 记录手势前的值），空手势（按下未拖动）
   不产生任何撤销记录。
 
+## 序列剃刀节点：胶片条拖拽切割（ADR-0135）
+
+- `SequenceRazorNode`（`sequence_razor`，序列处理）：输入序列 → 输出两个序列
+  （段A = frames[:cut]、段B = frames[cut:]，`cut` 为 0 基切片下标即帧边界），
+  由节点参数 `cut` 承载；`execute` 调用 `backend.split_sequence`（复制到
+  `razor_a_*` / `razor_b_*` 两个 job 目录，越界/单帧序列报清晰中文错误），
+  按 `MultiOutput` 端口名 `段A` / `段B` 输出（多输出端口名解析，与 RGBA
+  通道分离同款）。
+- `create_panel()` 返回 `ParameterPanel(..., razor_strip=True)`，预览区为
+  `RazorStripWidget`（`nodes/razor_strip.py`，新鼠标组件）——帧缩略图横向铺成
+  胶片条（等比缩放到固定行高 56px，条宽上限 420px；**长序列跨帧采样显示**
+  ——采样只影响显示，切割位置始终按全部帧边界精确映射），红色剃刀线 + 顶部
+  三角刀柄标记切割边界；鼠标在条上按下/拖动移动剃刀（吸附最近帧边界，两端
+  各留 1 帧保证两段非空）；拖拽实时发 `cut_changed(int)` → 面板 `changed`
+  （携带 cut）→ 参数/自动运行（限频 1/3s）。
+- 面板在胶片条下方显示**切割处两侧帧实时预览**：段A末帧（切割线左侧）/
+  段B首帧（切割线右侧），96×96 适配框，从上游帧直接读图（**不依赖运行**）；
+  只读行显示「切割位置：第 i 帧后（段A 1..i / 段B i+1..N）」。
+- 剃刀条帧 = 上游输出序列产物（未应用本节点切割）：`ui.preview_path_for_node`
+  对 `kind=="sequence_razor"` 调用 `_razor_source`（上游 `SequenceArtifact`
+  全帧；上游为多输出节点取首个可显示序列；上游为清单时无帧，胶片条清空
+  显示「无预览」）；无上游时同样清空。
+- **拖拽撤销折叠**：与裁剪节点同款 `MainWindow._param_gesture_*`——整个拖拽
+  手势折叠为一条撤销记录；空手势不产生撤销记录。
+
 ## 帧滑动预览（格式化 / 序列往复 / 颜色深度 / 抽帧节点）
 
 - `FormatNode`、`PingPongNode`（序列倒带）、`DitherNode`、`SamplingNode` 的 `create_panel()`

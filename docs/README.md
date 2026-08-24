@@ -38,6 +38,7 @@
   - ADR-0100–ADR-0109：设置管理器主题固定 + 关于页重做
   - ADR-0110–ADR-0119：画面裁剪改为序列级节点 + 1:1 交互预览
   - ADR-0120–ADR-0129：帧差静止保持 + FFmpeg GIF 管线与动画导出
+  - ADR-0130–ADR-0139：输出节点元数据精简 + 序列剃刀等
 
 ### 4. 质量与发布
 
@@ -51,7 +52,7 @@
 
 | 页面 | 内容 |
 |---|---|
-| [节点清单](node-list.md) | 47 个节点（`NODE_CLASSES` 顺序） |
+| [节点清单](node-list.md) | 48 个节点（`NODE_CLASSES` 顺序） |
 | [运存缓存可行性评估](research/memory-cache-evaluation.md) | 中间产物磁盘缓存改运存的收益/风险/分档方案/工作量 |
 | [缓存管理增强可行性评估](research/cache-management-evaluation.md) | 缓存总大小限制 + 可调缓存路径 |
 | [PS 颜色深度对齐研究存档](research/ps-color-reduction.md) | 已回退实验；2026-08 黑盒差分结论 |

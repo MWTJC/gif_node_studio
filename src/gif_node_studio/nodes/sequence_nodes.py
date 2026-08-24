@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..core.domain import SequenceArtifact
+from ..core.domain import MultiOutput, SequenceArtifact
 from ..core.options import FREEZE_END, LENGTH_ALIGN_METHOD, RESAMPLE, SCALE_STRATEGY, STATIC_HOLD_REFERENCE
 from .definitions import (
     ChoiceParam,
@@ -198,6 +198,53 @@ class SequenceTrimNode(SequenceNode):
             start=int(params["start"]),
             end=int(params["end"]),
         )
+
+
+
+class SequenceRazorNode(SequenceNode):
+    """序列剃刀（序列 → 两个序列）：PR 剃刀工具式切割。
+
+    输入一个序列，在鼠标拖动的红色剃刀线（``RazorStripWidget`` 胶片条）处
+    切成两段：段A = frames[:cut]、段B = frames[cut:]（``cut`` 为 0 基切片
+    下标，即第 cut 帧与第 cut+1 帧之间）。切割位置由节点参数 ``cut`` 承载
+    （面板侧由剃刀条接管，不生成数值滑条行）；执行按 ``MultiOutput`` 端口名
+    输出两个序列，供下游分别连线（与 RGBA 通道分离同款多输出端口解析）。
+    """
+
+    NODE_NAME = "序列剃刀"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "sequence_razor", self.NODE_NAME, NodeCategory.SEQUENCE,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(
+                    PortDefinition("段A", PortType.SEQUENCE, show_name=True),
+                    PortDefinition("段B", PortType.SEQUENCE, show_name=True),
+                ),
+                params=(
+                    IntParam("cut", "切割帧", default=1, minimum=1, maximum=1000000, widget="spin"),
+                ),
+            ),
+            help=(
+                "输入图片序列\n"
+                "鼠标在胶片条上拖动红色剃刀线，把序列切成两段（PR 剃刀工具式）\n"
+                "切割位置 = 剃刀线所在帧边界：段A = 切割点之前（第 1..cut 帧）、"
+                "段B = 切割点之后（第 cut+1..末尾 帧），两端都非空\n"
+                "拖动时实时预览切割处两侧帧（段A末帧 / 段B首帧）\n"
+                "输出两个图片序列（段A、段B）"
+            ),
+        )
+
+    def create_panel(self):
+        # 剃刀条面板：胶片条 + 可拖动剃刀线 + 切割处两侧帧实时预览。
+        return ParameterPanel(self.definition, razor_strip=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        artifact = cls.sequence(inputs)
+        a, b = backend.split_sequence(artifact, int(params["cut"]))
+        return MultiOutput({"段A": a, "段B": b})
 
 
 

@@ -5,7 +5,7 @@
 ## 快速验证
 
 ```bash
-uv run pytest -q        # 9 项：自检冒烟、预览 DPI 回归、启动画面探针等
+uv run pytest -q        # 14 项：自检冒烟、预览 DPI 回归、启动画面探针、智能布局纯计算等
 ```
 
 或直接手工自检（不经 pytest）：

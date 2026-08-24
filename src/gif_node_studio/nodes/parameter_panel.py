@@ -11,6 +11,7 @@ import qtawesome as qta
 from ..media.media_info import format_bytes, gif_playback_info
 from ..ui.settings_manager import ALPHA_BG, ALPHA_BG_CHECKER
 from .crop_overlay import CropOverlayWidget
+from .razor_strip import RazorStripWidget
 from .definitions import (
     BoolParam,
     ChoiceParam,
@@ -53,13 +54,20 @@ class ParameterPanel(QtWidgets.QWidget):
         "error": ("错误", "#ff6868", (135, 38, 45)),
     }
 
-    def __init__(self, definition: NodeDefinition, parent=None, *, export_enabled: bool = False, scrub_frames: bool = False, export_path_param: str | None = None, preview_1to1: bool = False, crop_overlay: bool = False, preview_bg_param: str | None = None):
+    def __init__(self, definition: NodeDefinition, parent=None, *, export_enabled: bool = False, scrub_frames: bool = False, export_path_param: str | None = None, preview_1to1: bool = False, crop_overlay: bool = False, razor_strip: bool = False, preview_bg_param: str | None = None):
         super().__init__(parent)
         self.definition = definition
         self.widgets: dict[str, QtWidgets.QWidget] = {}
         self._scrub_frames = scrub_frames
         self._preview_1to1 = preview_1to1
         self._crop_overlay = crop_overlay
+        # 序列剃刀模式（razor_strip=True）：被 RazorStripWidget 接管的参数名
+        # （「切割帧」cut）不再生成数值行，值由胶片条拖拽直接读写——参数名
+        # 由**节点定义的 params 派生**（剃刀节点声明即唯一源头），不维护
+        # 与节点声明平行的常量表（与 crop_overlay 同约定）。
+        self._razor_strip = razor_strip
+        self._razor_param = next((p.name for p in definition.params), None) if razor_strip else None
+        self._razor_frames: list[str] = []
         # 透明背景显示选项（如 1:1 查看节点的「透明背景」勾选框）：参数名
         # 对应的 bool 控件变化时只刷新预览框背景色，不触发运行。
         self._preview_bg_param = preview_bg_param
@@ -90,6 +98,8 @@ class ParameterPanel(QtWidgets.QWidget):
                 continue  # 该参数行延后到“导出到指定路径”按钮上方
             if crop_overlay and parameter.name in self._crop_overlay_params:
                 continue  # 可视化裁剪：参数由 overlay 控件接管，不生成滑条行
+            if razor_strip and parameter.name == self._razor_param:
+                continue  # 序列剃刀：切割位置由胶片条拖拽设置，不生成数值行
             widget = self.make_parameter_widget(parameter)
             self.widgets[parameter.name] = widget
             form.addRow(parameter.label, widget)
@@ -126,6 +136,40 @@ class ParameterPanel(QtWidgets.QWidget):
             self.preview.set_1to1(self._preview_1to1)
             self.preview.set_fit_box(self.PREVIEW_SIZE, self.PREVIEW_SIZE)
             self.preview.geometry_changed.connect(self.geometry_changed.emit)
+        if razor_strip:
+            # 序列剃刀面板：胶片条 + 可拖动剃刀线 + 切割处两侧帧实时预览 +
+            # 切割位置只读。帧由 MainWindow 按上游序列喂入（set_razor_frames）。
+            self.razor_strip = RazorStripWidget()
+            self.razor_strip.cut_changed.connect(self._on_razor_cut_changed)
+            self.razor_strip.gesture_begin.connect(self.gesture_begin)
+            self.razor_strip.gesture_end.connect(self.gesture_end)
+            # 两侧预览（96×96 适配框）：段A末帧（切割线左侧）/ 段B首帧（右侧），
+            # 拖拽剃刀线时实时更新，不依赖运行。
+            def _side_preview(caption: str):
+                column = QtWidgets.QVBoxLayout()
+                column.setContentsMargins(0, 0, 0, 0)
+                cap = QtWidgets.QLabel(caption)
+                cap.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+                cap.setStyleSheet("color:#b8bdc7;")
+                label = CheckerPreviewLabel("—")
+                label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+                label.set_fit_box(self.RESULT_PREVIEW_SIZE, self.RESULT_PREVIEW_SIZE)
+                column.addWidget(cap)
+                column.addWidget(label, 1)
+                wrap = QtWidgets.QWidget()
+                wrap.setLayout(column)
+                return wrap, label
+            side_a, self.razor_preview_a = _side_preview("段A末帧")
+            side_b, self.razor_preview_b = _side_preview("段B首帧")
+            sides = QtWidgets.QHBoxLayout()
+            sides.setContentsMargins(0, 0, 0, 0)
+            sides.addWidget(side_a, 1)
+            sides.addWidget(side_b, 1)
+            self.razor_sides_row = QtWidgets.QWidget()
+            self.razor_sides_row.setLayout(sides)
+            self.razor_readout = QtWidgets.QLabel("切割位置：—")
+            self.razor_readout.setWordWrap(True)
+            self.razor_readout.setStyleSheet("color:#ff8a8a;")
         if scrub_frames:
             self.frame_slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
             self.frame_slider.setEnabled(False)
@@ -147,7 +191,11 @@ class ParameterPanel(QtWidgets.QWidget):
         actions = QtWidgets.QHBoxLayout()
         actions.addWidget(self.run_button)
         actions.addWidget(self.status)
-        if self._crop_overlay:
+        if self._razor_strip:
+            form.addRow(self.razor_strip)
+            form.addRow(self.razor_sides_row)
+            form.addRow(self.razor_readout)
+        elif self._crop_overlay:
             form.addRow(self.crop_overlay)
             form.addRow("结果", self.result_preview)
             form.addRow("数值", self.crop_readout)
@@ -291,6 +339,8 @@ class ParameterPanel(QtWidgets.QWidget):
         if self._crop_overlay:
             for name, value in self.crop_overlay.values().items():
                 result[name] = round(value * 100.0, 2)
+        if self._razor_strip and self._razor_param:
+            result[self._razor_param] = self.razor_strip.cut()
         return result
 
     def set_values(self, values: dict[str, Any]) -> None:
@@ -325,6 +375,9 @@ class ParameterPanel(QtWidgets.QWidget):
             if overlay_values:
                 self.crop_overlay.set_values(overlay_values)
             self._refresh_crop_ui(self.crop_overlay.values())
+        if self._razor_strip and self._razor_param in values:
+            self.razor_strip.set_cut(int(values[self._razor_param]))
+            self._refresh_razor_ui()
         self._refresh_preview_bg()
 
     def set_preview_bg_color(self, color: str) -> None:
@@ -407,6 +460,11 @@ class ParameterPanel(QtWidgets.QWidget):
         self.release_preview()
         if not path:
             return
+        if self._razor_strip:
+            # 剃刀条面板：帧由 set_razor_frames 喂入（MainWindow 按上游序列），
+            # 这里仅按当前切割刷新两侧预览与只读（拖拽/程序化/运行完成共用）。
+            self._refresh_razor_ui()
+            return
         if self._crop_overlay:
             # 可视化裁剪：overlay 显示「未应用本节点裁剪」的源图（由
             # MainWindow.preview_path_for_node 提供），结果缩略图按当前
@@ -480,6 +538,13 @@ class ParameterPanel(QtWidgets.QWidget):
         self.preview.set_content(pixmap)
 
     def release_preview(self) -> None:
+        if self._razor_strip:
+            # 剃刀条帧由 set_razor_frames 显式管理——清空会误伤上游源
+            # （show_preview 每次都会先 release）；只清两侧预览与只读。
+            self.razor_preview_a.clear_content()
+            self.razor_preview_b.clear_content()
+            self.razor_readout.setText("切割位置：—")
+            return
         if self._crop_overlay:
             # 可视化裁剪：清空 overlay 源图与结果缩略图。
             self.crop_overlay.set_image(None)
@@ -578,3 +643,42 @@ class ParameterPanel(QtWidgets.QWidget):
             QtCore.Qt.AspectRatioMode.KeepAspectRatio,
             QtCore.Qt.TransformationMode.SmoothTransformation,
         ))
+
+    # --- 序列剃刀（razor_strip）：拖拽回调 / 两侧帧预览 / 只读 ---
+
+    def set_razor_frames(self, frames: list[str]) -> None:
+        """喂入剃刀条帧路径（上游序列产物，未应用本节点切割）；空列表 = 清空。"""
+        self._razor_frames = list(frames or [])
+        self.razor_strip.set_frames(self._razor_frames)
+        self._refresh_razor_ui()
+
+    def razor_cut(self) -> int:
+        """当前切割边界（0 基切片下标，供 ui 取切割处帧路径）。"""
+        return self.razor_strip.cut()
+
+    def _on_razor_cut_changed(self, _cut: int) -> None:
+        """剃刀条拖拽回调：刷新两侧预览并按面板惯例发出 changed（携带 cut）。"""
+        self._refresh_razor_ui()
+        self.changed.emit(self.values())
+
+    def _refresh_razor_ui(self) -> None:
+        """刷新剃刀节点两侧帧预览与切割位置只读（不触发 changed，拖拽/程序化共用）。"""
+        cut = self.razor_strip.cut()
+        total = self.razor_strip.frame_count()
+        if not self._razor_frames or not (1 <= cut <= total - 1):
+            self.razor_preview_a.clear_content()
+            self.razor_preview_b.clear_content()
+            self.razor_readout.setText("切割位置：—")
+            return
+        a_pixmap = QtGui.QPixmap(self._razor_frames[cut - 1])  # 段A末帧（切割线左侧）
+        b_pixmap = QtGui.QPixmap(self._razor_frames[cut])      # 段B首帧（切割线右侧）
+        if a_pixmap.isNull() or b_pixmap.isNull():
+            self.razor_preview_a.clear_content()
+            self.razor_preview_b.clear_content()
+            self.razor_readout.setText("切割位置：—")
+            return
+        self.razor_preview_a.set_content(a_pixmap)
+        self.razor_preview_b.set_content(b_pixmap)
+        self.razor_readout.setText(
+            f"切割位置：第 {cut} 帧后（段A 1..{cut} / 段B {cut + 1}..{total}）"
+        )

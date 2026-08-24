@@ -1707,6 +1707,15 @@ class MainWindow(QtWidgets.QMainWindow):
 
 
     def preview_path_for_node(self, node):
+        if node.KIND == "sequence_razor":
+            # 序列剃刀：面板胶片条显示「未应用本节点切割」的上游序列帧（拖拽
+            # 实时预览切割处两侧帧，不依赖运行）；随上游变化刷新，无上游时清空。
+            source = self._razor_source(node)
+            if source is not None:
+                node.panel.set_razor_frames(source.frames)
+            else:
+                node.panel.set_razor_frames([])
+            return None
         if node.KIND == "sequence_crop":
             # 可视化裁剪：面板 overlay 显示「未应用本节点裁剪」的源图
             # （上游输出序列首帧/清单预览，不依赖本节点是否已运行），红框即
@@ -1752,6 +1761,27 @@ class MainWindow(QtWidgets.QMainWindow):
                     return Path(data.frames[0])
                 if isinstance(data, MediaManifest) and data.preview:
                     return Path(data.preview)
+        return None
+
+    def _razor_source(self, node):
+        """剃刀节点胶片条的源序列：上游输出序列产物（未应用本节点切割）。
+
+        链式剃刀时上游也是剃刀节点，其输出为多输出（段A/段B），取首个可显示
+        序列（与预览优先级一致）；上游为清单（未格式化）时无帧可显示，返回
+        None（胶片条清空显示「无预览」）。
+        """
+        for input_port in node.input_ports():
+            for output_port in input_port.connected_ports():
+                upstream = output_port.node()
+                data = upstream.preview_output or upstream.output_data
+                if isinstance(data, SequenceArtifact) and data.frames:
+                    return data
+                if isinstance(data, MultiOutput):
+                    first = next(iter(data.ports.values()), None)
+                    if isinstance(first, SequenceArtifact) and first.frames:
+                        return first
+                if isinstance(data, MediaManifest) and data.preview:
+                    return None  # 未格式化：无帧可显示（不取清单预览单帧）
         return None
 
 

@@ -1364,6 +1364,50 @@ class MediaBackend:
         )
 
 
+    def split_sequence(
+        self, artifact: SequenceArtifact, cut: int
+    ) -> tuple[SequenceArtifact, SequenceArtifact]:
+        """序列剃刀（序列 → 两个序列）：在 cut 处把序列切成两段。
+
+        - ``cut`` 为 0 基切片下标（帧边界）：段A = frames[:cut]，段B = frames[cut:]；
+        - 合法范围 1..len-1（两端都必须非空，任何一段为空都没有意义）；
+        - 数值防呆：越界抛清晰中文错误（不在执行时静默钳制，与 trim_sequence 一致）；
+        - 两段复制到独立 job 目录（razor_a_* / razor_b_*），输出尺寸/alpha 与原序列一致。
+        """
+        total = len(artifact.frames)
+        if total < 2:
+            raise ValueError(f"序列只有 {total} 帧，无法切割成两段")
+        if cut < 1:
+            raise ValueError(f"切割帧必须 ≥ 1（当前 {cut}），段A不能为空")
+        if cut >= total:
+            raise ValueError(f"切割帧超出可切割范围（共 {total} 帧，可在 1..{total - 1} 之间切割）")
+        output_a = self._job_dir("razor_a")
+        output_b = self._job_dir("razor_b")
+        paths_a: list[str] = []
+        paths_b: list[str] = []
+        done = 0
+        for index, source in enumerate(artifact.frames[:cut]):
+            target = output_a / f"frame_{index:06d}.png"
+            shutil.copy2(source, target)
+            paths_a.append(str(target))
+            done += 1
+            self._progress(done / total, "序列剃刀")
+        for index, source in enumerate(artifact.frames[cut:]):
+            target = output_b / f"frame_{index:06d}.png"
+            shutil.copy2(source, target)
+            paths_b.append(str(target))
+            done += 1
+            self._progress(done / total, "序列剃刀")
+        return (
+            SequenceArtifact(
+                tuple(paths_a), artifact.width, artifact.height, artifact.has_alpha, str(output_a),
+            ),
+            SequenceArtifact(
+                tuple(paths_b), artifact.width, artifact.height, artifact.has_alpha, str(output_b),
+            ),
+        )
+
+
     def align_length(self, a: SequenceArtifact, b: SequenceArtifact, method: str = "loop") -> SequenceArtifact:
         """序列长度统一（序列A/序列B → 序列B）：按 A 的长度统一 B 的帧数。
 

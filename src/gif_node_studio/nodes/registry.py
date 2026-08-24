@@ -60,6 +60,7 @@ from .sequence_nodes import (
     SamplingNode,
     SequenceAddNode,
     SequenceOverlayNode,
+    SequenceRazorNode,
     SequenceTrimNode,
     StaticHoldNode,
 )
@@ -90,6 +91,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     SequenceAddNode,
     SequenceOverlayNode,
     SequenceTrimNode,
+    SequenceRazorNode,
     ResolutionAlignNode,
     LengthAlignNode,
     IconComposeNode,
@@ -122,7 +124,7 @@ _definitions_by_class_cache: dict[type[StudioNode], NodeDefinition] | None = Non
 # 节点帮助文本（实例上的 help）缓存：与定义缓存共用同一份实例化，不重复建节点。
 _help_by_kind_cache: dict[str, str] | None = None
 
-# 启动泵动（ADR-0131）：缓存构建 = MainWindow 构造的最大热点（46 个节点
+# 启动泵动（ADR-0131）：缓存构建 = MainWindow 构造的最大热点（48 个节点
 # 控件实例化，真实显示 ~0.6s）。pump 每 PUMP_EVERY 个节点泵动一次事件循环，
 # 让 splash 的 QMovie 动画在实例化间隙持续推进。仅首次构建时生效（缓存命中
 # 后不再调用）；运行时工作线程调用（executors.py 经 node_class_by_kind）不传
