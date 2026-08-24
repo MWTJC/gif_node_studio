@@ -50,8 +50,8 @@ class RazorStripWidget(QtWidgets.QWidget):
     THUMB_HEIGHT = 56      # 缩略图行高（自然尺寸，压缩前）
     MIN_CELL_WIDTH = 8     # 单帧格宽下限（逻辑像素）
     MAX_CELL_WIDTH = 120   # 单帧格宽上限（逻辑像素，宽银幕帧不至于过宽）
-    MAX_THUMBS = 96        # 显示用缩略图数量上限（超长序列跨帧采样）
-    RAZOR_WIDTH = 2.0      # 剃刀线宽（条坐标像素，压缩时依旧清晰）
+    MAX_THUMBS = 16        # 显示用缩略图数量上限（超长序列跨帧采样），因数值过大显示出来也被压缩很扁所以直接改小
+    RAZOR_WIDTH = 1.0      # 剃刀线宽（条坐标像素，压缩时依旧清晰）
     EDGE_TOLERANCE = 8.0   # 命中剃刀线的像素容差（悬停光标切换用）
     BG_COLOR = "#14161a"
     RAZOR_COLOR = "#ff4d4d"
@@ -292,10 +292,10 @@ class RazorStripWidget(QtWidgets.QWidget):
         # 刀柄：红色小三角（上尖）—— PR 剃刀式样
         handle_h = 8.0
         painter.drawPolygon(
-            QtGui.QPolygonF([
-                QtCore.QPointF(razor_x, content.y() - handle_h),
-                QtCore.QPointF(razor_x - 5.0, content.y()),
-                QtCore.QPointF(razor_x + 5.0, content.y()),
+            QtGui.QPolygonF([  #  改为三角箭头朝下更符直觉
+                QtCore.QPointF(razor_x, content.y()),
+                QtCore.QPointF(razor_x - 5.0, content.y() - handle_h),
+                QtCore.QPointF(razor_x + 5.0, content.y() - handle_h),
             ])
         )
         painter.end()
