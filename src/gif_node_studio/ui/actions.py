@@ -31,6 +31,7 @@ from .hotkeys.hotkey_functions import (
     clear_node_connections,
     clear_undo,
     invert_node_selection,
+    layout_graph_smart,
     layout_graph_up,
     layout_h_mode,
     layout_v_mode,
@@ -111,6 +112,7 @@ ACTIONS: dict[str, ActionDef] = {
     "node.search": ActionDef("node.search", "节点搜索", "mdi6.magnify", shortcut="Tab", handler=toggle_node_search),
     "node.layout.up": ActionDef("node.layout.up", "上游自动布局", shortcut="L", handler=layout_graph_up),
     "node.layout.down": ActionDef("node.layout.down", "下游自动布局", "mdi.arrow-down-bold", shortcut="Ctrl+L", handler="layout_graph_down", alias="layout_down_action"),
+    "node.layout.smart": ActionDef("node.layout.smart", "智能布局", "mdi.auto-fix", shortcut="Ctrl+Shift+L", handler=layout_graph_smart, alias="smart_layout_action"),
     # --- 连线 ---
     "pipe.curved": ActionDef("pipe.curved", "曲线", shortcut="Ctrl+1", handler="_pipe_curved"),
     "pipe.straight": ActionDef("pipe.straight", "直线", shortcut="Ctrl+2", handler="_pipe_straight"),
@@ -155,7 +157,7 @@ GRAPH_MENU: list[tuple[str, list]] = [
     ]),
     ("&节点", [
         "node.search", SEP,
-        "node.layout.up", "node.layout.down",
+        "node.layout.up", "node.layout.down", "node.layout.smart",
     ]),
     ("&连线", [
         "pipe.curved", "pipe.straight", "pipe.angle",
@@ -185,7 +187,7 @@ TOOLBAR: list = [
     "file.save", "file.open",SEP,
     "auto", "stop",
     "undo", "redo", SEP,
-    "edit.fit", "edit.reset_zoom",
+    "edit.fit", "edit.reset_zoom", "node.layout.smart",
     "pipe.toggle", "bg.toggle", SEP,
     "settings",
 ]
@@ -223,7 +225,7 @@ MENUBAR: list[tuple[str, list]] = [
     ]),
     ("节点(&N)", [
         "node.search", SEP,
-        "node.layout.up", "node.layout.down",
+        "node.layout.up", "node.layout.down", "node.layout.smart",
     ]),
     ("运行(&R)", [
         "auto", "stop",
