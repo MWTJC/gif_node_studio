@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..core.domain import SequenceArtifact
-from ..core.options import LENGTH_ALIGN_METHOD, RESAMPLE, SCALE_STRATEGY, STATIC_HOLD_REFERENCE
+from ..core.options import FREEZE_END, LENGTH_ALIGN_METHOD, RESAMPLE, SCALE_STRATEGY, STATIC_HOLD_REFERENCE
 from .definitions import (
     ChoiceParam,
     IntParam,
@@ -399,4 +399,54 @@ class StaticHoldNode(SequenceNode):
             threshold=int(params["threshold"]),
             reference=STATIC_HOLD_REFERENCE.key_of(params["reference"]),
             neighbors=int(params["neighbors"]),
+        )
+
+
+
+class FrameFreezeNode(SequenceNode):
+    """帧冻结（序列 → 序列）：把首帧/末帧的静态内容定格延长若干帧。
+
+    - 「冻结位置」：第一帧 = 在序列**开头**插入 K 份首帧副本（首帧定格在
+      开头）；最后一帧 = 在序列**末尾**追加 K 份末帧副本（末帧定格在结尾）；
+    - 「冻结延长帧数」：插入/追加的静态帧数（0 = 原样输出，不冻结）；
+    - 冻结帧为边界帧的逐像素副本（纯静态内容，无插值/过渡），常用于
+      GIF 片头定格/结尾停留。
+    """
+
+    NODE_NAME = "帧冻结"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "frame_freeze", self.NODE_NAME, NodeCategory.SEQUENCE,
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    # 选项唯一源头：options.FREEZE_END（冻结位置：第一帧/最后一帧）。
+                    ChoiceParam("end", "冻结位置", options=FREEZE_END),
+                    IntParam("count", "冻结延长帧数", default=1, minimum=0, maximum=100000, widget="spin"),
+                ),
+            ),
+            help=(
+                "输入图片序列\n"
+                "把序列的首帧或最后一帧**定格**（静态内容副本）延长若干帧：\n"
+                "冻结位置=第一帧 → 在序列开头插入 K 份首帧副本（首帧定格在开头）；\n"
+                "冻结位置=最后一帧 → 在序列末尾追加 K 份末帧副本（末帧定格在结尾）；\n"
+                "冻结延长帧数=插入/追加的静态帧数（0=原样输出，不冻结）；\n"
+                "冻结帧为边界帧的逐像素副本（纯静态内容，无插值/过渡），\n"
+                "常用于 GIF 片头定格/结尾停留；\n"
+                "输出图片序列"
+            ),
+        )
+
+    def create_panel(self):
+        # 与其它序列处理节点一致：可拖动滑条逐帧预览冻结结果。
+        return ParameterPanel(self.definition, scrub_frames=True)
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.freeze_sequence(
+            cls.sequence(inputs),
+            end=FREEZE_END.key_of(params["end"]),
+            count=int(params["count"]),
         )

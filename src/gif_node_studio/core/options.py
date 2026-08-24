@@ -377,6 +377,18 @@ STATIC_HOLD_REFERENCE = ChoiceGroup(
     default="前一帧",
 )
 
+# 帧冻结节点（序列处理）：冻结首帧/末帧，把边界帧的静态内容延长若干帧。
+# - first（第一帧，默认）：在序列开头插入 K 份首帧副本（首帧定格在开头）；
+# - last（最后一帧）：在序列末尾追加 K 份末帧副本（末帧定格在结尾）。
+FREEZE_END = ChoiceGroup(
+    "end",
+    (
+        ChoiceOption("第一帧", "first"),
+        ChoiceOption("最后一帧", "last"),
+    ),
+    default="第一帧",
+)
+
 # GIF 合成(FFmpeg)节点（PyAV 进程内 palettegen/paletteuse，见关键 ADR-0124）：
 # palettegen 的 stats_mode（机器键 = ffmpeg 滤镜参数值）。
 # - full（默认）：对**整段序列**统计颜色，生成全局共享调色板——与项目

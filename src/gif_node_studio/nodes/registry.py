@@ -53,6 +53,7 @@ from .process_nodes import (
     SuperKeyNode,
 )
 from .sequence_nodes import (
+    FrameFreezeNode,
     LengthAlignNode,
     PingPongNode,
     ResolutionAlignNode,
@@ -99,6 +100,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     ColorQuantizeNode,
     SamplingNode,
     StaticHoldNode,
+    FrameFreezeNode,
     PanScrollNode,
     ChannelSplitNode,
     ChannelMergeNode,

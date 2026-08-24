@@ -53,7 +53,12 @@ from .image_utils import (
     _wand_rgba_bytes,
 )
 from .imagemagick import ImageMagickRuntime, configure_imagemagick, require_wand
-from .media_info import gif_native_fps, gif_palette_entries, gif_playback_info
+from .media_info import (
+    frame_optimization_ratio,
+    gif_native_fps,
+    gif_palette_entries,
+    gif_playback_info,
+)
 from .palettes import _palette_png_blob, _websafe_map_blob, system_palette_blob
 
 ProgressReporter = Callable[[float | None, str], None]
@@ -294,6 +299,21 @@ def _scale_to_canvas(
     canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     canvas.alpha_composite(scaled, dest=((width - new_w) // 2, (height - new_h) // 2))
     return canvas
+
+
+def _frame_optimization_label(durations_ms: list[int], frame_count: int) -> str:
+    """帧优化占比展示文本：相对等时长全最短帧序列节省的帧数比例。
+
+    以最短帧时间为基准（``media_info.frame_optimization_ratio``）：等时长
+    全最短帧序列帧数 = 总时长 ÷ 最短帧时间，占比 = 1 − 实际帧数 ÷ 基准帧数。
+    无法计算（帧时间缺失或含 0、无帧）时显示原因，不隐藏该统计。
+    """
+    ratio_info = frame_optimization_ratio(durations_ms, frame_count)
+    if ratio_info is None:
+        return "—（帧时间缺失或含 0，无法以最短帧为基准）"
+    ratio, baseline, actual = ratio_info
+    baseline_text = f"{baseline:.0f}" if float(baseline).is_integer() else f"{baseline:.1f}"
+    return f"节省 {ratio * 100:.1f}%（等时长全最短帧 {baseline_text} 帧 → 实际 {actual} 帧）"
 
 
 
@@ -833,6 +853,47 @@ class MediaBackend:
         return SequenceArtifact(tuple(paths), artifact.width, artifact.height, artifact.has_alpha, str(output))
 
 
+    def freeze_sequence(
+        self,
+        artifact: SequenceArtifact,
+        *,
+        end: str = "first",
+        count: int = 1,
+    ) -> SequenceArtifact:
+        """帧冻结（序列 → 序列）：把首帧/末帧的静态内容定格延长若干帧。
+
+        - ``end``（机器键）：``first`` = 在序列**开头**插入 ``count`` 份首帧
+          副本（首帧定格在开头）；``last`` = 在序列**末尾**追加 ``count`` 份
+          末帧副本（末帧定格在结尾）；
+        - ``count``（0 起）：插入/追加的静态帧数；0 = 原样输出（不冻结）；
+        - 冻结帧为边界帧的**逐像素副本**（``shutil.copy2`` 直接复制文件，
+          不重新编码、不做插值/过渡），输出总帧数 = ``len(frames) + count``。
+        """
+        if end not in ("first", "last"):
+            raise ValueError(f"未知冻结位置 {end!r}（可选：first/last）")
+        count = int(count)
+        if count < 0:
+            raise ValueError(f"冻结延长帧数不能为负数（当前 {count}）")
+        if not artifact.frames:
+            raise ValueError("输入序列为空，无法帧冻结")
+        boundary = artifact.frames[0] if end == "first" else artifact.frames[-1]
+        if end == "first":
+            order = [boundary] * count + list(artifact.frames)
+        else:
+            order = list(artifact.frames) + [boundary] * count
+        output = self._job_dir("freeze")
+        paths: list[str] = []
+        total = len(order)
+        for index, source in enumerate(order):
+            target = output / f"frame_{index:06d}.png"
+            shutil.copy2(source, target)
+            paths.append(str(target))
+            self._progress((index + 1) / total, "帧冻结")
+        return SequenceArtifact(
+            tuple(paths), artifact.width, artifact.height, artifact.has_alpha, str(output),
+        )
+
+
     def concat_sequences(
         self,
         a: SequenceArtifact,
@@ -856,8 +917,10 @@ class MediaBackend:
             裁剪到画布大小，未超出轴保持原尺寸居中摆放，未覆盖区域透明。
 
         A 的帧原样复制（已处于目标分辨率，像素不变）；B 的每帧按策略缩放后
-        追加。输出分辨率 = A 的分辨率，``has_alpha`` 恒为 True（适合策略会
-        产生透明边缘，B 自身也可能带透明）。
+        追加。**快路径**：B 分辨率与 A 相同时（``B.width == A.width`` 且
+        ``B.height == A.height``）各策略的缩放/合成均为恒等变换，直接复制
+        文件不重新编码（与 A 帧同路径），提高效率。输出分辨率 = A 的分辨率，
+        ``has_alpha`` 恒为 True（适合策略会产生透明边缘，B 自身也可能带透明）。
         """
         if strategy not in SCALE_STRATEGY.key_set:
             raise ValueError(f"未知缩放策略：{strategy}")
@@ -875,12 +938,19 @@ class MediaBackend:
             target = output / f"frame_{index:06d}.png"
             shutil.copy2(source, target)
             paths.append(str(target))
-        # 2) B 序列帧按策略缩放 + 合成透明画布后追加。
-        resampler = RESAMPLE.value_for_key(resample)
+        # 2) B 序列帧追加。分辨率与 A 相同时直接复制（缩放 = 恒等变换，各策略
+        #    输出像素一致），跳过打开/转换/缩放/合成；否则按策略缩放。
+        same_size = b.width == target_w and b.height == target_h
         for index, source in enumerate(b.frames):
+            if same_size:
+                target = output / f"frame_{len(a.frames) + index:06d}.png"
+                shutil.copy2(source, target)
+                paths.append(str(target))
+                self._progress((index + 1) / len(b.frames), "序列相加")
+                continue
             with Image.open(source) as image:
                 rgba = image.convert("RGBA")
-            scaled = _scale_to_canvas(rgba, target_w, target_h, strategy, resampler)
+            scaled = _scale_to_canvas(rgba, target_w, target_h, strategy, RESAMPLE.value_for_key(resample))
             target = output / f"frame_{len(a.frames) + index:06d}.png"
             scaled.save(target, "PNG", compress_level=PNG_CACHE_COMPRESS_LEVEL)
             paths.append(str(target))
@@ -2375,9 +2445,12 @@ class MediaBackend:
 
         透明像素统计按**帧自身存储数据**（GCE 透明索引实际生效的像素）计算，
         不含存储帧模式贴画布产生的合成透明区。返回 ``(首帧路径, 全部帧路径,
-        元数据)``；元数据含画布/帧数/循环/解码方式、帧优化统计（局部帧数）、
-        透明优化统计（含透明像素帧数、占比）——不含逐帧明细（按需求收敛为
-        关键统计，逐帧信息由滑条逐帧查看承担）。
+        元数据)``；元数据含画布/帧数/循环/解码方式、帧优化统计（局部帧数，
+        **按文件结构计算**——两种解码方式都如实反映文件的帧优化情况，合成帧
+        模式下 coalesce 抹掉的只是显示层）、帧优化占比（以最短帧时间为基准，
+        相对等时长全最短帧序列节省的帧数比例）、透明优化统计（含透明像素帧数、
+        占比）——不含逐帧明细（按需求收敛为关键统计，逐帧信息由滑条逐帧查看
+        承担）。
         """
         if manifest is None or not manifest.sources:
             raise ValueError("gif优化分析：节点无输入")
@@ -2392,7 +2465,13 @@ class MediaBackend:
         loop = info["loop"]
         output = self._job_dir("gif_analysis")
         frames: list[str] = []
-        partial_count = 0
+        # 帧优化统计按文件结构（图像描述符声明的存储区域）计算：合成帧模式下
+        # coalesce 会抹掉局部帧的显示痕迹，但文件的优化情况仍应如实报告。
+        partial_count = sum(
+            1
+            for (_left, _top, width, height) in (info.get("regions") or [])
+            if (width, height) != (canvas_w, canvas_h)
+        )
         transp_frames = 0
         transp_pixels = 0
         total_pixels = 0
@@ -2417,9 +2496,6 @@ class MediaBackend:
                     alpha = array[..., 3]
                     transparent = int((alpha < 255).sum())
                     area = width * height
-                    partial = (width, height) != (canvas_w, canvas_h)
-                    if mode == "stored" and partial:
-                        partial_count += 1
                     if transparent:
                         transp_frames += 1
                         transp_pixels += transparent
@@ -2442,7 +2518,6 @@ class MediaBackend:
             # 回退 PIL：seek 逐帧，存储帧取 tile 区域贴回透明画布。
             # （wand 路径若中途失败，先复位统计再从头解码。）
             frames = []
-            partial_count = 0
             transp_frames = 0
             transp_pixels = 0
             total_pixels = 0
@@ -2461,9 +2536,6 @@ class MediaBackend:
                         alpha = region.convert("RGBA").getchannel("A")
                         transparent = int((np.asarray(alpha) < 255).sum())
                         area = region.width * region.height
-                        partial = (region.width, region.height) != (canvas_w, canvas_h)
-                        if partial:
-                            partial_count += 1
                         if transparent:
                             transp_frames += 1
                             transp_pixels += transparent
@@ -2489,6 +2561,9 @@ class MediaBackend:
                 f"{partial_count}/{frame_count} 帧为局部帧（仅存变化区域）"
                 if partial_count
                 else "无局部帧（每帧全幅存储）"
+            ),
+            "帧优化占比": _frame_optimization_label(
+                info.get("durations_ms") or [], frame_count
             ),
             "透明优化": (
                 f"{transp_frames}/{frame_count} 帧含透明像素"

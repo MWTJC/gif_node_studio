@@ -62,8 +62,10 @@ def _gif_parse(path: str | Path) -> dict[str, Any] | None:
     """轻量解析 GIF 文件结构，统计帧数、每帧延迟与颜色板大小（不解码像素）。
 
     返回 ``{"width", "height", "frame_count", "durations_ms", "loop",
-    "palette_size"}``；``palette_size`` 为颜色板（颜色表）条目数：优先全局
-    颜色表，无全局表时取各帧局部颜色表的最大值；文件损坏/无法解析时返回
+    "palette_size", "regions"}``；``palette_size`` 为颜色板（颜色表）条目数：优先全局
+    颜色表，无全局表时取各帧局部颜色表的最大值；``regions`` 为各帧图像描述符
+    声明的存储区域 ``(left, top, width, height)``（帧优化的局部帧在此直接可见，
+    不解码像素）；文件损坏/无法解析时返回
     None（调用方回退 PIL 逐帧迭代）。
 
     大 GIF 的 PIL 迭代需要解码全部帧（帧数越多越慢），UI 会因此卡死；
@@ -90,6 +92,7 @@ def _gif_parse(path: str | Path) -> dict[str, Any] | None:
     pending_delay: int | None = None  # 最近一个 GCE 的延迟（毫秒），作用于下一个图像
     loop: int | None = None
     local_colors_max = 0
+    regions: list[tuple[int, int, int, int]] = []
     while pos < size:
         block = data[pos]
         if block == 0x3B:  # trailer
@@ -100,6 +103,14 @@ def _gif_parse(path: str | Path) -> dict[str, Any] | None:
             pending_delay = None
             if pos + 10 > size:
                 return None
+            # 图像描述符：left/top/width/height 各占 2 字节（小端），
+            # 帧优化的局部帧在此声明 < 画布的存储区域。
+            regions.append((
+                data[pos + 1] + data[pos + 2] * 256,
+                data[pos + 3] + data[pos + 4] * 256,
+                data[pos + 5] + data[pos + 6] * 256,
+                data[pos + 7] + data[pos + 8] * 256,
+            ))
             image_packed = data[pos + 9]
             pos += 10
             if image_packed & 0x80:  # 局部颜色表
@@ -168,6 +179,7 @@ def _gif_parse(path: str | Path) -> dict[str, Any] | None:
         "durations_ms": durations,
         "loop": loop,
         "palette_size": global_colors if global_colors is not None else (local_colors_max or None),
+        "regions": regions,
     }
 
 
@@ -343,7 +355,30 @@ def gif_playback_info(path: str | Path) -> dict[str, Any] | None:
         "durations_ms": parsed["durations_ms"],
         "loop": parsed["loop"],
         "transparent_index": transparent,
+        "regions": parsed["regions"],
     }
+
+
+def frame_optimization_ratio(
+    durations_ms: list[int], frame_count: int
+) -> tuple[float, float, int] | None:
+    """帧优化占比（以最短帧时间为基准）：相对等时长全最短帧序列节省的帧数比例。
+
+    等时长的「全是最短帧」序列帧数 = ``总时长 ÷ 最短帧时间``；优化后的 GIF
+    通过把静止内容用更长帧时间（定格/保持）表达来减少帧数，因此
+    ``节省比例 = 1 − 实际帧数 ÷ 基准帧数``。返回 ``(节省比例 0..1, 基准帧数,
+    实际帧数)``；最短帧时间 ≤ 0（帧时间缺失或含 0，无法确定基准）或无帧时
+    返回 ``None``。零延迟帧只可能使基准帧数 < 实际帧数（比例钳制为 0）。
+    """
+    if frame_count <= 0:
+        return None
+    shortest = min((value for value in durations_ms if value > 0), default=None)
+    if shortest is None:
+        return None
+    total = sum(durations_ms)
+    baseline = total / shortest  # 等时长全最短帧序列的帧数
+    ratio = (baseline - frame_count) / baseline if baseline > 0 else 0.0
+    return max(0.0, ratio), baseline, frame_count
 
 
 def gif_native_fps(path: str | Path) -> float:
