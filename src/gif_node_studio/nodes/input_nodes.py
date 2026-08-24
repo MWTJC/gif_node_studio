@@ -157,7 +157,7 @@ class GradientSequenceNode(StudioNode):
     节点的对齐基准/背景，也可直接作为渐变蒙版素材。
     """
 
-    NODE_NAME = "渐变序列"
+    NODE_NAME = "渐变色序列"
 
     def __init__(self):
         super().__init__(

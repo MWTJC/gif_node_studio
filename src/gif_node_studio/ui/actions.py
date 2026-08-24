@@ -85,7 +85,7 @@ ACTIONS: dict[str, ActionDef] = {
     "file.open": ActionDef("file.open", "打开方案…", "msc.folder-opened", shortcut="Ctrl+O", handler="load_preset", alias="read_json_action"),
     "file.import": ActionDef("file.import", "导入方案…", "mdi.file-import", handler="import_preset"),
     "file.preset.open_folder": ActionDef("file.preset.open_folder", "打开预设文件夹…", "mdi.folder-open-outline", handler="open_presets_folder", alias="open_presets_folder_action"),
-    "file.clear": ActionDef("file.clear", "清空方案…", handler="clear_session_prompt"),
+    "file.clear": ActionDef("file.clear", "清空方案…", "mdi.file", handler="clear_session_prompt"),
     "file.save": ActionDef("file.save", "保存方案…", "msc.save", shortcut="Ctrl+S", handler="save_preset", alias="save_json_action"),
     "file.save_as": ActionDef("file.save_as", "另存方案…", "msc.save-as", shortcut="Ctrl+Shift+S", handler="save_preset_as"),
     "file.quit": ActionDef("file.quit", "退出", shortcut="Ctrl+Shift+Q", handler="_ctx_quit"),
@@ -184,7 +184,7 @@ NODE_MENU: list[tuple[type, list[list[str]]]] = [
 # ---------------------------------------------------------------------------
 
 TOOLBAR: list = [
-    "file.save", "file.open",SEP,
+    "file.clear", "file.open", "file.save",SEP,
     "auto", "stop",
     "undo", "redo", SEP,
     "edit.fit", "edit.reset_zoom", "node.layout.smart",

@@ -11,11 +11,12 @@ from typing import Any, ClassVar
 
 from NodeGraphQt import BaseNode, NodeBaseWidget
 from NodeGraphQt.qgraphics.node_base import NodeItem
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..media.backend import MediaBackend
 from ..media.media_info import default_describe_output
 from .definitions import NodeDefinition, PortType
+from .icon_resource import category_color, node_icon_path
 from .parameter_panel import ParameterPanel
 
 class EmbeddedPanelWidget(NodeBaseWidget):
@@ -65,6 +66,52 @@ class StudioNodeItem(NodeItem):
     通过 ``StudioNode.__init__`` 的 ``qgraphics_item=`` 注入，属于
     NodeGraphQt 官方的继承扩展点，不需要 monkeypatch。
     """
+
+    # 标题栏：分类色条 + 图标 + 标题的几何常量（图标从色条右侧开始，标题再右移让位）。
+    COLOR_BAR_W = 3
+    ICON_PAD = 5          # 色条与图标间距
+    ICON_W = 18           # 图标尺寸（与 NodeEnum.ICON_SIZE 一致）
+    TEXT_GAP = 6          # 图标与标题间距
+    _TITLE_LEFT = COLOR_BAR_W + ICON_PAD + ICON_W + TEXT_GAP  # 标题左偏移
+
+    def post_init(self, viewer=None, pos=None):
+        """库在节点加入场景时会把内置图标重置为默认（实测 _properties['icon']
+        被清空）；且在本库版本里 ``paint()`` 中 ``super()`` 之后的绘制不生效。
+        故分类图标与色条都改为**子项**（与端口/标题同机制，可靠渲染）：
+        - 图标：把分类图标 pixmap 设到内置 ``_icon_item``（子项）；
+        - 色条：新增一个 3px 子矩形（分类主色），紧随节点体左缘。
+        """
+        super().post_init(viewer, pos)
+        _icon = getattr(self, "_node_icon", None)
+        if _icon is not None and not _icon.isNull():
+            self._icon_item.setPixmap(
+                _icon.scaledToHeight(self.ICON_W, QtCore.Qt.SmoothTransformation)
+            )
+        _color = getattr(self, "_category_color", None)
+        if _color is not None and not hasattr(self, "_color_bar_item"):
+            bar = QtWidgets.QGraphicsRectItem(
+                QtCore.QRectF(0.0, 0.0, self.COLOR_BAR_W,
+                              self.boundingRect().height()),
+                self,
+            )
+            bar.setBrush(QtGui.QBrush(QtGui.QColor(*_color)))
+            bar.setPen(QtCore.Qt.NoPen)
+            bar.setZValue(-1)  # 节点体之上、端口/标题之下
+            self._color_bar_item = bar
+
+    def _align_icon_horizontal(self, h_offset, v_offset):
+        """图标水平定位到分类色条右侧（库默认 left+2 会压住自绘色条，右移让位）。"""
+        icon_rect = self._icon_item.boundingRect()
+        text_rect = self._text_item.boundingRect()
+        x = self.boundingRect().left() + self.COLOR_BAR_W + self.ICON_PAD
+        y = text_rect.center().y() - (icon_rect.height() / 2)
+        self._icon_item.setPos(x + h_offset, y + v_offset)
+
+    def _align_label_horizontal(self, h_offset, v_offset):
+        """标题左对齐到图标右侧（库默认居中会与/远离图标；左对齐更像标题栏表头）。"""
+        rect = self.boundingRect()
+        x = rect.left() + self._TITLE_LEFT
+        self._text_item.setPos(x + h_offset, rect.y() + v_offset)
 
     def _widget_laid_out(self, widget) -> bool:
         """内嵌组件是否参与布局（尺寸计算/对齐）。
@@ -137,8 +184,10 @@ class StudioNodeItem(NodeItem):
         # 修复点：标题只在与“端口标签 + widget”整体比较时更宽才撑大节点。
         # 原实现是 port_width + max(标题, 端口标签) + padding + widget_width，
         # 标题宽度被无条件累加，导致节点宽随标题长度 1:1 增长。
+        # 图标集成后：标题左移 offset（色条+图标+间距），标题宽度与“内容”
+        # 比较时需加上该偏移，避免标题在极窄节点里溢出右缘。
         content_width = port_text_width + widget_width
-        width = port_width + max([text_w, content_width]) + side_padding
+        width = port_width + max([self._TITLE_LEFT + text_w, content_width]) + side_padding
         height = max([text_h, p_input_height, p_output_height, widget_height])
         if widget_height:
             height += 4.0
@@ -210,6 +259,13 @@ class StudioNode(BaseNode, ABC):
         self.output_metadata: dict[str, Any] = {}
         self.last_elapsed_seconds: float | None = None
         self.set_status("dirty")
+        # 标题栏：分类色条颜色 + 分类图标。
+        # 库的 icon 属性在场景重加节点（post_init/draw_node）时会被重置为默认
+        # 图标，故不依赖它；图标 pixmap 由本构造期写入 _node_icon，待节点加入
+        # 场景时由 StudioNodeItem.post_init 设到内置 _icon_item（子项）渲染。
+        _icon = node_icon_path(self.KIND)
+        self.view._category_color = category_color(self.definition.category)
+        self.view._node_icon = QtGui.QPixmap(str(_icon)) if _icon.exists() else QtGui.QPixmap()
 
     @property
     def KIND(self) -> str:

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from NodeGraphQt import BackdropNode
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtWidgets import QSpacerItem
 
 from ..media.media_info import display_metadata
+from ..nodes.icon_resource import node_icon_path
 
 
 class HelpWidget(QtWidgets.QWidget):
@@ -69,6 +70,11 @@ class LibraryButton(QtWidgets.QPushButton):
         super().__init__(definition.title, parent)
         self.definition = definition
         self.help_text = help_text
+        # 分类图标：与节点标题栏同源（runtime/icons/<kind>.svg），18px 缩略。
+        _icon = node_icon_path(definition.kind)
+        if _icon.exists():
+            self.setIcon(QtGui.QIcon(str(_icon)))
+            self.setIconSize(QtCore.QSize(18, 18))
 
     def enterEvent(self, event):
         self.hover_entered.emit(self)
