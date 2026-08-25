@@ -45,7 +45,6 @@ def category_icon(category: NodeCategory, glyph: str = PLACEHOLDER_GLYPH) -> QIc
             "不能在模块导入期/无应用时调用；节点定义请放在实例化期，"
             "模块级定义（如背景框）请惰性构造。"
         )
-    print(glyph)
     return qta.icon(_TILE_GLYPH, glyph, options=list(category.icon_options))
 
 
