@@ -406,6 +406,18 @@ FFMPEG_STATS_MODE = ChoiceGroup(
     default="整段统计(full)",
 )
 
+# 画面翻转节点（一般处理）：翻转方向。键直接映射 PIL ImageOps 的转置操作
+# （horizontal → ImageOps.mirror = 左右镜像；vertical → ImageOps.flip = 上下翻转），
+# 几何变换逐像素搬运，Alpha 随像素正确翻转。
+FLIP_DIRECTION = ChoiceGroup(
+    "direction",
+    (
+        ChoiceOption("水平", "horizontal"),
+        ChoiceOption("垂直", "vertical"),
+    ),
+    default="水平",
+)
+
 # GIF 合成(FFmpeg)节点：paletteuse 的仿色方法（机器键 = ffmpeg 滤镜参数值，
 # 直接拼进滤镜参数串）。floyd_steinberg 与项目「颜色量化」默认一致；
 # sierra2_4a 为 ffmpeg paletteuse 默认。⚠️ FS 系误差扩散对相同帧输出不同

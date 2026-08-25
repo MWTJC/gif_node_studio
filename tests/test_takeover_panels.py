@@ -26,7 +26,7 @@ from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QApplication
 
 from gif_node_studio.nodes.process_nodes import SequenceCropNode
-from gif_node_studio.nodes.sequence_nodes import SequenceRazorNode
+from gif_node_studio.nodes.sequence_nodes import SequenceRazorNode, SequenceTrimNode
 
 
 @pytest.fixture(scope="module")
@@ -38,6 +38,11 @@ def qt_app():
 @pytest.fixture()
 def razor(qt_app):
     return SequenceRazorNode()
+
+
+@pytest.fixture()
+def trim(qt_app):
+    return SequenceTrimNode()
 
 
 @pytest.fixture()
@@ -159,6 +164,146 @@ def test_razor_show_preview_none_keeps_side_previews(razor, tmp_path):
 def test_razor_data_sources(razor):
     """接管数据源声明：剃刀需要上游序列全帧。"""
     assert razor.panel.takeover_data_sources() == frozenset({"sequence_frames"})
+
+
+# --- 序列截取（TrimRangeParam → TrimStripPanel，ADR-0150） ---
+
+
+def test_trim_default_params(qt_app):
+    """无值接管声明（trim_range 纯声明）不进入参数字典；start/end 照常参与。"""
+    node = SequenceTrimNode()
+    assert node.params == {"start": 0, "end": 1}
+    assert "trim_range" not in node.params
+    assert node.panel.values() == {"start": 0, "end": 1}
+
+
+def test_trim_values_set_values_roundtrip(trim):
+    """values/set_values 往返：程序化恢复不触发 changed（存档恢复语义）。"""
+    spy = QSignalSpy(trim.panel.changed)
+    trim.panel.set_values({"start": 2, "end": 5})
+    assert trim.panel.values() == {"start": 2, "end": 5}
+    assert spy.count() == 0  # set_values 程序化，不产生用户手势信号
+    # 单键恢复（旧存档可能只更新一边）
+    trim.panel.set_values({"end": 3})
+    assert trim.panel.values() == {"start": 2, "end": 3}
+
+
+def test_trim_drag_emits_changed(trim):
+    """胶片条拖拽（range_changed）→ 面板 changed（携带 start/end），手势信号转发。"""
+    panel = trim.panel
+    strip = panel._takeover_widgets["trim_range"].strip  # 容器内的胶片条画布
+    changed_spy = QSignalSpy(panel.changed)
+    begin_spy = QSignalSpy(panel.gesture_begin)
+    end_spy = QSignalSpy(panel.gesture_end)
+    # 喂入帧后模拟拖拽：胶片条先更新内部区间再发 range_changed
+    # （与 TrimStripWidget.mouseMoveEvent 一致），容器转发到面板 changed。
+    panel.feed_sequence_frames(["a.png", "b.png", "c.png", "d.png"])
+    strip.gesture_begin.emit()
+    strip.set_range(1, 3)
+    strip.range_changed.emit(1, 3)
+    strip.gesture_end.emit()
+    assert panel.values() == {"start": 1, "end": 3}
+    assert changed_spy.count() == 1
+    assert changed_spy.at(0)[0] == {"start": 1, "end": 3}
+    assert begin_spy.count() == 1 and end_spy.count() == 1
+
+
+def test_trim_feed_sequence_frames(trim, tmp_path):
+    """feed_sequence_frames 后胶片条有帧；空列表清空。"""
+    pytest.importorskip("PIL")
+    from PIL import Image
+
+    panel = trim.panel
+    widget = panel._takeover_widgets["trim_range"]
+    paths = []
+    for i in range(4):
+        p = tmp_path / f"f{i}.png"
+        Image.new("RGB", (4, 4), (i * 60, 0, 0)).save(p)
+        paths.append(str(p))
+    panel.feed_sequence_frames(paths)
+    assert widget.strip.frame_count() == 4
+    panel.feed_sequence_frames([])
+    assert widget.strip.frame_count() == 0
+
+
+def test_trim_range_clamping(trim, tmp_path):
+    """set_range 越界按帧数钳制（喂帧后）；无帧时保留原值（执行时后端校验）。"""
+    pytest.importorskip("PIL")
+    from PIL import Image
+
+    panel = trim.panel
+    widget = panel._takeover_widgets["trim_range"]
+    # 无帧：原始值保留（不静默改写，越界由 backend.trim_sequence 报清晰错误）
+    widget.set_range(-5, 1000000)
+    assert widget.range() == (0, 1000000)
+    # 喂帧后：钳制到合法区间且 start < end 恒成立
+    paths = []
+    for i in range(4):
+        p = tmp_path / f"f{i}.png"
+        Image.new("RGB", (4, 4), (i * 60, 0, 0)).save(p)
+        paths.append(str(p))
+    panel.feed_sequence_frames(paths)
+    widget.set_range(-5, 1000000)
+    assert widget.range() == (0, 4)    # end 钳制到帧数
+    widget.set_range(3, 1)
+    assert widget.range() == (3, 4)    # end 钳制到 start+1（区间恒非空）
+    widget.set_range(99, 99)
+    assert widget.range() == (3, 4)    # start 钳制到帧数-1
+
+
+def test_trim_side_previews_stay_fixed_size(trim, tmp_path):
+    """区间起止两侧预览框固定 200×200（适配模式），高分帧不把框撑大。"""
+    pytest.importorskip("PIL")
+    from PIL import Image
+
+    panel = trim.panel
+    widget = panel._takeover_widgets["trim_range"]
+    paths = []
+    for i in range(4):
+        p = tmp_path / f"big{i}.png"
+        Image.new("RGB", (400, 300), (i * 60, 0, 0)).save(p)
+        paths.append(str(p))
+    panel.feed_sequence_frames(paths)
+    # 400×300 帧下框仍为固定适配框边长（1:1 跟随模式的旧行为会撑到 ~400×300）
+    expected = QtCore.QSize(widget.SIDE_PREVIEW_SIZE, widget.SIDE_PREVIEW_SIZE)
+    assert widget.preview_a.size() == expected
+    assert widget.preview_b.size() == expected
+    # 内容确实喂入（适配 contain，不放大）
+    assert widget.preview_a._content is not None
+    panel.release_preview()
+    assert widget.preview_a.size() == expected
+
+
+def test_trim_show_preview_none_keeps_previews(trim, tmp_path):
+    """运行后刷新（show_preview(None)）不清空区间起止帧预览；release_preview 清空。"""
+    pytest.importorskip("PIL")
+    from PIL import Image
+
+    panel = trim.panel
+    widget = panel._takeover_widgets["trim_range"]
+    paths = []
+    for i in range(4):
+        p = tmp_path / f"f{i}.png"
+        Image.new("RGB", (40, 30), (i * 60, 0, 0)).save(p)
+        paths.append(str(p))
+    panel.feed_sequence_frames(paths)
+    assert widget.preview_a._content is not None
+    assert widget.preview_b._content is not None
+    # 运行完成路径：preview_path_for_node 先喂帧，随后 show_preview(None)
+    # （胶片条类接管的预览路径恒为 None）——不得把刚喂入的预览清空。
+    panel.show_preview(None)
+    assert widget.preview_a._content is not None
+    assert widget.preview_b._content is not None
+    assert widget.readout.text().startswith("截取范围：第")
+    # 节点删除/移除路径仍显式清空。
+    panel.release_preview()
+    assert widget.preview_a._content is None
+    assert widget.preview_b._content is None
+
+
+def test_trim_data_sources(trim):
+    """接管数据源声明：截取需要上游序列全帧。"""
+    assert trim.panel.takeover_data_sources() == frozenset({"sequence_frames"})
 
 
 # --- 裁剪（CropOverlayParam → CropOverlayPanel） ---

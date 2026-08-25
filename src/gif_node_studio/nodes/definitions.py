@@ -223,6 +223,19 @@ class RazorCutParam(TakeoverParam):
 
 
 @dataclass(frozen=True)
+class TrimRangeParam(TakeoverParam):
+    """序列截取区间参数：面板用双手柄胶片条（TrimStripPanel）接管 start/end。
+
+    与 ``CropOverlayParam`` 同款「纯声明 + 常规参数承载值」模式：``start``/``end``
+    仍由常规 ``IntParam`` 声明（默认值/存档兼容不变），本接管声明（``default=None``）
+    不进入参数字典——面板跳过被接管参数的常规行，由双手柄控件统一读写区间。
+
+    构造示例：``TrimRangeParam("trim_range", "区间截取", owned=("start", "end"),
+    data_source="sequence_frames", widget_factory=make_trim_panel)``
+    """
+
+
+@dataclass(frozen=True)
 class CropOverlayParam(TakeoverParam):
     """可视化裁剪接管声明：接管 ``left/top/right/bottom`` 四参数，保留纵横比
     下拉（``linked``）常规行并与裁剪框联动。纯声明（``default=None``），不进入

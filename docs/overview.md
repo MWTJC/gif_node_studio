@@ -30,7 +30,7 @@
     - `preview_widgets.py` — `GifPreviewPlayer` GIF 逐帧播放器 + `CheckerPreviewLabel` 棋盘格透明预览。
     - `parameter_panel.py` — `ParameterPanel` 节点参数面板。
     - `input_nodes.py` / `manifest_nodes.py` / `sequence_nodes.py` / `process_nodes.py` / `channel_nodes.py` / `export_nodes.py` / `analysis_nodes.py` — 按类别分组的全部具体节点类。
-    - `registry.py` — **唯一注册表 `NODE_CLASSES`**（43 类）+ 派生目录函数（`node_definitions` / `node_class_by_kind` / `node_help_by_kind` / `definition_by_kind`）。
+    - `registry.py` — **唯一注册表 `NODE_CLASSES`**（49 类）+ 派生目录函数（`node_definitions` / `node_class_by_kind` / `node_help_by_kind` / `definition_by_kind`）。
     - `backdrop.py` — 项目版背景框（`EditableBackdropNode`，见关键 ADR-0067）。
   - `runner/` — 执行编排：
     - `async_worker.py` — 异步执行 worker（`AsyncExecutionWorker`，QtAsyncio 运行中循环编排 + 守护线程池执行重活 + 单步看门狗超时恢复），并在每个节点执行处写 loguru 日志（开始/完成/失败，含 kind 与参数）。

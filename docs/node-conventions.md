@@ -47,13 +47,13 @@
 
 ## 注册表与目录派生
 
-- 唯一有序注册表：`NODE_CLASSES`（当前 48 个具体类）。
+- 唯一有序注册表：`NODE_CLASSES`（当前 49 个具体类）。
 - 由于声明只在实例上，目录按 `TestModuleLib.get_all_test()` 的方式**实例化每个类一次**并记忆化
   （`_definitions_by_class()`），再派生：
   - `node_definitions()` — 目录（类别分组、按钮标题）；
   - `node_class_by_kind(kind)` — kind → 类（`create_node` 用）；
   - `definition_by_kind(kind)` — kind → 定义。
-- 实测：目录构建（实例化 48 个节点）约 **57 ms**，缓存后 kind 查找约 **4 µs**；
+- 实测：目录构建（实例化 49 个节点）约 **57 ms**，缓存后 kind 查找约 **4 µs**；
   目录只在 QApplication 存在时调用（运行时安全）。
 - 禁止平行注册表（`NODE_DEFINITIONS` / `NODE_TYPES_BY_KIND` / `NODE_HELP` 等历史形态已移除）。
 
@@ -61,7 +61,7 @@
 
 - `ManifestNode` / `SequenceNode` 只拥有共享的**输入校验**（`require_input` /
   `manifest` / `sequence`），无自身 `__init__`，**不承载 execute**——ADR-0143 后
-  全部 48 个具体节点类的 `execute` 都在自身类体内直接调用后端处理函数
+  全部 49 个具体节点类的 `execute` 都在自身类体内直接调用后端处理函数
   （`backend.xxx`），单看类代码即可确认处理链路。
 
 ## 空白节点基线
@@ -104,7 +104,7 @@
 | `ChoiceParam` | 下拉框（`StudioComboBox`） |
 | `ColorParam` | 色块按钮（`ColorPickerWidget`，QColorDialog 取色） |
 | `FileParam` 族（Video/Image/Gif/Palette…） | 文件选择行（`FilePathWidget`） |
-| `TakeoverParam` 子类（`RazorCutParam` / `CropOverlayParam`） | 接管型复合控件（`widget_factory` 工厂：胶片条 / 可视化裁剪画布），`owned` 参数不生成常规行 |
+| `TakeoverParam` 子类（`RazorCutParam` / `TrimRangeParam` / `CropOverlayParam`） | 接管型复合控件（`widget_factory` 工厂：胶片条 / 区间双手柄胶片条 / 可视化裁剪画布），`owned` 参数不生成常规行 |
 | `enabled_when=(依赖, 允许值集)` | 互斥置灰：依赖参数取值不满足时本控件 disabled |
 
 `PanelSpec` 特征：`scrub_frames` → 帧滑条行；`preview_1to1` → 预览框按素材原始

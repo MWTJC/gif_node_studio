@@ -7,7 +7,7 @@ import math
 from PIL import Image
 
 from ..core.domain import CropSpec, SequenceArtifact
-from ..core.options import COLOR_REDUCE_ALGORITHM, CROP_ASPECT, DITHER, QUANTIZE_COLORSPACE, QUANTIZE_DITHER
+from ..core.options import COLOR_REDUCE_ALGORITHM, CROP_ASPECT, DITHER, FLIP_DIRECTION, QUANTIZE_COLORSPACE, QUANTIZE_DITHER
 from ..media.palettes import POSTERIZE_LEVELS, ordered_dither_map_names
 from .crop_overlay import make_crop_panel
 from .definitions import (
@@ -490,6 +490,47 @@ class AspectRatioNode(SequenceNode):
             cls.sequence(inputs), factor=float(params["factor"])
         )
 
+
+
+class FlipNode(SequenceNode):
+    """画面翻转：输入序列 → 输出序列，按所选方向水平/垂直翻转每一帧。
+
+    处理：backend.flip_sequence(direction)
+    参数：direction（ChoiceParam 下拉，FLIP_DIRECTION 水平/垂直）
+    组件：帧滑条（PanelSpec.scrub_frames）
+    """
+
+    NODE_NAME = "画面翻转"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "flip", self.NODE_NAME, NodeCategory.PROCESS,
+                icon=category_icon(NodeCategory.PROCESS, "mdi.flip-horizontal"),
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    # 选项唯一源头：options.FLIP_DIRECTION（水平/垂直）。
+                    ChoiceParam("direction", "翻转方向", options=FLIP_DIRECTION),
+                ),
+                panel=PanelSpec(scrub_frames=True),
+            ),
+            help=(
+                "输入图片序列\n"
+                "按所选方向翻转每一帧：\n"
+                "水平 = 左右镜像（ImageOps.mirror）\n"
+                "垂直 = 上下翻转（ImageOps.flip）\n"
+                "Alpha 随像素正确翻转；输出尺寸不变\n"
+                "输出图片序列"
+            ),
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.flip_sequence(
+            cls.sequence(inputs),
+            direction=FLIP_DIRECTION.key_of(params["direction"]),
+        )
 
 
 

@@ -782,6 +782,30 @@ class MediaBackend:
         return SequenceArtifact(paths, artifact.width, artifact.height, artifact.has_alpha, str(output))
 
 
+    def flip_sequence(self, artifact: SequenceArtifact, direction: str) -> SequenceArtifact:
+        """画面翻转（序列 → 序列）：水平（左右镜像）或垂直（上下翻转）翻转每一帧。
+
+        - ``direction`` 为机器键：``"horizontal"`` → PIL ``ImageOps.mirror``、
+          ``"vertical"`` → PIL ``ImageOps.flip``；
+        - 几何变换逐像素搬运，**Alpha 随像素正确翻转**（无需像反相那样拆通道）；
+        - 输出尺寸/alpha 标志与原序列一致（翻转不改变画布尺寸）。
+        """
+        from PIL import ImageOps
+
+        if direction not in ("horizontal", "vertical"):
+            raise ValueError(f"未知翻转方向 {direction!r}（可选：horizontal / vertical）")
+        output = self._job_dir("flip")
+        total = len(artifact.frames)
+
+        def process(index: int) -> Image.Image:
+            with Image.open(artifact.frames[index]) as image:
+                rgba = image.convert("RGBA")
+                return ImageOps.mirror(rgba) if direction == "horizontal" else ImageOps.flip(rgba)
+
+        paths = self._parallel_pil_export(total, output, "画面翻转", process)
+        return SequenceArtifact(paths, artifact.width, artifact.height, artifact.has_alpha, str(output))
+
+
     def color_key_sequence(
         self,
         artifact: SequenceArtifact,

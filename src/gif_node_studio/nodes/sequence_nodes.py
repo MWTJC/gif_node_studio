@@ -15,11 +15,13 @@ from .definitions import (
     PortDefinition,
     PortType,
     RazorCutParam,
+    TrimRangeParam,
 )
 from .icon_resource import category_icon
 from .node_base import StudioNode
 from .parameter_panel import ParameterPanel
 from .razor_strip import make_razor_panel
+from .trim_strip import make_trim_panel
 
 class SequenceNode(StudioNode):
     """序列族基类：只拥有共享的输入校验。"""
@@ -178,11 +180,16 @@ class SequenceOverlayNode(SequenceNode):
 
 
 class SequenceTrimNode(SequenceNode):
-    """序列截取：输入序列 → 输出序列，按用户输入的 int 起始帧/结束帧截取 [start, end)。
+    """序列截取：输入序列 → 输出序列，胶片条上拖动起止手柄仅输出区间 [start, end)。
 
     处理：backend.trim_sequence(start, end)
-    参数：start/end（IntParam spin 数值框）
-    组件：帧滑条（PanelSpec.scrub_frames）
+    参数：start/end（IntParam spin 数值框，被 TrimRangeParam 接管不生成常规行）
+    组件：区间截取胶片条（TrimStripPanel 双手柄接管，PR 时间轴式）
+
+    从「起始/结束帧两个数值框」升级为「胶片条双手柄拖拽」（ADR-0150，与
+    序列剃刀同构）：蓝色起始手柄/橙色结束手柄标记区间，区间内部高亮、外部
+    压暗，拖拽实时预览区间首尾帧（起始帧 / 结束帧，不依赖运行）；``start``/
+    ``end`` 仍为 0 基切片下标、参数名/值域与旧版一致——旧存档读取透明。
     """
 
     NODE_NAME = "序列截取"
@@ -195,14 +202,29 @@ class SequenceTrimNode(SequenceNode):
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
+                    # 值仍由常规 IntParam 声明承载（默认值/存档兼容不变）；
+                    # 面板中被 TrimRangeParam 接管，不生成数值行（与裁剪的
+                    # left/top/right/bottom 同款「纯声明 + 常规参数」模式）。
                     IntParam("start", "起始帧", default=0, minimum=0, maximum=1000000, widget="spin"),
                     IntParam("end", "结束帧", default=1, minimum=5, maximum=1000000, widget="spin"),
+                    # 接管型参数（ADR-0140/ADR-0150）：面板用双手柄胶片条
+                    # （TrimStripPanel）接管 start/end 参数行，值由拖拽直接
+                    # 读写，不再生成数值滑条。
+                    TrimRangeParam(
+                        "trim_range", "区间截取",
+                        owned=("start", "end"),
+                        data_source="sequence_frames",
+                        widget_factory=make_trim_panel,
+                    ),
                 ),
-                panel=PanelSpec(scrub_frames=True),
+                panel=PanelSpec(),
             ),
             help=(
                 "输入图片序列\n"
-                "截取 [起始帧, 结束帧) 区间（结束帧不包含）；\n"
+                "鼠标在胶片条上拖动蓝色起始手柄/橙色结束手柄选择区间：仅输出区间内的帧\n"
+                "区间 [起始帧, 结束帧)（结束帧不包含）；起始手柄可拖到最左（从头截取）、\n"
+                "结束手柄可拖到最右（截取到末尾），区间恒非空\n"
+                "拖动时实时预览区间首尾帧（起始帧 / 结束帧）\n"
                 "输出图片序列"
             ),
         )
