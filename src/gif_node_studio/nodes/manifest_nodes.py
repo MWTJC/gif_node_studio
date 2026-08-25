@@ -32,6 +32,13 @@ class ManifestNode(StudioNode):
 
 
 class TimeTrimNode(ManifestNode):
+    """时间截取（清单 → 清单，仅视频）。
+
+    处理：compose_trim 串行窗口合成 + backend.extract_start_frame（截取起点预览）
+    参数：start（FloatParam 滑条+数值框，0..100 %）、duration（FloatParam spin 数值框）
+    组件：无增量（默认预览框）
+    """
+
     NODE_NAME = "时间截取"
 
     def __init__(self):
@@ -83,6 +90,13 @@ class TimeTrimNode(ManifestNode):
 
 
 class FrameTrimNode(ManifestNode):
+    """帧位截取（清单 → 清单）。
+
+    处理：compose_trim 串行窗口合成 + backend.extract_start_frame（截取起点预览）
+    参数：start（FloatParam 滑条+数值框，0..100 %）、duration（IntParam spin 数值框）
+    组件：无增量（默认预览框）
+    """
+
     NODE_NAME = "帧位截取"
 
     def __init__(self):
@@ -135,7 +149,12 @@ class FrameTrimNode(ManifestNode):
 
 
 class FormatNode(ManifestNode):
-    """Name intentionally kept stable because NodeGraphQt serializes it."""
+    """Name intentionally kept stable because NodeGraphQt serializes it.
+
+    处理：backend.format_manifest（清单 → 序列，解码）
+    参数：scale_percent（IntParam 滑条+数值框，1..100 %）
+    组件：帧滑条（PanelSpec.scrub_frames）
+    """
 
     NODE_NAME = "格式化"
 

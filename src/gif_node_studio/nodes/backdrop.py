@@ -13,6 +13,13 @@ NodeGraphQt 内建背景框的标题只能弹窗重命名：``BackdropNodeItem.m
 - ``EditableBackdropNode``：项目版背景框节点，视图即上述图形项。其 ``type_``
   （= ``__identifier__.__name__``）指回内建的 ``nodeGraphQt.nodes.BackdropNode``，
   注册进工厂时替换内建注册——旧存档按 ``type_`` 反序列化时同样获得就地重命名能力。
+  节点列表图标与普通节点同机制：``backdrop_definition().icon``（ADR-0142 单一
+  图标源）由节点库按钮 ``LibraryButton`` 读取显示；画布上背景框不再绘制图标。
+  本节点新增两处画布特性（属性面板 Backdrop 标签页可调，存档可持久化）：
+  - ``title_bar_height``（QSPIN_BOX，14–120，默认 26）——标题栏高度，绘制/标题
+    对齐/双击判定都按它；
+  - 大字体标题背景纹理——把标题（``name``）以低透明度大字号绘制在框内正中，
+    作为背景水印（替代裸背景的视觉留白，框越大字体越大）。
 - ``backdrop_definition()`` / ``BACKDROP_HELP``：背景框的定义与说明，供上层
   （节点库按钮悬停显示、create_backdrop 用标题作节点名）导入使用——背景框的
   全部定义收归本模块，不再散落在 ui.py。定义**惰性构造**（图标需 QApplication，
@@ -25,7 +32,7 @@ NodeGraphQt 内建背景框的标题只能弹窗重命名：``BackdropNodeItem.m
 
 from __future__ import annotations
 
-from NodeGraphQt.constants import NodeEnum
+from NodeGraphQt.constants import NodeEnum, NodePropWidgetEnum
 from NodeGraphQt.nodes.backdrop_node import BackdropNode
 from NodeGraphQt.qgraphics.node_abstract import AbstractNodeItem
 from NodeGraphQt.qgraphics.node_backdrop import BackdropNodeItem
@@ -66,7 +73,9 @@ def backdrop_definition() -> "NodeDefinition":
             kind="backdrop",
             title="背景框",
             category=NodeCategory.BACKDROP,
-            icon=category_icon(NodeCategory.BACKDROP),
+            # 节点列表图标与普通节点同机制（ADR-0142）：glyph 直接写在定义处，
+            # 想换图样改这一行即可（占位字形 fa6s.folder 的显式替代）。
+            icon=category_icon(NodeCategory.BACKDROP, "mdi6.vector-square"),
         )
     return _backdrop_definition
 
@@ -74,6 +83,15 @@ def backdrop_definition() -> "NodeDefinition":
 _TITLE_BAR_HEIGHT = 26.0
 # 标题栏内左右留白：与库 paint() 里标题文字的水平边距一致。
 _TITLE_H_MARGIN = 5.0
+# 标题栏高度可调范围（属性面板 Backdrop 标签页 QSPIN_BOX 的 range）。
+TITLE_BAR_HEIGHT_MIN = 14
+TITLE_BAR_HEIGHT_MAX = 120
+# 大字体标题背景纹理：标题文字颜色保留 RGB、alpha 压到该值（低透明度水印）。
+_TEXTURE_ALPHA = 42
+# 纹理字号 = 框短边 × 该系数（clamp 到 [28, 260]），框越大字体越大。
+_TEXTURE_FONT_RATIO = 0.22
+_TEXTURE_FONT_MIN = 28.0
+_TEXTURE_FONT_MAX = 260.0
 
 
 class InlineEditableBackdropNodeItem(BackdropNodeItem):
@@ -88,6 +106,8 @@ class InlineEditableBackdropNodeItem(BackdropNodeItem):
 
     def __init__(self, name="backdrop", text="", parent=None):
         super().__init__(name, text, parent)
+        # 标题栏高度（节点属性 title_bar_height 同步写入，默认与库 26.0 一致）。
+        self._title_bar_height = _TITLE_BAR_HEIGHT
         self._title_item = NodeTextItem(self.name, self)
         self._title_item.setDefaultTextColor(QtGui.QColor(*self.text_color))
         self._align_title_item()
@@ -96,6 +116,21 @@ class InlineEditableBackdropNodeItem(BackdropNodeItem):
         """进入标题就地编辑（右键菜单「重命名背景框」调用；等价于双击标题栏）。"""
         self._title_item.set_editable(True)
         self._title_item.setFocus()
+
+    # --- 标题栏高度属性（节点属性 title_bar_height 经 setattr 同步写入） ---
+
+    @property
+    def title_bar_height(self) -> float:
+        return self._title_bar_height
+
+    @title_bar_height.setter
+    def title_bar_height(self, value) -> None:
+        """高度变化：更新绘制高度并重排标题、重绘（属性面板/读档/右键菜单共用）。"""
+        value = float(int(value))
+        if value != self._title_bar_height:
+            self._title_bar_height = value
+            self._align_title_item()
+            self.update()
 
     # --- 标题文本项同步（与 NodeItem 的 name/text_color 处理一致） ---
 
@@ -125,10 +160,11 @@ class InlineEditableBackdropNodeItem(BackdropNodeItem):
         self._align_title_item()
 
     def _align_title_item(self):
-        """标题文本项：水平居中于标题栏、垂直居中于 26px 标题栏。"""
+        """标题文本项：水平左对齐于标题栏、垂直居中于标题栏（高度可调）。"""
+        bar_h = self._title_bar_height
         self._title_item.setTextWidth(max(self._width - _TITLE_H_MARGIN * 2, 1.0))
         height = self._title_item.boundingRect().height()
-        self._title_item.setPos(_TITLE_H_MARGIN, (_TITLE_BAR_HEIGHT - height) / 2.0)
+        self._title_item.setPos(_TITLE_H_MARGIN, (bar_h - height) / 2.0)
 
     # --- 交互 ---
 
@@ -142,7 +178,7 @@ class InlineEditableBackdropNodeItem(BackdropNodeItem):
         传播到本处，行为一致。标题栏之外双击仍按库行为发射
         ``node_double_clicked``，但应用层不再连接该信号（弹窗重命名已删除）。
         """
-        if event.button() == QtCore.Qt.LeftButton and event.pos().y() <= _TITLE_BAR_HEIGHT:
+        if event.button() == QtCore.Qt.LeftButton and event.pos().y() <= self._title_bar_height:
             self._title_item.set_editable(True)
             self._title_item.setFocus()
             event.ignore()
@@ -150,10 +186,13 @@ class InlineEditableBackdropNodeItem(BackdropNodeItem):
         super().mouseDoubleClickEvent(event)
 
     def paint(self, painter, option, widget=None):
-        """库 ``BackdropNodeItem.paint`` 的副本，仅去掉标题 ``drawText`` 一行。
+        """库 ``BackdropNodeItem.paint`` 的副本，改动两处：
 
-        标题改由 ``self._title_item``（NodeTextItem）承载，若保留库里的标题绘制
-        会造成文字双重渲染。其余绘制与库实现逐行一致（nodegraphqt 0.6.44）。
+        - 标题 ``drawText`` 一行删除——标题改由 ``self._title_item``（NodeTextItem）
+          承载，若保留会造成文字双重渲染；
+        - 标题栏高度用 ``self._title_bar_height``（属性可调，默认 26.0），
+          并在框内正中追加**大字体标题背景纹理**（低透明度水印，字号随框缩放）。
+        其余绘制与库实现逐行一致（nodegraphqt 0.6.44）。
         """
         painter.save()
         painter.setPen(QtCore.Qt.NoPen)
@@ -174,7 +213,8 @@ class InlineEditableBackdropNodeItem(BackdropNodeItem):
         painter.setPen(QtCore.Qt.NoPen)
         painter.drawRoundedRect(rect, radius, radius)
 
-        top_rect = QtCore.QRectF(rect.x(), rect.y(), rect.width(), _TITLE_BAR_HEIGHT)
+        bar_h = self._title_bar_height
+        top_rect = QtCore.QRectF(rect.x(), rect.y(), rect.width(), bar_h)
         painter.setBrush(QtGui.QBrush(QtGui.QColor(*self.color)))
         painter.setPen(QtCore.Qt.NoPen)
         painter.drawRoundedRect(top_rect, radius, radius)
@@ -192,6 +232,29 @@ class InlineEditableBackdropNodeItem(BackdropNodeItem):
                 QtCore.Qt.AlignLeft | QtCore.Qt.TextWordWrap,
                 self.backdrop_text,
             )
+
+        # 大字体标题背景纹理：标题以低透明度大字号绘制在框内正中（背景水印）。
+        # 字号随框短边缩放（clamp 28–260），标题为空时跳过。
+        if self.name:
+            painter.save()
+            r, g, b, _ = self.text_color
+            painter.setPen(QtGui.QColor(r, g, b, _TEXTURE_ALPHA))
+            font = painter.font()
+            short = min(rect.width(), max(rect.height() - bar_h, 1.0))
+            font.setPointSizeF(
+                max(_TEXTURE_FONT_MIN, min(short * _TEXTURE_FONT_RATIO, _TEXTURE_FONT_MAX))
+            )
+            painter.setFont(font)
+            body_rect = QtCore.QRectF(
+                rect.x(), rect.y() + bar_h,
+                rect.width(), max(rect.height() - bar_h, 1.0),
+            )
+            painter.drawText(
+                body_rect,
+                QtCore.Qt.AlignCenter | QtCore.Qt.TextWordWrap,
+                self.name,
+            )
+            painter.restore()
 
         if self.selected:
             sel_color = [x for x in NodeEnum.SELECTED_COLOR.value]
@@ -219,10 +282,28 @@ class EditableBackdropNode(BackdropNode):
 
     与内建类保持同一 ``type_`` 字符串（见模块 docstring 与下方 ``__name__``
     指回），因此注册进工厂时替换内建注册，新建与旧存档反序列化都得到该能力。
+    额外声明 ``title_bar_height`` 属性（Backdrop 标签页 QSPIN_BOX）——标题栏
+    高度可调且随存档持久化；``set_property`` 同步到视图重排/重绘。
     """
 
     def __init__(self, qgraphics_views=None):
         super().__init__(qgraphics_views or InlineEditableBackdropNodeItem)
+        # 标题栏高度可调属性（与 backdrop_text 同 tab，随存档持久化）。
+        self.create_property(
+            "title_bar_height",
+            int(_TITLE_BAR_HEIGHT),
+            range=(TITLE_BAR_HEIGHT_MIN, TITLE_BAR_HEIGHT_MAX),
+            widget_type=NodePropWidgetEnum.QSPIN_BOX.value,
+            widget_tooltip="背景框标题栏高度（像素）",
+            tab="Backdrop",
+        )
+        self.view.title_bar_height = int(_TITLE_BAR_HEIGHT)
+
+    def set_property(self, name, value, push_undo=True):
+        """标题栏高度属性同步到视图（重排标题并重绘），其余走库行为。"""
+        super().set_property(name, value, push_undo)
+        if name == "title_bar_height" and self.view is not None:
+            self.view.title_bar_height = int(value)
 
 
 # NodeGraphQt 以「__identifier__.__name__」作为节点类型字符串，会话存档与

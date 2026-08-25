@@ -26,31 +26,15 @@ from .icon_resource import category_icon
 from .node_base import StudioNode
 from .parameter_panel import ParameterPanel
 
-class InputNode(StudioNode):
-    """输入族基类：只拥有共享的输入执行算法与默认源解析行为。"""
+class VideoInputNode(StudioNode):
+    """视频输入。
 
-    MEDIA_KIND: MediaKind
+    处理：MediaManifest(MediaKind.VIDEO, (path,)) 构造 + backend.extract_first_frame（首帧预览）
+    参数：path（VideoFileParam 文件选择行，默认空）
+    组件：无增量（默认预览框）
+    """
 
-    @classmethod
-    def execute(cls, inputs: list[Any], params: dict[str, Any], backend: MediaBackend) -> MediaManifest:
-        path = params.get("path", "")
-        if not path:
-            raise ValueError("请选择输入文件")
-        sources = cls.resolve_sources(path)
-        manifest = MediaManifest(cls.MEDIA_KIND, sources)
-        # 默认截取第一帧作为后续节点（格式化解码前）的预览图。
-        return replace(manifest, preview=backend.extract_first_frame(manifest))
-
-    @classmethod
-    def resolve_sources(cls, path: str) -> tuple[str, ...]:
-        return (str(Path(path)),)
-
-
-
-
-class VideoInputNode(InputNode):
     NODE_NAME = "视频输入"
-    MEDIA_KIND = MediaKind.VIDEO
 
     def __init__(self):
         super().__init__(
@@ -63,12 +47,28 @@ class VideoInputNode(InputNode):
             help="选择单个视频文件，\n输出格式化清单。",
         )
 
+    @classmethod
+    def execute(cls, inputs: list[Any], params: dict[str, Any], backend: MediaBackend) -> MediaManifest:
+        path = params.get("path", "")
+        if not path:
+            raise ValueError("请选择输入文件")
+        manifest = MediaManifest(MediaKind.VIDEO, (str(Path(path)),))
+        # 默认截取第一帧作为后续节点（格式化解码前）的预览图。
+        return replace(manifest, preview=backend.extract_first_frame(manifest))
 
 
 
-class ImageSequenceInputNode(InputNode):
+
+class ImageSequenceInputNode(StudioNode):
+    """静态图片序列输入。
+
+    处理：discover_numbered_sequence 源发现（回退单张）→ MediaManifest(STATIC_SEQUENCE)
+          + backend.extract_first_frame（首帧预览）
+    参数：path（ImageFileParam 文件选择行，默认空）
+    组件：无增量（默认预览框）
+    """
+
     NODE_NAME = "静态图片序列输入"
-    MEDIA_KIND = MediaKind.STATIC_SEQUENCE
 
     def __init__(self):
         super().__init__(
@@ -82,20 +82,32 @@ class ImageSequenceInputNode(InputNode):
         )
 
     @classmethod
-    def resolve_sources(cls, path: str) -> tuple[str, ...]:
+    def execute(cls, inputs: list[Any], params: dict[str, Any], backend: MediaBackend) -> MediaManifest:
+        path = params.get("path", "")
+        if not path:
+            raise ValueError("请选择输入文件")
         try:
-            return tuple(str(item) for item in discover_numbered_sequence(path))
+            sources = tuple(str(item) for item in discover_numbered_sequence(path))
         except ValueError:
             # 允许单张非序列图片输入：文件名不以数字序号结尾时，
             # 把所选图片本身作为单帧序列（单帧同样走格式化/下游节点）。
-            return (str(Path(path)),)
+            sources = (str(Path(path)),)
+        manifest = MediaManifest(MediaKind.STATIC_SEQUENCE, sources)
+        # 默认截取第一帧作为后续节点（格式化解码前）的预览图。
+        return replace(manifest, preview=backend.extract_first_frame(manifest))
 
 
 
 
-class GifInputNode(InputNode):
+class GifInputNode(StudioNode):
+    """gif输入。
+
+    处理：MediaManifest(MediaKind.ANIMATED_IMAGE, (path,)) 构造 + backend.extract_first_frame（首帧预览）
+    参数：path（GifFileParam 文件选择行，默认空）
+    组件：无增量（默认预览框）
+    """
+
     NODE_NAME = "gif输入"
-    MEDIA_KIND = MediaKind.ANIMATED_IMAGE
 
     def __init__(self):
         super().__init__(
@@ -108,11 +120,24 @@ class GifInputNode(InputNode):
             help="导入单个 GIF 文件，\n输出格式化清单",
         )
 
+    @classmethod
+    def execute(cls, inputs: list[Any], params: dict[str, Any], backend: MediaBackend) -> MediaManifest:
+        path = params.get("path", "")
+        if not path:
+            raise ValueError("请选择输入文件")
+        manifest = MediaManifest(MediaKind.ANIMATED_IMAGE, (str(Path(path)),))
+        # 默认截取第一帧作为后续节点（格式化解码前）的预览图。
+        return replace(manifest, preview=backend.extract_first_frame(manifest))
+
 
 
 
 class BlankSequenceNode(StudioNode):
     """空白序列：无输入 → 输出不透明纯白序列（用户定义分辨率与帧数）。
+
+    处理：backend.blank_sequence(width, height, frames, color)
+    参数：img_width/img_height/frames（IntParam spin 数值框）、key_color（ColorParam 色块按钮）
+    组件：帧滑条（PanelSpec.scrub_frames）
 
     供「序列相加」「分辨率统一」等多输入节点作对齐基准/背景；配合
     「分辨率统一」的最近邻缩放可实现像素画风倍数放大（见 ADR-0069）。
@@ -157,6 +182,11 @@ class BlankSequenceNode(StudioNode):
 
 class GradientSequenceNode(StudioNode):
     """渐变序列：无输入 → 输出线性渐变 RGB 序列（用户定义分辨率、两端颜色、角度与帧数）。
+
+    处理：backend.gradient_sequence(width, height, frames, start_color, end_color, angle)
+    参数：img_width/img_height/frames（IntParam spin 数值框）、
+          start_color/end_color（ColorParam 色块按钮）、angle（FloatParam 滑条+数值框）
+    组件：帧滑条（PanelSpec.scrub_frames）
 
     与「空白序列」同属生成型输入节点，可作「序列相加」「分辨率统一」等多输入
     节点的对齐基准/背景，也可直接作为渐变蒙版素材。

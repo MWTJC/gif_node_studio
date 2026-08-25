@@ -40,6 +40,10 @@ from .sequence_nodes import SequenceNode
 class IconComposeNode(SequenceNode):
     """ico合成：把若干单帧序列合成为多尺寸图标序列（ICO 分级）。
 
+    处理：backend.icon_compose + backend.write_ico + MediaManifest 清单输出
+    参数：auto_grade（BoolParam 勾选框）
+    组件：帧滑条 + 导出按钮（PanelSpec.scrub_frames, export_enabled）
+
     - 至少一个输入序列；每个输入序列必须为单帧（长度 ≠ 1 报错）；
     - 「自动分级」勾选（默认）：取分辨率最高的输入，按常见 icon 分辨率
       阶梯逐级缩小（16/24/32/48/64/128/256/512/1024，最小 16×16）；
@@ -118,6 +122,15 @@ class IconComposeNode(SequenceNode):
 
 
 class GifExportNode(SequenceNode):
+    """GIF 合成。
+
+    处理：backend.export_gif → MultiOutput(序列图片/格式化清单)
+    参数：fps（FloatParam 滑条+数值框）、size_percent（IntParam 滑条+数值框）、
+          transparent_preview（BoolParam 勾选框，纯显示）
+    组件：导出按钮 + 1:1 预览 + 透明背景显示
+          （PanelSpec.export_enabled, preview_1to1, preview_bg_param）
+    """
+
     NODE_NAME = "GIF 合成"
 
     # 导出终端节点的框架契约（ui.py 按类属性派生导出按钮分派与固定缓存保留，
@@ -190,6 +203,12 @@ class GifExportNode(SequenceNode):
 
 class GifExportFfmpegNode(SequenceNode):
     """GIF 合成(FFmpeg)：PyAV 进程内 palettegen/paletteuse 管线（见[关键 ADR-0124]）。
+
+    处理：backend.export_gif_ffmpeg → MultiOutput(序列图片/格式化清单)
+    参数：fps/size_percent（数值）、max_colors/bayer_scale（IntParam）、
+          stats_mode/dither（ChoiceParam 下拉）、diff_mode/transparent_preview（BoolParam 勾选框）
+    组件：导出按钮 + 1:1 预览 + 透明背景显示
+          （PanelSpec.export_enabled, preview_1to1, preview_bg_param）
 
     与「GIF 合成」（wand 原样合成）平行：FFmpeg 业界事实标准管线——
     palettegen 对整段序列生成共享调色板（与 wand 共享调色板哲学一致）→
@@ -283,6 +302,12 @@ class GifExportFfmpegNode(SequenceNode):
 
 class GifOptimizeNode(StudioNode):
     """GIF 优化节点：gifsicle 后处理（GIF 文件级优化，见[关键 ADR-0078]）。
+
+    处理：backend.optimize_gif → MultiOutput(格式化清单)
+    参数：optimize/color_method/dither/colormap（ChoiceParam 下拉）、
+          lossy/colors（IntParam 滑条+数值框）、recolor/careful（BoolParam 勾选框）、
+          colormap_file（PaletteFileParam 文件选择行，仅 colormap=自定义文件 时启用）
+    组件：导出按钮 + 1:1 预览（PanelSpec.export_enabled, preview_1to1）
 
     输入为 GIF 文件清单（GIF 合成节点的「格式化清单」输出端口），输出
     更新后的清单指向优化后的 GIF——wand 管像素质量（合成），gifsicle 管
@@ -396,6 +421,13 @@ class GifOptimizeNode(StudioNode):
 
 
 class PngExportNode(SequenceNode):
+    """格式化 PNG 输出。
+
+    处理：backend.export_pngs（写固定缓存 preview_frames/）
+    参数：无
+    组件：导出按钮（PanelSpec.export_enabled）
+    """
+
     NODE_NAME = "格式化 PNG 输出"
 
     # 导出终端节点的框架契约（与 GifExportNode 一致，ui.py 据此分派导出）。
@@ -430,6 +462,12 @@ class PngExportNode(SequenceNode):
 
 class WebpExportNode(SequenceNode):
     """WebP 动画导出：Pillow 内建动画 WebP 写入（零新依赖，见[关键 ADR-0125]）。
+
+    处理：backend.export_webp → MultiOutput(序列图片)
+    参数：fps/size_percent/quality（IntParam/FloatParam 数值）、
+          lossless/transparent_preview（BoolParam 勾选框）
+    组件：导出按钮 + 1:1 预览 + 透明背景显示
+          （PanelSpec.export_enabled, preview_1to1, preview_bg_param）
 
     RGBA 逐帧无损保留 alpha；WebP 动画体积通常远小于 GIF。输出为
     「序列图片」透传端口（供继续处理/预览），固定缓存 preview.webp。
@@ -508,6 +546,12 @@ class WebpExportNode(SequenceNode):
 
 class ApngExportNode(SequenceNode):
     """APNG 动画导出：Pillow 内建 APNG 写入（零新依赖，见[关键 ADR-0125]）。
+
+    处理：backend.export_apng → MultiOutput(序列图片)
+    参数：fps（FloatParam 滑条+数值框）、size_percent（IntParam 滑条+数值框）、
+          transparent_preview（BoolParam 勾选框，纯显示）
+    组件：导出按钮 + 1:1 预览 + 透明背景显示
+          （PanelSpec.export_enabled, preview_1to1, preview_bg_param）
 
     无损格式（PNG 帧 + acTL 动画块），alpha 全保留。输出为「序列图片」
     透传端口，固定缓存 preview.apng。

@@ -27,19 +27,15 @@ from .icon_resource import category_icon
 from .parameter_panel import ParameterPanel
 from .sequence_nodes import SequenceNode
 
-class ColorAdjustmentNode(SequenceNode):
-    CHANNEL: str
+class BrightnessNode(SequenceNode):
+    """亮度调整。
 
-    @classmethod
-    def execute(cls, inputs, params, backend):
-        return backend.adjust_color(cls.sequence(inputs), **{cls.CHANNEL: float(params["amount"])})
+    处理：backend.adjust_color(brightness=amount)
+    参数：amount（FloatParam 滑条+数值框，-100..100）
+    组件：帧滑条（PanelSpec.scrub_frames）
+    """
 
-
-
-
-class BrightnessNode(ColorAdjustmentNode):
     NODE_NAME = "亮度调整"
-    CHANNEL = "brightness"
 
     def __init__(self):
         super().__init__(
@@ -53,12 +49,22 @@ class BrightnessNode(ColorAdjustmentNode):
             help="输入图片序列\n调整亮度。\n输出图片序列",
         )
 
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.adjust_color(cls.sequence(inputs), brightness=float(params["amount"]))
 
 
 
-class SaturationNode(ColorAdjustmentNode):
+
+class SaturationNode(SequenceNode):
+    """饱和度调整。
+
+    处理：backend.adjust_color(saturation=amount)
+    参数：amount（FloatParam 滑条+数值框，-100..200）
+    组件：帧滑条（PanelSpec.scrub_frames）
+    """
+
     NODE_NAME = "饱和度调整"
-    CHANNEL = "saturation"
 
     def __init__(self):
         super().__init__(
@@ -72,12 +78,22 @@ class SaturationNode(ColorAdjustmentNode):
             help="输入图片序列\n调整饱和度。\n输出图片序列",
         )
 
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.adjust_color(cls.sequence(inputs), saturation=float(params["amount"]))
 
 
 
-class HueNode(ColorAdjustmentNode):
+
+class HueNode(SequenceNode):
+    """色相调整。
+
+    处理：backend.adjust_color(hue=amount)
+    参数：amount（FloatParam 滑条+数值框，-180..180）
+    组件：帧滑条（PanelSpec.scrub_frames）
+    """
+
     NODE_NAME = "色相调整"
-    CHANNEL = "hue"
 
     def __init__(self):
         super().__init__(
@@ -91,10 +107,21 @@ class HueNode(ColorAdjustmentNode):
             help="输入图片序列\n旋转色相。\n输出图片序列",
         )
 
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.adjust_color(cls.sequence(inputs), hue=float(params["amount"]))
+
 
 
 
 class ColorBalanceNode(SequenceNode):
+    """色彩平衡调整。
+
+    处理：PIL 逐帧 RGB 通道缩放（factor=1+值/100，Alpha 保留）+ backend._job_dir 物化
+    参数：red/green/blue（FloatParam 滑条+数值框，-100..100）
+    组件：无增量（默认预览框）
+    """
+
     NODE_NAME = "色彩平衡调整"
 
     def __init__(self):
@@ -135,6 +162,13 @@ class ColorBalanceNode(SequenceNode):
 
 
 class BinarizeNode(SequenceNode):
+    """二值化。
+
+    处理：backend.binarize_sequence(threshold)
+    参数：threshold（IntParam 滑条+数值框，0..255）
+    组件：帧滑条（PanelSpec.scrub_frames）
+    """
+
     NODE_NAME = "二值化"
 
     def __init__(self):
@@ -162,6 +196,13 @@ class BinarizeNode(SequenceNode):
 
 
 class GrayscaleNode(SequenceNode):
+    """灰度化。
+
+    处理：backend.grayscale_sequence
+    参数：无
+    组件：帧滑条（PanelSpec.scrub_frames）
+    """
+
     NODE_NAME = "灰度化"
 
     def __init__(self):
@@ -184,6 +225,13 @@ class GrayscaleNode(SequenceNode):
 
 
 class ContrastNode(SequenceNode):
+    """对比度调整。
+
+    处理：backend.contrast_sequence(amount)
+    参数：amount（FloatParam 滑条+数值框，-100..100）
+    组件：帧滑条（PanelSpec.scrub_frames）
+    """
+
     NODE_NAME = "对比度调整"
 
     def __init__(self):
@@ -207,6 +255,13 @@ class ContrastNode(SequenceNode):
 
 
 class InvertNode(SequenceNode):
+    """反相。
+
+    处理：backend.invert_sequence
+    参数：无
+    组件：帧滑条（PanelSpec.scrub_frames）
+    """
+
     NODE_NAME = "反相"
 
     def __init__(self):
@@ -233,7 +288,12 @@ class InvertNode(SequenceNode):
 
 
 class SuperKeyNode(SequenceNode):
-    """超级键：按用户选取的背景色抠像（PR 颜色键/超级键式），边缘处理强弱可调。"""
+    """超级键：按用户选取的背景色抠像（PR 颜色键/超级键式），边缘处理强弱可调。
+
+    处理：backend.color_key_sequence(key_color, edge_strength)
+    参数：key_color（ColorParam 色块按钮）、edge_strength（FloatParam 滑条+数值框）
+    组件：帧滑条（PanelSpec.scrub_frames）
+    """
 
     NODE_NAME = "超级键"
 
@@ -276,6 +336,10 @@ class SuperKeyNode(SequenceNode):
 
 class RotateNode(SequenceNode):
     """旋转：输入序列 → 输出序列，按角度旋转每帧，空隙用全透明像素填充。
+
+    处理：PIL rotate(BICUBIC, expand=True) 逐帧物化（外接/内接画布）
+    参数：angle（FloatParam 滑条+数值框）、inscribe（BoolParam 勾选框）
+    组件：帧滑条（PanelSpec.scrub_frames）
 
     边界策略：
     - 不勾选「内接最大矩形裁剪」（默认）：按最小外接矩形确定画布，
@@ -393,7 +457,12 @@ class RotateNode(SequenceNode):
 
 
 class AspectRatioNode(SequenceNode):
-    """纵横比挤压：输入序列 → 输出序列，按因子非等比缩放帧宽控制纵横比。"""
+    """纵横比挤压：输入序列 → 输出序列，按因子非等比缩放帧宽控制纵横比。
+
+    处理：backend.squeeze_aspect_sequence(factor)
+    参数：factor（FloatParam 滑条+数值框，0.2..5.0）
+    组件：帧滑条（PanelSpec.scrub_frames）
+    """
 
     NODE_NAME = "纵横比挤压"
 
@@ -427,7 +496,11 @@ class AspectRatioNode(SequenceNode):
 class SequenceCropNode(SequenceNode):
     """画面裁剪（序列 → 序列）：在 1:1 预览图上拖拽红色裁剪线裁剪每一帧。
 
-    替代旧「清单级裁剪」节点（``kind=\"crop\"``，仅能在格式化解码前生效）：
+    处理：backend.crop_sequence(CropSpec)
+    参数：aspect（ChoiceParam 下拉）、crop（CropOverlayParam 接管 left/top/right/bottom）
+    组件：1:1 预览（PanelSpec.preview_1to1）+ 可视化裁剪画布（CropOverlayPanel）
+
+    替代旧「清单级裁剪」节点（``kind="crop"``，仅能在格式化解码前生效）：
     本节点直接裁剪已格式化的图片序列，可放在处理链任意位置（旋转/缩放/
     叠加等前后均可）。参数仍是纵横比 + 左/上/右/下四个百分比（overlay 以
     归一化值接管）；裁剪框换算与后端 ``crop_sequence`` 完全一致
@@ -478,7 +551,13 @@ class SequenceCropNode(SequenceNode):
 
 
 class DitherNode(SequenceNode):
-    """颜色深度节点：序列→序列（PS「存储为 Web 所用格式」式降低颜色深度 + 仿色）。"""
+    """颜色深度节点：序列→序列（PS「存储为 Web 所用格式」式降低颜色深度 + 仿色）。
+
+    处理：backend.color_reduce_sequence(algorithm, colors, dither, map_name, levels)
+    参数：algorithm/dither/map/levels（ChoiceParam 下拉，部分 enabled_when 置灰）、
+          colors（IntParam 滑条+数值框）
+    组件：帧滑条（PanelSpec.scrub_frames）
+    """
 
     NODE_NAME = "颜色深度（已过时）"
 
@@ -538,6 +617,13 @@ class DitherNode(SequenceNode):
 
 class ColorQuantizeNode(SequenceNode):
     """颜色量化节点：IM 原生颜色减少（序列→序列）。
+
+    处理：backend.color_quantize_sequence(colorspace, colors, treedepth, dither,
+          use_ordered, ordered_map, levels, posterize_levels)
+    参数：colorspace/dither/ordered_map/levels（ChoiceParam 下拉）、
+          colors/treedepth（IntParam 滑条+数值框）、use_ordered（BoolParam 勾选框）、
+          posterize_levels（IntParam spin 数值框）
+    组件：帧滑条（PanelSpec.scrub_frames）
 
     参数直接映射 ImageMagick 操作符（见[关键 ADR-0076]）：``-quantize`` 量化
     色彩空间、``-colors`` 颜色数、``-treedepth`` 树深度、``-dither`` 量化仿色、

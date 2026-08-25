@@ -34,7 +34,13 @@ from ..core.logging_setup import add_faulthandler_observer, heartbeat, logs_dir,
 from ..core.paths import node_presets_dir
 from ..media.backend import MediaBackend
 from ..media.media_info import describe_output, format_bytes
-from ..nodes.backdrop import BACKDROP_HELP, EditableBackdropNode, backdrop_definition
+from ..nodes.backdrop import (
+    BACKDROP_HELP,
+    EditableBackdropNode,
+    TITLE_BAR_HEIGHT_MAX,
+    TITLE_BAR_HEIGHT_MIN,
+    backdrop_definition,
+)
 from ..nodes.definitions import NodeCategory, PortType
 from ..nodes.node_base import StudioNode
 from ..nodes.registry import NODE_CLASSES, node_class_by_kind, node_definitions, node_help_by_kind
@@ -794,6 +800,21 @@ class MainWindow(QtWidgets.QMainWindow):
     def _ctx_rename_backdrop(self, graph, node):
         # 右键菜单「重命名背景框」：触发标题就地编辑（与双击标题栏同机制，无弹窗）。
         node.view.begin_title_edit()
+
+    def _ctx_backdrop_title_height(self, graph, node):
+        """右键菜单「标题栏高度…」：QInputDialog 数值框调整背景框标题栏高度。
+
+        写入节点属性 ``title_bar_height``（存档随背景框属性持久化），
+        经 ``EditableBackdropNode.set_property`` 同步到视图重排/重绘。
+        """
+        value, ok = QtWidgets.QInputDialog.getInt(
+            self, "标题栏高度",
+            "背景框标题栏高度（像素）：",
+            int(node.get_property("title_bar_height")),
+            TITLE_BAR_HEIGHT_MIN, TITLE_BAR_HEIGHT_MAX, 1,
+        )
+        if ok:
+            node.set_property("title_bar_height", value)
 
     # --- 画布菜单命令实现（graph 级，func(graph)） ---
 

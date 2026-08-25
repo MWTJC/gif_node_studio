@@ -20,7 +20,12 @@ from .node_base import StudioNode
 from .parameter_panel import ParameterPanel
 
 class PaletteViewNode(StudioNode):
-    """gif调色板查看：分析类节点，可接清单或序列，无输出。"""
+    """gif调色板查看：分析类节点，可接清单或序列，无输出。
+
+    处理：backend.analysis_palette + backend.palette_swatch → AnalysisResult
+    参数：无
+    组件：1:1 预览（PanelSpec.preview_1to1）
+    """
 
     NODE_NAME = "gif调色板查看"
 
@@ -56,7 +61,13 @@ class PaletteViewNode(StudioNode):
 
 
 class ResolutionViewNode(StudioNode):
-    """图片1:1分辨率查看：分析类节点，预览框按 1:1 原始像素显示；序列可滑条逐帧查看。"""
+    """图片1:1分辨率查看：分析类节点，预览框按 1:1 原始像素显示；序列可滑条逐帧查看。
+
+    处理：backend.analysis_first_frame / 源文件直接引用（GIF QMovie 播放、序列滑条）
+    参数：transparent_bg（BoolParam 勾选框，纯显示）
+    组件：帧滑条 + 1:1 预览 + 透明背景显示
+          （PanelSpec.scrub_frames, preview_1to1, preview_bg_param）
+    """
 
     NODE_NAME = "图片1:1分辨率查看"
 
@@ -120,7 +131,13 @@ class ResolutionViewNode(StudioNode):
 
 class GifAnalysisNode(StudioNode):
     """gif优化分析：分析类节点，特殊解码——按文件实际存储结构逐帧查看
-    透明优化/帧优化的实际情况（与普通播放器的 coalesce 合成结果不同）。"""
+    透明优化/帧优化的实际情况（与普通播放器的 coalesce 合成结果不同）。
+
+    处理：backend.analysis_gif_frames(mode=stored/coalesced) → AnalysisResult
+    参数：view_mode（ChoiceParam 下拉）、transparent_bg（BoolParam 勾选框，纯显示）
+    组件：帧滑条 + 1:1 预览 + 透明背景显示
+          （PanelSpec.scrub_frames, preview_1to1, preview_bg_param）
+    """
 
     NODE_NAME = "gif优化分析"
 
@@ -170,7 +187,12 @@ class GifAnalysisNode(StudioNode):
 
 class IcoAnalysisNode(StudioNode):
     """ico分辨率查看：分析类节点，把清单携带的各分辨率帧合成为 1:1 拼贴图，
-    在预览窗口显示此 ico 包含的所有分辨率的内容。"""
+    在预览窗口显示此 ico 包含的所有分辨率的内容。
+
+    处理：backend.analysis_ico_montage → AnalysisResult
+    参数：transparent_bg（BoolParam 勾选框，纯显示）
+    组件：1:1 预览 + 透明背景显示（PanelSpec.preview_1to1, preview_bg_param）
+    """
 
     NODE_NAME = "ico分辨率查看"
     str_ico_center = -0.12

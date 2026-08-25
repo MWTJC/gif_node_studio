@@ -38,10 +38,12 @@
 ## 允许保留的类属性（仅限框架契约或单类执行常量）
 
 - `NODE_NAME` — NodeGraphQt 注册索引与 Tab 搜索按类级读取（`NodeItem` 注册必需）。
-- `MEDIA_KIND`（输入族）/ `CHANNEL`（颜色族）— 被共享的 `classmethod execute` 读取的每类执行常量。
 - `EXPORT_KIND` / `CACHE_FILENAME`（导出终端节点）— `ui/ui.py` 按类属性派生导出按钮
   分派与固定缓存保留，不再平行维护 kind 字符串集合/缓存文件名常量（关键 ADR-0051）。
 - `PORT_COLORS` / `__identifier__` — 家族共享常量。
+
+> `MEDIA_KIND`（输入族）/ `CHANNEL`（颜色族）已随 ADR-0143 移除——execute 现在
+> 全部写在具体节点类体内，不再需要「被共享 execute 读取的每类执行常量」。
 
 ## 注册表与目录派生
 
@@ -57,8 +59,57 @@
 
 ## 族基类
 
-- `InputNode` / `ManifestNode` / `SequenceNode` / `ColorAdjustmentNode` 只拥有共享行为
-  （源解析、必填输入校验 `require_input`/`manifest`/`sequence`、通道类执行），无自身 `__init__`。
+- `ManifestNode` / `SequenceNode` 只拥有共享的**输入校验**（`require_input` /
+  `manifest` / `sequence`），无自身 `__init__`，**不承载 execute**——ADR-0143 后
+  全部 48 个具体节点类的 `execute` 都在自身类体内直接调用后端处理函数
+  （`backend.xxx`），单看类代码即可确认处理链路。
+
+## 空白节点基线
+
+「空白节点」= 具体节点类的最小骨架：`kind` / `title` / `category` / `icon` /
+端口（`NodeDefinition` 最简形态），**无参数、无 PanelSpec 特征、无 execute 覆写**
+（基类 `StudioNode` 已提供全部共享机制）。每个节点的代码相对该基线只应多出三样
+东西，且都必须能在类代码里直接看清：
+
+1. **参数** —— `params=(...)` 里的 `ParamDefinition` 声明；
+2. **组件** —— 由参数类型派生的面板控件 + `PanelSpec` 显示/装饰特征（见下方映射表）；
+3. **处理函数** —— 类内 `execute` 调用的 `backend.xxx`（或 PIL/PyAV 等直写算法）。
+
+## 节点类 docstring 自述约定（ADR-0143）
+
+每个具体节点类 docstring 必须自述上述三样增量，统一格式：
+
+```
+"""<一句话说明>。
+
+处理：backend.<fn>（<关键实参>）
+参数：<name>（<Param 类型> <控件形态>）、...
+组件：<PanelSpec 特征>、<接管型复合控件>
+"""
+```
+
+- 处理函数行必须写**实际调用**（族基类已拆，均在类内 execute，写其真实目标）；
+- 参数行的控件形态即下方映射表（一眼可读，不必查面板源码）；
+- 组件行写 `PanelSpec` 特征（帧滑条 / 1:1 预览 / 导出按钮 / 透明背景显示）与
+  接管型复合控件（剃刀胶片条 / 可视化裁剪画布）；
+- 复杂节点的补充说明（边界策略、算法动机等）接在三行之后，不破坏统一格式。
+
+## 参数类型 → 面板组件映射（`parameter_panel.make_parameter_widget` 的分派，ADR-0140）
+
+| 参数声明 | 面板组件 |
+|---|---|
+| `IntParam` / `FloatParam` 有 min/max 且 `widget=""` | 滑条 + 数值框（`SliderSpinBox`，拖拽手势折叠为一条撤销） |
+| `IntParam` / `FloatParam` `widget="spin"` | 仅数值框（`QSpinBox` / `QDoubleSpinBox`） |
+| `BoolParam` | 勾选框（`QCheckBox`） |
+| `ChoiceParam` | 下拉框（`StudioComboBox`） |
+| `ColorParam` | 色块按钮（`ColorPickerWidget`，QColorDialog 取色） |
+| `FileParam` 族（Video/Image/Gif/Palette…） | 文件选择行（`FilePathWidget`） |
+| `TakeoverParam` 子类（`RazorCutParam` / `CropOverlayParam`） | 接管型复合控件（`widget_factory` 工厂：胶片条 / 可视化裁剪画布），`owned` 参数不生成常规行 |
+| `enabled_when=(依赖, 允许值集)` | 互斥置灰：依赖参数取值不满足时本控件 disabled |
+
+`PanelSpec` 特征：`scrub_frames` → 帧滑条行；`preview_1to1` → 预览框按素材原始
+像素 1:1；`preview_bg_param="…"` → 该 bool 参数只刷新预览框背景色不触发运行；
+`export_enabled` → 面板显示「导出…」按钮。
 
 ## 元数据展示（节点自身定义，默认行为接管）
 

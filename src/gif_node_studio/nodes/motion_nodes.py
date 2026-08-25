@@ -21,7 +21,12 @@ from .parameter_panel import ParameterPanel
 from .sequence_nodes import SequenceNode
 
 class PanScrollNode(SequenceNode):
-    """平移滚动：画面向所选方向无缝循环平移（跑马灯式）。"""
+    """平移滚动：画面向所选方向无缝循环平移（跑马灯式）。
+
+    处理：backend.pan_sequence(direction, duration, curve, interpolation)
+    参数：direction/curve/interpolation（ChoiceParam 下拉）、duration（IntParam spin 数值框）
+    组件：帧滑条（PanelSpec.scrub_frames）
+    """
 
     NODE_NAME = "平移滚动"
 

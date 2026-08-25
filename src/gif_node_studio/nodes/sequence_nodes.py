@@ -32,6 +32,13 @@ class SequenceNode(StudioNode):
 
 
 class PingPongNode(SequenceNode):
+    """序列倒带。
+
+    处理：backend.rewind_sequence
+    参数：无
+    组件：帧滑条（PanelSpec.scrub_frames）
+    """
+
     NODE_NAME = "序列倒带"
 
     def __init__(self):
@@ -59,6 +66,10 @@ class PingPongNode(SequenceNode):
 
 class SequenceAddNode(SequenceNode):
     """序列相加：输入序列A/序列B，以 A 分辨率为基准缩放 B 后追加到 A 末尾。
+
+    处理：backend.concat_sequences(a, b, resample, strategy)
+    参数：resample/strategy（ChoiceParam 下拉）
+    组件：帧滑条（PanelSpec.scrub_frames）
 
     端口位约定（ADR-0104）：待处理序列（被缩放追加的 B）在上、基准序列
     （决定画布与输出顺序的 A）在下——与「分辨率统一」「序列长度统一」一致。
@@ -113,6 +124,10 @@ class SequenceAddNode(SequenceNode):
 class SequenceOverlayNode(SequenceNode):
     """序列叠加：输入序列A/序列B，把 B 层叠到 A 上（平面叠加，逐帧合成）。
 
+    处理：backend.overlay_sequences(a, b, resample, strategy)
+    参数：resample/strategy（ChoiceParam 下拉）
+    组件：帧滑条（PanelSpec.scrub_frames）
+
     端口位约定（ADR-0104）：基础序列（A，画布/底层，决定输出长度与分辨率）
     在上、叠加序列（B，顶层）在下——与「A通道合并」的 RGB/透明度端口顺序一致。
     """
@@ -163,7 +178,12 @@ class SequenceOverlayNode(SequenceNode):
 
 
 class SequenceTrimNode(SequenceNode):
-    """序列截取：输入序列 → 输出序列，按用户输入的 int 起始帧/结束帧截取 [start, end)。"""
+    """序列截取：输入序列 → 输出序列，按用户输入的 int 起始帧/结束帧截取 [start, end)。
+
+    处理：backend.trim_sequence(start, end)
+    参数：start/end（IntParam spin 数值框）
+    组件：帧滑条（PanelSpec.scrub_frames）
+    """
 
     NODE_NAME = "序列截取"
 
@@ -200,6 +220,10 @@ class SequenceTrimNode(SequenceNode):
 
 class SequenceRazorNode(SequenceNode):
     """序列剃刀（序列 → 两个序列）：PR 剃刀工具式切割。
+
+    处理：backend.split_sequence(cut) → MultiOutput(段A/段B)
+    参数：cut（RazorCutParam 接管型参数）
+    组件：胶片条剃刀接管控件（RazorStripPanel，data_source=sequence_frames）
 
     输入一个序列，在鼠标拖动的红色剃刀线（``RazorStripWidget`` 胶片条）处
     切成两段：段A = frames[:cut]、段B = frames[cut:]（``cut`` 为 0 基切片
@@ -254,6 +278,10 @@ class SequenceRazorNode(SequenceNode):
 class ResolutionAlignNode(SequenceNode):
     """分辨率统一：输入序列A/序列B，以 A 分辨率为基准把 B 缩放到 A 尺寸（供通道合并前对齐）。
 
+    处理：backend.align_resolution(a, b, resample, strategy)
+    参数：resample/strategy（ChoiceParam 下拉）
+    组件：帧滑条（PanelSpec.scrub_frames）
+
     端口位约定（ADR-0104）：待处理序列（被缩放的 B，也是输出）在上、
     基准序列（决定目标分辨率的 A）在下。
     """
@@ -306,6 +334,10 @@ class ResolutionAlignNode(SequenceNode):
 class LengthAlignNode(SequenceNode):
     """序列长度统一：输入序列A/序列B，按 A 的长度统一 B 的帧数（延长方式可选）。
 
+    处理：backend.align_length(a, b, method)
+    参数：method（ChoiceParam 下拉）
+    组件：帧滑条（PanelSpec.scrub_frames）
+
     端口位约定（ADR-0104）：待处理序列（被统一长度的 B，也是输出）在上、
     基准序列（决定目标长度的 A）在下。
     """
@@ -353,7 +385,12 @@ class LengthAlignNode(SequenceNode):
 
 
 class SamplingNode(SequenceNode):
-    """抽帧：按「定义帧速/输出帧速」的比值对序列抽帧（帧率转换）。"""
+    """抽帧：按「定义帧速/输出帧速」的比值对序列抽帧（帧率转换）。
+
+    处理：backend.sample_frames(in_fps, out_fps)
+    参数：input_fps/output_fps（IntParam spin 数值框）
+    组件：帧滑条（PanelSpec.scrub_frames）
+    """
 
     NODE_NAME = "抽帧"
 
@@ -388,6 +425,10 @@ class SamplingNode(SequenceNode):
 
 class StaticHoldNode(SequenceNode):
     """帧差静止保持（序列 → 序列）：消除录屏/视频编码在静止区域的时域噪声。
+
+    处理：backend.static_hold_sequence(threshold, reference, neighbors)
+    参数：threshold/neighbors（IntParam 滑条+数值框）、reference（ChoiceParam 下拉）
+    组件：帧滑条（PanelSpec.scrub_frames）
 
     针对「电脑录屏 → GIF」场景（见关键 ADR-0120）：录屏编码器（H.264/HEVC）
     在静止 UI 区域留下逐帧 ±1~3 级的量化噪声，颜色量化的扩散仿色会把它
@@ -440,6 +481,10 @@ class StaticHoldNode(SequenceNode):
 
 class FrameFreezeNode(SequenceNode):
     """帧冻结（序列 → 序列）：把首帧/末帧的静态内容定格延长若干帧。
+
+    处理：backend.freeze_sequence(end, count)
+    参数：end（ChoiceParam 下拉）、count（IntParam spin 数值框）
+    组件：帧滑条（PanelSpec.scrub_frames）
 
     - 「冻结位置」：第一帧 = 在序列**开头**插入 K 份首帧副本（首帧定格在
       开头）；最后一帧 = 在序列**末尾**追加 K 份末帧副本（末帧定格在结尾）；

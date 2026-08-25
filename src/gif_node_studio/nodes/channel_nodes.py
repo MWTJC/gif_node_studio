@@ -15,7 +15,12 @@ from .parameter_panel import ParameterPanel
 from .sequence_nodes import SequenceNode
 
 class ChannelSplitNode(SequenceNode):
-    """RGBA 通道分离：输入一个序列，输出红/绿/蓝/透明度四个序列（均为灰度图）。"""
+    """RGBA 通道分离：输入一个序列，输出红/绿/蓝/透明度四个序列（均为灰度图）。
+
+    处理：backend.split_channels → MultiOutput(R/G/B/A)
+    参数：无
+    组件：帧滑条（PanelSpec.scrub_frames）
+    """
 
     NODE_NAME = "RGBA通道分离"
     ico_center = -0.15
@@ -66,7 +71,12 @@ class ChannelSplitNode(SequenceNode):
 
 
 class ChannelMergeNode(SequenceNode):
-    """RGBA 通道合并：红/绿/蓝/透明度四路序列 → 一个 RGBA 序列（与通道分离互逆）。"""
+    """RGBA 通道合并：红/绿/蓝/透明度四路序列 → 一个 RGBA 序列（与通道分离互逆）。
+
+    处理：backend.merge_channels(red, green, blue, alpha)
+    参数：无
+    组件：帧滑条（PanelSpec.scrub_frames）
+    """
 
     NODE_NAME = "RGBA通道合并"
     ico_center = -0.15
@@ -114,6 +124,10 @@ class ChannelMergeNode(SequenceNode):
 class AlphaSplitNode(SequenceNode):
     """A通道提取：输入 RGBA 序列 → 输出 alpha 通道灰度序列（只物化 1 份缓存）。
 
+    处理：backend.split_alpha
+    参数：无
+    组件：帧滑条（PanelSpec.scrub_frames）
+
     与「RGBA通道分离」的透明度通道语义一致，但不额外物化红/绿/蓝三份
     通道缓存——只想提取 alpha 时无需为 RGBA 分离的 4 份缓存付账。
     """
@@ -153,7 +167,12 @@ class AlphaSplitNode(SequenceNode):
 
 
 class AlphaMergeNode(SequenceNode):
-    """A通道合并：RGB 序列 + alpha 灰度序列 → RGBA 序列（与 A通道分离 互逆）。"""
+    """A通道合并：RGB 序列 + alpha 灰度序列 → RGBA 序列（与 A通道分离 互逆）。
+
+    处理：backend.merge_alpha(rgb, alpha)
+    参数：无
+    组件：帧滑条（PanelSpec.scrub_frames）
+    """
 
     NODE_NAME = "A通道合并"
     ico_center = -0.15
