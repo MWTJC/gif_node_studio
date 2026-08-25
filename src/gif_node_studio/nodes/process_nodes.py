@@ -45,7 +45,7 @@ class BrightnessNode(ColorAdjustmentNode):
         super().__init__(
             definition=NodeDefinition(
                 "brightness", self.NODE_NAME, NodeCategory.PROCESS,
-                icon=category_icon(NodeCategory.PROCESS),
+                icon=category_icon(NodeCategory.PROCESS, "mdi.brightness-6"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(FloatParam("amount", "亮度", default=0.0, minimum=-100, maximum=100),),
@@ -64,7 +64,7 @@ class SaturationNode(ColorAdjustmentNode):
         super().__init__(
             definition=NodeDefinition(
                 "saturation", self.NODE_NAME, NodeCategory.PROCESS,
-                icon=category_icon(NodeCategory.PROCESS),
+                icon=category_icon(NodeCategory.PROCESS, "ri.contrast-2-fill"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(FloatParam("amount", "饱和度", default=0.0, minimum=-100, maximum=200),),
@@ -83,7 +83,7 @@ class HueNode(ColorAdjustmentNode):
         super().__init__(
             definition=NodeDefinition(
                 "hue", self.NODE_NAME, NodeCategory.PROCESS,
-                icon=category_icon(NodeCategory.PROCESS),
+                icon=category_icon(NodeCategory.PROCESS, ),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(FloatParam("amount", "色相", default=0.0, minimum=-180, maximum=180),),
@@ -101,7 +101,7 @@ class ColorBalanceNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "color_balance", self.NODE_NAME, NodeCategory.PROCESS,
-                icon=category_icon(NodeCategory.PROCESS),
+                icon=category_icon(NodeCategory.PROCESS, ),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -141,7 +141,7 @@ class BinarizeNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "binarize", self.NODE_NAME, NodeCategory.PROCESS,
-                icon=category_icon(NodeCategory.PROCESS),
+                icon=category_icon(NodeCategory.PROCESS, "ph.square-half-fill"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(IntParam("threshold", "阈值", default=128, minimum=0, maximum=255),),
@@ -168,7 +168,7 @@ class GrayscaleNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "grayscale", self.NODE_NAME, NodeCategory.PROCESS,
-                icon=category_icon(NodeCategory.PROCESS),
+                icon=category_icon(NodeCategory.PROCESS, "mdi6.texture-box"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 panel=PanelSpec(scrub_frames=True),
@@ -190,7 +190,7 @@ class ContrastNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "contrast", self.NODE_NAME, NodeCategory.PROCESS,
-                icon=category_icon(NodeCategory.PROCESS),
+                icon=category_icon(NodeCategory.PROCESS, "ri.contrast-2-line"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(FloatParam("amount", "对比度", default=0.0, minimum=-100, maximum=100),),
@@ -213,7 +213,7 @@ class InvertNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "invert", self.NODE_NAME, NodeCategory.PROCESS,
-                icon=category_icon(NodeCategory.PROCESS),
+                icon=category_icon(NodeCategory.PROCESS, "mdi.invert-colors"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 panel=PanelSpec(scrub_frames=True),
@@ -241,7 +241,7 @@ class SuperKeyNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "super_key", self.NODE_NAME, NodeCategory.PROCESS,
-                icon=category_icon(NodeCategory.PROCESS),
+                icon=category_icon(NodeCategory.PROCESS, "mdi.opacity"),  # mdi6.square-opacity
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -255,7 +255,6 @@ class SuperKeyNode(SequenceNode):
             help=(
                 "输入图片序列\n"
                 "按选定的背景色抠像（颜色键/超级键）：颜色接近背景色的像素变为透明；\n"
-                "背景色：点击色块从 QColorDialog 选取；\n"
                 "边缘处理强弱：0% 硬边二值抠像，100% 大范围柔和过渡（羽化边缘）。\n"
                 "输出图片序列"
             ),
@@ -291,7 +290,7 @@ class RotateNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "rotate", self.NODE_NAME, NodeCategory.PROCESS,
-                icon=category_icon(NodeCategory.PROCESS),
+                icon=category_icon(NodeCategory.PROCESS, "fa6s.rotate"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -302,9 +301,7 @@ class RotateNode(SequenceNode):
             ),
             help=(
                 "输入图片序列\n"
-                "按角度旋转每帧（正角度逆时针），空隙用全透明像素填充。\n"
-                "不勾选「内接最大矩形裁剪」（默认）：按最小外接矩形确定画布边界，四角为透明空隙。\n"
-                "勾选「内接最大矩形裁剪」：裁剪为旋转后内容的最大轴对齐内接矩形（画布更小、无空隙）。\n"
+                "按角度旋转每帧（正角度逆时针）\n"
                 "输出图片序列"
             ),
         )
@@ -404,7 +401,7 @@ class AspectRatioNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "aspect_squeeze", self.NODE_NAME, NodeCategory.PROCESS,
-                icon=category_icon(NodeCategory.PROCESS),
+                icon=category_icon(NodeCategory.PROCESS, "mdi.aspect-ratio"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(FloatParam("factor", "挤压程度", default=1.0, minimum=0.2, maximum=5.0),),
@@ -443,7 +440,7 @@ class SequenceCropNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "sequence_crop", self.NODE_NAME, NodeCategory.PROCESS,
-                icon=category_icon(NodeCategory.PROCESS),
+                icon=category_icon(NodeCategory.PROCESS, "mdi.crop"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -467,10 +464,8 @@ class SequenceCropNode(SequenceNode):
             ),
             help=(
                 "输入图片序列\n"
-                "鼠标在 1:1 预览图上拖动裁剪视频画面（红色裁剪线）\n"
-                "纵横比下拉选择锁定裁剪框比例（自由/1:1/4:3/3:2/16:9/21:9/9:16），"
-                "锁定时拖动四条边与四角始终维持该比例\n"
-                "输出图片序列（每帧裁剪后的结果）"
+                "鼠标拖动裁剪画面\n"
+                "输出图片序列"
             ),
         )
 
@@ -510,7 +505,7 @@ class DitherNode(SequenceNode):
                 panel=PanelSpec(scrub_frames=True),
             ),
             help=(
-                "⚠️ 已过时：本节点按 PS「存储为 Web 所用格式」语义设计，"
+                "已过时：本节点按 PS「存储为 Web 所用格式」语义设计，"
                 "与 ImageMagick 原生特性差距较大（固定色板/取色方式为手写补丁），"
                 "不建议新工作流使用；请改用「颜色量化」节点"
                 "（IM 原生 -quantize/-colors/-treedepth/-dither/-ordered-dither/-posterize）。"
@@ -556,7 +551,7 @@ class ColorQuantizeNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "color_quantize", self.NODE_NAME, NodeCategory.PROCESS,
-                icon=category_icon(NodeCategory.PROCESS),
+                icon=category_icon(NodeCategory.PROCESS, "fa6s.wand-magic-sparkles"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(

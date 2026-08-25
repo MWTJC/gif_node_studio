@@ -38,7 +38,7 @@ class PingPongNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "ping_pong", self.NODE_NAME, NodeCategory.SEQUENCE,
-                icon=category_icon(NodeCategory.SEQUENCE),
+                icon=category_icon(NodeCategory.SEQUENCE, "ri.arrow-left-right-line"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 panel=PanelSpec(scrub_frames=True),
@@ -70,7 +70,7 @@ class SequenceAddNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "sequence_add", self.NODE_NAME, NodeCategory.SEQUENCE,
-                icon=category_icon(NodeCategory.SEQUENCE),
+                icon=category_icon(NodeCategory.SEQUENCE,"ri.file-add-fill"),
                 inputs=(
                     PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
                     PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
@@ -123,7 +123,7 @@ class SequenceOverlayNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "sequence_overlay", self.NODE_NAME, NodeCategory.SEQUENCE,
-                icon=category_icon(NodeCategory.SEQUENCE),
+                icon=category_icon(NodeCategory.SEQUENCE,"mdi.layers-plus"),
                 inputs=(
                     PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
                     PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
@@ -171,12 +171,12 @@ class SequenceTrimNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "sequence_trim", self.NODE_NAME, NodeCategory.SEQUENCE,
-                icon=category_icon(NodeCategory.SEQUENCE),
+                icon=category_icon(NodeCategory.SEQUENCE, "mdi.view-column"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
                     IntParam("start", "起始帧", default=0, minimum=0, maximum=1000000, widget="spin"),
-                    IntParam("end", "结束帧", default=0, minimum=0, maximum=1000000, widget="spin"),
+                    IntParam("end", "结束帧", default=1, minimum=5, maximum=1000000, widget="spin"),
                 ),
                 panel=PanelSpec(scrub_frames=True),
             ),
@@ -214,7 +214,7 @@ class SequenceRazorNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "sequence_razor", self.NODE_NAME, NodeCategory.SEQUENCE,
-                icon=category_icon(NodeCategory.SEQUENCE),
+                icon=category_icon(NodeCategory.SEQUENCE, "mdi6.razor-double-edge"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(
                     PortDefinition("段A", PortType.SEQUENCE, show_name=True),
@@ -264,7 +264,7 @@ class ResolutionAlignNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "resolution_align", self.NODE_NAME, NodeCategory.SEQUENCE,
-                icon=category_icon(NodeCategory.SEQUENCE),
+                icon=category_icon(NodeCategory.SEQUENCE, "mdi.move-resize-variant"),
                 inputs=(
                     PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
                     PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
@@ -316,7 +316,7 @@ class LengthAlignNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "length_align", self.NODE_NAME, NodeCategory.SEQUENCE,
-                icon=category_icon(NodeCategory.SEQUENCE),
+                icon=category_icon(NodeCategory.SEQUENCE, "fa6s.diagram-next"),
                 inputs=(
                     PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
                     PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
@@ -328,9 +328,8 @@ class LengthAlignNode(SequenceNode):
             help=(
                 "输入图片序列B（待处理，被统一长度）、序列A（基准，决定目标长度）\n"
                 "按 A 序列的长度统一 B：B 短于 A 时按所选方式延长到 A 的长度\n"
-                "方式一 循环复制：按原序列周期重复（如 B=[f0,f1,f2]、A 长 5 → [f0,f1,f2,f0,f1]）；\n"
-                "方式二 均匀采样：重复帧尽量均匀分布（整数倍时每帧均等复制，如 B=[f0,f1,f2,f3]、"
-                "A 长 8 → [f0,f0,f1,f1,f2,f2,f3,f3]；非整数倍时均匀插入，如 A 长 6 → [f0,f1,f1,f2,f3,f3]）；\n"
+                "方式：循环复制：按原序列周期重复\n"
+                "方式：均匀采样：均匀分布\n"
                 "B 长于 A 时两种方式均保留前 len(A) 帧。\n"
                 "输出图片序列"
             ),
@@ -362,7 +361,7 @@ class SamplingNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "sampling", self.NODE_NAME, NodeCategory.SEQUENCE,
-                icon=category_icon(NodeCategory.SEQUENCE),
+                icon=category_icon(NodeCategory.SEQUENCE, "mdi.view-split-horizontal"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -406,7 +405,7 @@ class StaticHoldNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "static_hold", self.NODE_NAME, NodeCategory.SEQUENCE,
-                icon=category_icon(NodeCategory.SEQUENCE),
+                icon=category_icon(NodeCategory.SEQUENCE, "mdi.pulse"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -419,17 +418,12 @@ class StaticHoldNode(SequenceNode):
             ),
             help=(
                 "输入图片序列\n"
-                "逐帧与参考帧比较，判定为静止的像素沿用参考帧的精确值，"
                 "消除录屏编码在静止区域的时域噪声（录屏 → GIF 场景）：\n"
                 "静止阈值=逐通道最大允许差值（0-255，录屏 H.264/HEVC 噪声通常 1-3）；\n"
                 "参考帧=前一帧（流式因果，内容变化后自动恢复）/ 首帧"
-                "（静止背景整体统一到首帧，内容变化后该区域永久视为运动）；\n"
-                "邻域判定=沿用静止值还需 ≥N 个 8 邻域像素也静止（0-8，0=不检查；"
-                "默认 4，剔除运动边缘孤立静止像素，防拖尾）。\n"
-                "运动区域保留当前帧；Alpha 原样保留。\n"
+                "邻域判定=越大越谨慎（0-8，0=不检查；"
+                "默认 4，防拖尾）。\n"
                 "输出图片序列。\n"
-                "配合「颜色量化」与「GIF 优化」：静止区域逐帧像素一致后，"
-                "共享调色板量化无帧间闪烁，gifsicle 可把静止区域合并为未变化区域（体积下降）。"
             ),
         )
 
@@ -460,7 +454,7 @@ class FrameFreezeNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "frame_freeze", self.NODE_NAME, NodeCategory.SEQUENCE,
-                icon=category_icon(NodeCategory.SEQUENCE),
+                icon=category_icon(NodeCategory.SEQUENCE, "mdi.camera-burst"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -473,11 +467,7 @@ class FrameFreezeNode(SequenceNode):
             help=(
                 "输入图片序列\n"
                 "把序列的首帧或最后一帧**定格**（静态内容副本）延长若干帧：\n"
-                "冻结位置=第一帧 → 在序列开头插入 K 份首帧副本（首帧定格在开头）；\n"
-                "冻结位置=最后一帧 → 在序列末尾追加 K 份末帧副本（末帧定格在结尾）；\n"
-                "冻结延长帧数=插入/追加的静态帧数（0=原样输出，不冻结）；\n"
-                "冻结帧为边界帧的逐像素副本（纯静态内容，无插值/过渡），\n"
-                "常用于 GIF 片头定格/结尾停留；\n"
+                "用于 GIF 片头定格/结尾停留；\n"
                 "输出图片序列"
             ),
         )

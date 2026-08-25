@@ -29,7 +29,7 @@ class PanScrollNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "pan_scroll", self.NODE_NAME, NodeCategory.MOTION,
-                icon=category_icon(NodeCategory.MOTION),
+                icon=category_icon(NodeCategory.MOTION, "mdi.arrow-all"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -42,11 +42,10 @@ class PanScrollNode(SequenceNode):
             ),
             help=(
                 "输入图片序列\n"
-                "画面向所选方向无缝循环平移（跑马灯式）：被推出画布一侧的像素从对侧绕回。\n"
-                "输出帧数 = 持续帧数；输入序列不足时按周期循环补足。\n"
+                "画面向所选方向无缝循环平移。\n"
+                "输出帧数 = 持续帧数。\n"
                 "整段动画恰好走满一个画面循环（宽/高），速度曲线决定每帧位移：\n"
                 "匀速 / 线性加速（越滚越快）/ 线性减速（越滚越慢）/ win10减速"
-                "（Win10/Fluent 动效官方减速曲线，起步快、减速至停）。\n"
                 "插值方式：双线性（平滑）/ 最近邻（像素锐利，适合像素画）。\n"
                 "输出图片序列"
             ),

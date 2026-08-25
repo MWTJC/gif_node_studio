@@ -1,7 +1,7 @@
 """通道处理节点：RGBA 通道分离/合并、A 通道提取/合并。"""
 
 from __future__ import annotations
-
+import qtawesome as qta
 from ..core.domain import MultiOutput
 from .definitions import (
     NodeCategory,
@@ -18,12 +18,24 @@ class ChannelSplitNode(SequenceNode):
     """RGBA 通道分离：输入一个序列，输出红/绿/蓝/透明度四个序列（均为灰度图）。"""
 
     NODE_NAME = "RGBA通道分离"
-
+    ico_center = -0.15
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
                 "channel_split", self.NODE_NAME, NodeCategory.CHANNEL,
-                icon=category_icon(NodeCategory.CHANNEL),
+                # icon=category_icon(NodeCategory.CHANNEL),
+                icon=qta.icon(  # 手动规定icon
+                    "fa6s.square-full", "mdi.call-split","mdi.square", "mdi.square", "mdi.square",
+                    rotated=90,
+                    options=[
+                        {"color": f"{NodeCategory.CHANNEL.color}"},
+                        {"color": "white", "scale_factor": 0.8},
+                        {'offset': (0.3, self.ico_center+0.15), "color": "#FF0000", "scale_factor": 0.2},
+                        {'offset': (0.3, self.ico_center), "color": "#00FF00", "scale_factor": 0.2},
+                        {'offset': (0.3, self.ico_center-0.15), "color": "#0000FF", "scale_factor": 0.2},
+
+                    ],
+                ),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(
                     PortDefinition("R", PortType.SEQUENCE, show_name=True),
@@ -57,12 +69,22 @@ class ChannelMergeNode(SequenceNode):
     """RGBA 通道合并：红/绿/蓝/透明度四路序列 → 一个 RGBA 序列（与通道分离互逆）。"""
 
     NODE_NAME = "RGBA通道合并"
-
+    ico_center = -0.15
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
                 "channel_merge", self.NODE_NAME, NodeCategory.CHANNEL,
-                icon=category_icon(NodeCategory.CHANNEL),
+                icon=qta.icon(  # 手动规定icon
+                    "fa6s.square-full", "mdi.call-merge", "mdi.square", "mdi.square", "mdi.square",
+                    rotated=90,
+                    options=[
+                        {"color": f"{NodeCategory.CHANNEL.color}"},
+                        {"color": "white", "scale_factor": 0.8},
+                        {'offset': (0.3, self.ico_center + 0.15), "color": "#FF0000", "scale_factor": 0.2},
+                        {'offset': (0.3, self.ico_center), "color": "#00FF00", "scale_factor": 0.2},
+                        {'offset': (0.3, self.ico_center - 0.15), "color": "#0000FF", "scale_factor": 0.2},
+                    ],
+                ),
                 inputs=(
                     PortDefinition("R", PortType.SEQUENCE, show_name=True),
                     PortDefinition("G", PortType.SEQUENCE, show_name=True),
@@ -97,12 +119,21 @@ class AlphaSplitNode(SequenceNode):
     """
 
     NODE_NAME = "A通道提取"
-
+    ico_center = -0.15
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
                 "alpha_split", self.NODE_NAME, NodeCategory.CHANNEL,
-                icon=category_icon(NodeCategory.CHANNEL),
+                icon=qta.icon(  # 手动规定icon
+                    "fa6s.square-full", "mdi.call-split", "mdi.square", "mdi.square-outline",
+                    rotated=90,
+                    options=[
+                        {"color": f"{NodeCategory.CHANNEL.color}"},
+                        {"color": "white", "scale_factor": 0.8},
+                        {'offset': (0.3, self.ico_center), "color": "white", "scale_factor": 0.2},
+                        {'offset': (0.3, self.ico_center - 0.15), "color": "white", "scale_factor": 0.2},
+                    ],
+                ),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("透明度通道", PortType.SEQUENCE),),
                 panel=PanelSpec(scrub_frames=True),
@@ -125,12 +156,21 @@ class AlphaMergeNode(SequenceNode):
     """A通道合并：RGB 序列 + alpha 灰度序列 → RGBA 序列（与 A通道分离 互逆）。"""
 
     NODE_NAME = "A通道合并"
-
+    ico_center = -0.15
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
                 "alpha_merge", self.NODE_NAME, NodeCategory.CHANNEL,
-                icon=category_icon(NodeCategory.CHANNEL),
+                icon=qta.icon(  # 手动规定icon
+                    "fa6s.square-full", "mdi.call-merge", "mdi.square", "mdi.square-outline",
+                    rotated=90,
+                    options=[
+                        {"color": f"{NodeCategory.CHANNEL.color}"},
+                        {"color": "white", "scale_factor": 0.8},
+                        {'offset': (0.3, self.ico_center), "color": "white", "scale_factor": 0.2},
+                        {'offset': (0.3, self.ico_center-0.15), "color": "white", "scale_factor": 0.2},
+                    ],
+                ),
                 inputs=(
                     PortDefinition("RGB序列", PortType.SEQUENCE, show_name=True),
                     PortDefinition("透明度通道", PortType.SEQUENCE, show_name=True),

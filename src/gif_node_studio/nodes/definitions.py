@@ -60,11 +60,10 @@ class NodeCategory(str, Enum):
         obj._value_ = value
         obj.color = color
         # 叠加图标 options：底层=分类主色实心方块，上层=白形缩小居中。
-        # （ADR-0141 自绘 SVG 底板=主色压暗 12% 圆角矩形；qtawesome 无圆角可叠，
         #  改用实心方块，色值不再压暗——分类主色即底板色，见 ADR-0142。）
         obj.icon_options = (
             {"color": color},
-            {"color": "white", "scale_factor": 0.62},
+            {"color": "white", "scale_factor": 0.8},
         )
         return obj
 

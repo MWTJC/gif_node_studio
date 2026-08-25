@@ -6,7 +6,7 @@ execute 把可读摘要（文件大小等）附到 MultiOutput.metadata，直接
 """
 
 from __future__ import annotations
-
+import qtawesome as qta
 from typing import Any
 
 from ..core.domain import MediaKind, MediaManifest, MultiOutput
@@ -51,12 +51,22 @@ class IconComposeNode(SequenceNode):
     # 输出类节点框架契约（ui.py 按类属性派生导出按钮分派与固定缓存保留）：
     EXPORT_KIND = "ico"                 # 导出类型（ui.export_node 按此分派）
     CACHE_FILENAME = "preview.ico"      # 运行写入本节点工作区的固定缓存 .ico 文件
-
+    ico_center = 0.0
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
                 "ico_compose", self.NODE_NAME, NodeCategory.OUTPUT,
-                icon=category_icon(NodeCategory.OUTPUT),
+                # icon=category_icon(NodeCategory.OUTPUT),  # mdi6.checkbox-blank
+                icon=qta.icon(  # 手动规定icon
+                    "fa6s.square-full", "mdi6.checkbox-blank", "mdi.alpha-i", "mdi.alpha-c", "mdi.alpha-o",
+                    options=[
+                        {"color": f"{NodeCategory.OUTPUT.color}"},
+                        {"color": "white", "scale_factor": 0.8},
+                        {'offset': (self.ico_center - 0.12, 0), "scale_factor": 0.5, "color": f"{NodeCategory.OUTPUT.color}", },
+                        {'offset': (self.ico_center, 0), "scale_factor": 0.5, "color": f"{NodeCategory.OUTPUT.color}", },
+                        {'offset': (self.ico_center + 0.14, 0), "scale_factor": 0.5, "color": f"{NodeCategory.OUTPUT.color}", },
+                    ],
+                ),
                 inputs=tuple(
                     PortDefinition(f"{res}", PortType.SEQUENCE, show_name=True)
                     for res in [256, 128, 64, 48, 32, 24, 16]
@@ -72,9 +82,6 @@ class IconComposeNode(SequenceNode):
                 "输入若干图片序列（每个序列必须为单帧）\n"
                 "合成为多尺寸图标序列；\n"
                 "自动分级：取分辨率最高的输入，按常见 icon 分辨率逐级缩小\n"
-                "（16/24/32/48/64/128/256/512/1024，最小 16×16，只缩小不放大）；\n"
-                "不勾选：按端口顺序原样输出各输入的单帧（手动提供各尺寸）。\n"
-                "运行写缓存 preview.ico，「导出…」弹框保存（默认 output.ico）；\n"
                 "输出图片序列；\n"
                 "另输出格式化清单（各分辨率帧），供 ico分辨率查看 等分析节点使用"
             ),
@@ -122,7 +129,7 @@ class GifExportNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "gif_export", self.NODE_NAME, NodeCategory.OUTPUT,
-                icon=category_icon(NodeCategory.OUTPUT),
+                icon=category_icon(NodeCategory.OUTPUT, "mdi6.file-gif-box"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(
                     PortDefinition("序列图片", PortType.SEQUENCE),
@@ -201,7 +208,7 @@ class GifExportFfmpegNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "gif_export_ffmpeg", self.NODE_NAME, NodeCategory.OUTPUT,
-                icon=category_icon(NodeCategory.OUTPUT),
+                icon=category_icon(NodeCategory.OUTPUT, "mdi6.file-gif-box"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(
                     PortDefinition("序列图片", PortType.SEQUENCE),
@@ -210,7 +217,7 @@ class GifExportFfmpegNode(SequenceNode):
                 params=(
                     FloatParam("fps", "帧速", default=12.0, minimum=0.1, maximum=100),
                     IntParam("size_percent", "尺寸 %", default=100, minimum=1, maximum=100),
-                    IntParam("max_colors", "颜色数", default=256, minimum=2, maximum=256),
+                    IntParam("max_colors", "颜色数", default=256, minimum=3, maximum=256),
                     ChoiceParam("stats_mode", "调色板统计", options=FFMPEG_STATS_MODE),
                     ChoiceParam("dither", "仿色", options=FFMPEG_DITHER),
                     IntParam("bayer_scale", "Bayer 粒度", default=5, minimum=0, maximum=5,
@@ -224,19 +231,15 @@ class GifExportFfmpegNode(SequenceNode):
             ),
             help=(
                 "输入图片序列\n"
-                "用 FFmpeg 业界事实标准管线合成 gif（PyAV 进程内，零新依赖）：\n"
-                "palettegen 对整段序列生成**共享调色板**（与「颜色量化」节点\n"
-                "的 MagickQuantizeImages 共享调色板语义一致，防帧间闪烁）→\n"
-                "paletteuse 按调色板映射（含仿色）；\n"
-                "颜色数=palettegen max_colors 2–256；调色板统计=整段统计(full,默认)/\n"
-                "帧间差异(diff)/单帧(single)；仿色=Floyd-Steinberg(默认)/无/none/\n"
-                "Atkinson/Sierra2-4A/Bayer(有序，确定性，录屏冻结推荐)/Heckbert；\n"
+                "FFmpeg(PyAV)：\n"
+                "palettegen->paletteuse\n"
+                "颜色数=palettegen max_colors 3–256\n"
+                "仿色=Floyd-Steinberg(默认)/无/none/\n"
+                "Atkinson/Sierra2-4A/Bayer(录屏)/Heckbert；\n"
                 "Bayer 粒度=0–5（仅 Bayer 生效）；\n"
                 "帧优化=diff_mode=rectangle，编码时直接只存变化区域\n"
-                "（gifsicle -O2 级，无需后处理；开启后帧间未变化区域以透明索引\n"
-                "存储，可用 gif优化分析 的存储帧视图目检）；\n"
-                "⚠️ Floyd-Steinberg/Atkinson/Sierra2-4A 为误差扩散仿色，对相同\n"
-                "帧也输出不同图案（录屏冻结工作流建议配合「帧差静止保持」+无仿色）；\n"
+                "Floyd-Steinberg/Atkinson/Sierra2-4A 为误差扩散仿色\n"
+                "录屏冻结工作流建议配合「帧差静止保持」+无仿色；\n"
                 "透明输入按 GIF 1-bit 透明语义保留（半透明像素二值化）；\n"
                 "可导出到本地文件；\n"
                 "另输出格式化清单（生成的 gif），供 gif优化分析 节点查看存储情况"
@@ -293,12 +296,20 @@ class GifOptimizeNode(StudioNode):
     # 导出按钮把优化后的 GIF 复制到用户路径（ui.py 按 EXPORT_KIND 分派）。
     EXPORT_KIND = "gif"
     CACHE_FILENAME = "preview.gif"
-
+    ico_center = 0.25
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
                 "gif_optimize", self.NODE_NAME, NodeCategory.OUTPUT,
-                icon=category_icon(NodeCategory.OUTPUT),
+                icon=qta.icon(  # 手动规定icon
+                    "fa6s.square-full", "mdi6.file-gif-box", "fa6s.circle", "msc.sparkle-filled",
+                    options=[
+                        {"color": f"{NodeCategory.OUTPUT.color}"},
+                        {"color": "white", "scale_factor": 0.8},
+                        {'offset': (self.ico_center, -self.ico_center), "scale_factor": 0.4, "color": f"{NodeCategory.OUTPUT.color}", },
+                        {'offset': (self.ico_center, -self.ico_center), "scale_factor": 0.3, "color": "white", },
+                    ],
+                ),
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
@@ -325,18 +336,15 @@ class GifOptimizeNode(StudioNode):
                 panel=PanelSpec(export_enabled=True, preview_1to1=True),
             ),
             help=(
-                "输入格式化清单（GIF 合成节点生成的 GIF 文件）\n"
-                "用 gifsicle 做 GIF 文件级优化（不改变像素合成，只压缩文件体积）：\n"
+                "输入格式化清单\n"
+                "用 gifsicle 做 GIF 文件级优化：\n"
                 "优化级别=-O1（只存变化区域）/-O2（另做透明优化）/-O3（多策略择优，默认）；\n"
                 "有损度=--lossy 0–200（0=关闭；数值越大体积越小、伪影越明显）；\n"
-                "GIF 级降色=--colors+--color-method 对 GIF 再降色（diversity 从现有颜色\n"
-                "取严格子集，不产生中间色；blend-diversity 混合色；median-cut 中位切割），\n"
+                "GIF 级降色=--colors+--color-method 对 GIF 再降色\n"
                 "配合仿色（--dither：Floyd-Steinberg/Atkinson/ro64/o3/o4/o8/有序）与\n"
                 "固定色板（--use-colormap：web 216 色/灰度/黑白/自定义文本色板或 GIF 色表）；\n"
-                "兼容模式=--careful（极小化 GIF 兼容老 Java/IE 播放器）；\n"
-                "不保证缩小（罕见变大）；--lossy/--colors 不可逆，重复优化累积伪影。\n"
+                "兼容模式=--careful\n"
                 "输出格式化清单（优化后的 GIF），可导出到本地文件；\n"
-                "优化效果可用 gif优化分析 节点目检（存储帧视图）"
             ),
         )
 
@@ -398,7 +406,7 @@ class PngExportNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "png_export", self.NODE_NAME, NodeCategory.OUTPUT,
-                icon=category_icon(NodeCategory.OUTPUT),
+                icon=category_icon(NodeCategory.OUTPUT, "mdi6.file-png-box"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 panel=PanelSpec(export_enabled=True),
             ),
@@ -433,7 +441,6 @@ class WebpExportNode(SequenceNode):
     # ui.py 按 EXPORT_KIND="webp" 分派导出，固定缓存 preview.webp。
     EXPORT_KIND = "webp"
     CACHE_FILENAME = "preview.webp"
-
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
@@ -455,10 +462,9 @@ class WebpExportNode(SequenceNode):
             help=(
                 "输入图片序列\n"
                 "导出 WebP 动画（Pillow 内建编码，零新依赖）：\n"
-                "RGBA 逐帧保留透明通道；体积通常远小于 GIF；\n"
                 "质量=0–100（无损编码勾选时忽略，改用无损模式）；\n"
                 "无损编码=WebP 无损压缩（体积更大、画质无损）；\n"
-                "⚠️ 序列含透明时**自动使用无损编码**（Pillow WebP 动画有损路径\n"
+                "序列含透明时**自动使用无损编码**（Pillow WebP 动画有损路径\n"
                 "丢失 alpha，见 Pillow #8101 同类缺陷）；\n"
                 "帧速=帧/秒（导出动画时长基准）；尺寸%=输出宽高比例；\n"
                 "无限循环播放。\n"
@@ -530,10 +536,9 @@ class ApngExportNode(SequenceNode):
             ),
             help=(
                 "输入图片序列\n"
-                "导出 APNG 动画（Pillow 内建编码，零新依赖）：\n"
+                "导出 APNG 动画（Pillow）：\n"
                 "APNG 为无损格式（PNG 帧 + acTL 动画块），alpha 全保留；\n"
                 "帧速=帧/秒；尺寸%=输出宽高比例；无限循环播放。\n"
-                "运行写缓存 preview.apng，「导出…」弹框保存（默认 output.apng）；\n"
                 "输出图片序列（原样透传）"
             ),
         )

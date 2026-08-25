@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 from PIL import Image
-
+import qtawesome as qta
 from ..core.domain import AnalysisResult, CropSpec, MediaKind, MediaManifest, SequenceArtifact
 from .definitions import (
     BoolParam,
@@ -28,7 +28,7 @@ class PaletteViewNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "palette_view", self.NODE_NAME, NodeCategory.ANALYSIS,
-                icon=category_icon(NodeCategory.ANALYSIS, "msc.symbol-color"),
+                icon=category_icon(NodeCategory.ANALYSIS, "mdi6.checkerboard"),
                 inputs=(
                     PortDefinition("格式化清单", PortType.MANIFEST),
                     PortDefinition("序列图片", PortType.SEQUENCE),
@@ -64,7 +64,7 @@ class ResolutionViewNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "res1to1_view", self.NODE_NAME, NodeCategory.ANALYSIS,
-                icon=category_icon(NodeCategory.ANALYSIS),
+                icon=category_icon(NodeCategory.ANALYSIS, "mdi.eye-check"),
                 inputs=(
                     PortDefinition("格式化清单", PortType.MANIFEST),
                     PortDefinition("序列图片", PortType.SEQUENCE),
@@ -128,7 +128,17 @@ class GifAnalysisNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "gif_analysis_view", self.NODE_NAME, NodeCategory.ANALYSIS,
-                icon=category_icon(NodeCategory.ANALYSIS),
+                # icon=category_icon(NodeCategory.ANALYSIS),
+                icon=qta.icon(  # 手动规定icon
+                    "fa6s.square-full", "ph.magnifying-glass", "fa6s.circle", "msc.sparkle",
+                    options=[
+                        {"color": f"{NodeCategory.ANALYSIS.color}"},
+                        {"color": "white", "scale_factor": 0.8},
+                        {'offset': (-0.12, -0.12), "scale_factor": 0.4, "color": f"{NodeCategory.ANALYSIS.color}", },
+                        {'offset': (-0.12, -0.12), "scale_factor": 0.5, "color": "white", },
+                    ],
+                ),
+
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
                     ChoiceParam("view_mode", "解码方式", default="存储帧", choices=("存储帧", "合成帧")),
@@ -163,12 +173,23 @@ class IcoAnalysisNode(StudioNode):
     在预览窗口显示此 ico 包含的所有分辨率的内容。"""
 
     NODE_NAME = "ico分辨率查看"
-
+    str_ico_center = -0.12
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
                 "ico_analysis_view", self.NODE_NAME, NodeCategory.ANALYSIS,
-                icon=category_icon(NodeCategory.ANALYSIS),
+                # icon=category_icon(NodeCategory.ANALYSIS),
+                icon=qta.icon(  # 手动规定icon
+                    "fa6s.square-full", "ph.magnifying-glass", "fa6s.circle", "mdi.alpha-i", "mdi.alpha-c", "mdi.alpha-o",
+                    options=[
+                        {"color": f"{NodeCategory.ANALYSIS.color}"},
+                        {"color": "white", "scale_factor": 0.8},
+                        {'offset': (-0.13, -0.12), "scale_factor": 0.5, "color": f"{NodeCategory.ANALYSIS.color}", },
+                        {'offset': (self.str_ico_center-0.12, -0.12), "scale_factor": 0.5, "color": "white", },
+                        {'offset': (self.str_ico_center, -0.12), "scale_factor": 0.5, "color": "white", },
+                        {'offset': (self.str_ico_center+0.14, -0.12), "scale_factor": 0.5, "color": "white", },
+                    ],
+                ),
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
                     BoolParam("transparent_bg", "透明背景", default=True),
