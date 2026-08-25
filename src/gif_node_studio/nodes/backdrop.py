@@ -39,6 +39,7 @@ from NodeGraphQt.qgraphics.node_backdrop import BackdropNodeItem
 from NodeGraphQt.qgraphics.node_text_item import NodeTextItem
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..core.color_tokens import DARK, OKLCH_ANCHORS, mix, parse_hex
 from .definitions import NodeCategory, NodeDefinition
 from .icon_resource import category_icon
 
@@ -288,6 +289,12 @@ class EditableBackdropNode(BackdropNode):
 
     def __init__(self, qgraphics_views=None):
         super().__init__(qgraphics_views or InlineEditableBackdropNodeItem)
+        # 背景框颜色收编（ADR-0153 方案 C）：库默认青 (5,129,138) 未纳入配色——
+        # 标题栏/边框/框体填充改由 backdrop 锚点（低彩度蓝灰）压向背景的
+        # 深色变体派生（低调容器，不抢节点风头）。set_color 走 set_property，
+        # 与普通节点一致；背景框 color 同样被会话剥离，新旧存档兼容。
+        _r, _g, _b = parse_hex(mix(OKLCH_ANCHORS["backdrop"], DARK.bg, 0.82))
+        self.set_color(_r, _g, _b)
         # 标题栏高度可调属性（与 backdrop_text 同 tab，随存档持久化）。
         self.create_property(
             "title_bar_height",

@@ -17,6 +17,7 @@ import qtawesome as qta
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
+from ..core.color_tokens import OKLCH_ANCHORS
 from .definitions import NodeCategory
 
 # 上层图样未敲定前的统一占位字形（ADR-0142：由用户自行推敲，节点定义处一行替换）。
@@ -50,5 +51,5 @@ def category_icon(category: NodeCategory, glyph: str = PLACEHOLDER_GLYPH) -> QIc
 
 def category_color(category: NodeCategory) -> tuple[int, int, int]:
     """分类主色转 (r,g,b)，供标题栏分类色条 QPainter 绘制（读 NodeCategory.color）。"""
-    hexc = getattr(category, "color", "#90A4AE")
+    hexc = getattr(category, "color", OKLCH_ANCHORS["backdrop"])
     return tuple(int(hexc[i : i + 2], 16) for i in (1, 3, 5))

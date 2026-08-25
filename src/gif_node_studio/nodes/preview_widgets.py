@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..core.color_tokens import DARK
 from ..media.image_utils import _wand_rgba_bytes
 from ..media.imagemagick import configure_imagemagick, require_wand
 
@@ -133,11 +134,11 @@ class CheckerPreviewLabel(QtWidgets.QLabel):
     """
 
     CHECKER_CELL_PX = 8   # 单格边长（逻辑像素）；图样固定逻辑尺寸
-    CHECKER_COLORS = ("#232323", "#181818")  # 暗黑棋盘格
+    CHECKER_COLORS = DARK.checker  # 暗黑棋盘格
     # CHECKER_COLORS = ("#FFFFFF", "#C8C8C8")  # PS 默认白/浅灰
-    DEFAULT_BG = "#14161a"
-    DEFAULT_BORDER = "#444"
-    PLACEHOLDER_COLOR = "#8a9099"
+    DEFAULT_BG = DARK.bg
+    DEFAULT_BORDER = DARK.border
+    PLACEHOLDER_COLOR = DARK.muted
 
     # 预览框内容/尺寸变化时发出（节点侧据此重排嵌入式面板）。
     geometry_changed = QtCore.Signal()

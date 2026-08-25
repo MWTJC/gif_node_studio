@@ -33,4 +33,7 @@ testpaths = ["tests"]
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
+    # 色板分析/生成脚本（scripts/palette_proposals.py 等）用；运行时不需要——
+    # OKLCH_ANCHORS 为预生成写死 hex，避免 Nuitka 打包体积。
+    "coloraide>=8.12.1",
 ]

@@ -19,6 +19,7 @@ from typing import Any, ClassVar
 
 from PySide6.QtGui import QIcon
 
+from ..core.color_tokens import ColorSpec
 from ..core.options import ChoiceGroup
 
 class PortType(str, Enum):
@@ -32,37 +33,45 @@ class NodeCategory(str, Enum):
     """节点分类：值=分类显示名；成员自带分类主色与叠加图标 options（唯一颜色源头）。
 
     每类携带：
-    - ``color`` —— 分类主色（Material 400 系，深色节点图上可辨）。标题栏分类
-      色条与图标底板同源：``icon_resource.category_color`` 只读这里，不再维护
-      平行色表（ADR-0142 替代 ADR-0141 的 CATEGORY_COLORS）。
+    - ``spec`` —— 分类锚点 ``ColorSpec(hue, tone)``（查 Material 2014 色板，
+      ADR-0146 选型 B：不再写死 hex；换档位/换色相改一处）。
+    - ``color`` —— 锚点查表后的分类主色（``spec.hex``，Material 400 系为主；
+      深色节点图上可辨）。标题栏分类色条与图标底板同源：
+      ``icon_resource.category_color`` 只读这里，不再维护平行色表
+      （ADR-0142 替代 ADR-0141 的 CATEGORY_COLORS）。
     - ``icon_options`` —— 叠加图标 ``qta.icon`` 的**整个 options 参数**（底板色
       + 白形样式），统一维护类型颜色方案；节点定义处只写
       ``category_icon(category, glyph)``（见 icon_resource），上层图样
       （scale_factor/offset/配色）改这里即可全局生效。
     """
 
-    INPUT = ("输入", "#66BB6A")
-    PREFORMAT = ("预格式化", "#26C6DA")
-    FORMAT = ("格式化", "#4DB6AC")
-    SEQUENCE = ("序列处理", "#AB47BC")
-    PROCESS = ("一般处理", "#42A5F5")
-    MOTION = ("动效处理", "#FFA726")
-    CHANNEL = ("通道处理", "#EC407A")
-    OUTPUT = ("输出", "#EF5350")
-    ANALYSIS = ("分析", "#FFCA28")
-    BACKDROP = ("背景", "#90A4AE")
+    INPUT = ("输入", ColorSpec.ring("input"))
+    PREFORMAT = ("预格式化", ColorSpec.ring("preformat"))
+    # FORMAT/PREFORMAT/INPUT 取 OKLCH 等距环相邻三点（156°→192°→228°），
+    # 「绿→青绿→青」数据流色相渐变（ADR-0152 方案 B-1，见 OKLCH_ANCHORS 注释）。
+    FORMAT = ("格式化", ColorSpec.ring("format"))
+    SEQUENCE = ("序列处理", ColorSpec.ring("sequence"))
+    PROCESS = ("一般处理", ColorSpec.ring("process"))
+    MOTION = ("动效处理", ColorSpec.ring("motion"))
+    CHANNEL = ("通道处理", ColorSpec.ring("channel"))
+    OUTPUT = ("输出", ColorSpec.ring("output"))
+    ANALYSIS = ("分析", ColorSpec.ring("analysis"))
+    # BACKDROP 用低彩度蓝灰锚点（非等距环，更低调，观感接近原 blueGrey 300）。
+    BACKDROP = ("背景", ColorSpec.ring("backdrop"))
 
+    spec: ColorSpec
     color: str
     icon_options: tuple[dict, ...]
 
-    def __new__(cls, value: str, color: str) -> "NodeCategory":
+    def __new__(cls, value: str, spec: ColorSpec) -> "NodeCategory":
         obj = str.__new__(cls, value)
         obj._value_ = value
-        obj.color = color
+        obj.spec = spec
+        obj.color = spec.hex  # 查 Material 2014 色板（大写 #RRGGBB）
         # 叠加图标 options：底层=分类主色实心方块，上层=白形缩小居中。
         #  改用实心方块，色值不再压暗——分类主色即底板色，见 ADR-0142。）
         obj.icon_options = (
-            {"color": color},
+            {"color": obj.color},
             {"color": "white", "scale_factor": 0.8},
         )
         return obj

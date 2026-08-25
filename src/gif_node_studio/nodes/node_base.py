@@ -13,6 +13,7 @@ from NodeGraphQt import BaseNode, NodeBaseWidget
 from NodeGraphQt.qgraphics.node_base import NodeItem
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..core.color_tokens import DARK, PORT_ANCHORS, parse_hex
 from ..media.backend import MediaBackend
 from ..media.media_info import default_describe_output
 from .definitions import NodeDefinition, PortType
@@ -294,9 +295,11 @@ class StudioNode(BaseNode, ABC):
 
     __identifier__ = "anime_gif"
     NODE_NAME = "媒体节点"
+    # 端口数据语义色（ADR-0153 方案 C）：收编自 color_tokens.PORT_ANCHORS
+    # （暖=素材流红橙、冷=序列流蓝），不再硬编码；管线色连接时取同源值。
     PORT_COLORS: ClassVar[dict[PortType, tuple[int, int, int]]] = {
-        PortType.MANIFEST: (200, 100, 0),
-        PortType.SEQUENCE: (0, 100, 200),
+        PortType.MANIFEST: parse_hex(PORT_ANCHORS["manifest"]),
+        PortType.SEQUENCE: parse_hex(PORT_ANCHORS["sequence"]),
     }
 
     def __init__(self, definition: NodeDefinition, *, help: str = ""):
@@ -311,6 +314,12 @@ class StudioNode(BaseNode, ABC):
             self.add_input(port.name, display_name=port.show_name, color=self.PORT_COLORS[port.type])
         for port in self.definition.outputs:
             self.add_output(port.name, display_name=port.show_name, color=self.PORT_COLORS[port.type])
+        # 方案 A 节点壳色（ADR-0152）：节点体/边框统一读 DARK，与画布形成
+        # 亮度阶梯；存档已剥离 color/border_color（session.py），新旧存档
+        # 兼容（加载时 model 保持本处设置值，不被旧存档覆盖）。
+        _r, _g, _b = parse_hex(DARK.node)
+        self.set_color(_r, _g, _b)
+        self.view.border_color = (*parse_hex(DARK.node_border), 255)
         self.params = self.definition.default_params()
         for name, value in self.params.items():
             self.create_property(name, value)

@@ -27,6 +27,7 @@ import math
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..core.color_tokens import DARK
 from .preview_widgets import CheckerPreviewLabel
 
 class RazorStripWidget(QtWidgets.QWidget):
@@ -53,8 +54,8 @@ class RazorStripWidget(QtWidgets.QWidget):
     MAX_THUMBS = 16        # 显示用缩略图数量上限（超长序列跨帧采样），因数值过大显示出来也被压缩很扁所以直接改小
     RAZOR_WIDTH = 1.0      # 剃刀线宽（条坐标像素，压缩时依旧清晰）
     EDGE_TOLERANCE = 8.0   # 命中剃刀线的像素容差（悬停光标切换用）
-    BG_COLOR = "#14161a"
-    RAZOR_COLOR = "#ff4d4d"
+    BG_COLOR = DARK.bg
+    RAZOR_COLOR = DARK.danger
 
     def __init__(self, parent=None):
         super().__init__(parent)

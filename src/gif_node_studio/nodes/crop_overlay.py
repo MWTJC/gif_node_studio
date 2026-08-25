@@ -15,6 +15,7 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..core.color_tokens import DARK
 from .definitions import ChoiceParam
 
 class CropOverlayWidget(QtWidgets.QWidget):
@@ -602,10 +603,10 @@ class CropOverlayWidget(QtWidgets.QWidget):
     def paintEvent(self, _event) -> None:
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), QtGui.QColor("#14161a"))
+        painter.fillRect(self.rect(), QtGui.QColor(DARK.bg))
         fitted = self._content_rect()
         if not self.has_image() or fitted.isEmpty():
-            painter.setPen(QtGui.QColor("#8a9099"))
+            painter.setPen(QtGui.QColor(DARK.muted))
             painter.drawText(self.rect(), QtCore.Qt.AlignmentFlag.AlignCenter, "无预览")
             return
         # 1:1 模式关平滑（每个源像素恰好对应一个设备像素，与 100% 屏渲染
@@ -640,19 +641,19 @@ class CropOverlayWidget(QtWidgets.QWidget):
                 painter.drawLine(QtCore.QPointF(x, top), QtCore.QPointF(x, bottom))
                 painter.drawLine(QtCore.QPointF(left, y), QtCore.QPointF(right, y))
         # 红色裁剪边线
-        red = QtGui.QPen(QtGui.QColor("#ff4d4d"), 2)
+        red = QtGui.QPen(QtGui.QColor(DARK.danger), 2)
         painter.setPen(red)
         painter.drawRect(crop_rect)
         # 四角手柄
         painter.setPen(QtCore.Qt.PenStyle.NoPen)
-        painter.setBrush(QtGui.QColor("#ff4d4d"))
+        painter.setBrush(QtGui.QColor(DARK.danger))
         half = self.HANDLE_SIZE / 2.0
         for cx, cy in ((left, top), (right, top), (left, bottom), (right, bottom)):
             painter.drawRect(QtCore.QRectF(cx - half, cy - half, self.HANDLE_SIZE, self.HANDLE_SIZE))
         # 纵横比锁定角标（裁剪框内左上角小字，提示当前锁定比例）
         if self._aspect_ratio is not None:
             label = self._aspect_label or f"{self._aspect_ratio:.3g}"
-            painter.setPen(QtGui.QColor("#ff8a8a"))
+            painter.setPen(QtGui.QColor(DARK.danger_soft))
             font = painter.font()
             font.setPointSizeF(max(6.0, font.pointSizeF() - 1.0))
             painter.setFont(font)
@@ -705,10 +706,12 @@ class CropOverlayPanel(QtWidgets.QWidget):
         self.result_preview = QtWidgets.QLabel("—")
         self.result_preview.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.result_preview.setFixedSize(self.RESULT_PREVIEW_SIZE, self.RESULT_PREVIEW_SIZE)
-        self.result_preview.setStyleSheet("background:#14161a;border:1px solid #444;color:#8a9099;")
+        self.result_preview.setStyleSheet(
+            f"background:{DARK.bg};border:1px solid {DARK.border};color:{DARK.muted};"
+        )
         self.readout = QtWidgets.QLabel("左 0% · 上 0% · 右 100% · 下 100%")
         self.readout.setWordWrap(True)
-        self.readout.setStyleSheet("color:#ff8a8a;")
+        self.readout.setStyleSheet(f"color:{DARK.danger_soft};")
         result_row = QtWidgets.QHBoxLayout()
         result_row.setContentsMargins(0, 0, 0, 0)
         result_row.addWidget(QtWidgets.QLabel("结果"), 1)

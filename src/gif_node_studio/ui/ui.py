@@ -48,6 +48,7 @@ from ..runner.async_worker import AsyncExecutionWorker, TimedResult
 from .actions import ACTIONS, GRAPH_MENU, MENUBAR, NODE_MENU, PRESETS_SUBMENU, SEP, TOOLBAR
 from .session import SessionLoadReport, sanitize_session_data, save_session_clean
 from .settings_manager import SettingsDialog, SettingsManager, apply_grid_mode, apply_pipe_style
+from .theme import apply_graph_theme, recolor_all_pipes
 from .widgets import HelpWidget, LibraryButton, StatusBar
 
 # PNG 序列导出默认文件名前缀（导出时弹保存框的默认文件名）。
@@ -274,6 +275,9 @@ class MainWindow(QtWidgets.QMainWindow):
         # 构造期事件泵动（ADR-0131）：splash 动画在阶段间隙持续推进。
         _pump_startup_events()
         self.graph = NodeGraph()
+        # 节点图壳色（ADR-0152 方案 A）：画布/网格/选中描边；节点体/边框在
+        # StudioNode 构造时设置（node_base.py），两者读同一 DARK 令牌。
+        apply_graph_theme(self.graph)
         # 右键菜单命令引用表（单 action 管理器）：_build_graph_context_menu 登记，
         # _build_toolbar 复用同一 QAction（工具栏不再为同一命令创建独立动作）。
         self._ctx_commands: dict[str, object] = {}
@@ -1977,6 +1981,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage("正在创建节点…")
             try:
                 self.graph.deserialize_session(data, clear_session=False, clear_undo_stack=True)
+                # 方案 C：管线色 = 输出端口色（deserialize 建连不触发 port_connected）。
+                recolor_all_pipes(self.graph)
             except Exception as exc:
                 logger.exception("导入方案失败: %s", path)
                 QtWidgets.QMessageBox.critical(self, "无法导入方案", f"导入 {path} 失败：{exc}")
@@ -2132,6 +2138,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage("正在创建节点…")
             try:
                 self.graph.deserialize_session(data, clear_session=True, clear_undo_stack=True)
+                # 方案 C：管线色 = 输出端口色（deserialize 建连不触发 port_connected）。
+                recolor_all_pipes(self.graph)
             except Exception as exc:
                 # 清洗已拦截「节点参数变更」类失败（NodePropertyError）；这里兜底
                 # 其它意外（损坏 JSON 结构等）。load_session 的 clear_session 已在
