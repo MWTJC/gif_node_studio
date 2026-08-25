@@ -87,7 +87,7 @@ class StudioNodeItem(NodeItem):
     TITLE_SCALE = 1.2
     COLOR_BAR_W = 5
     ICON_PAD = round(5 * TITLE_SCALE)    # 色条与图标间距
-    ICON_W = round(34 * TITLE_SCALE)     # 图标尺寸（与 NodeEnum.ICON_SIZE 同源，按倍率缩放）
+    ICON_W = round(58 * TITLE_SCALE)     # 图标尺寸（与 NodeEnum.ICON_SIZE 同源，按倍率缩放）
     TEXT_GAP = round(6 * TITLE_SCALE)    # 图标与标题间距
     # 标题左偏移：色条关闭时省去色条占位（与 _align_icon_horizontal 同源判断）。
     _TITLE_LEFT = (COLOR_BAR_W + ICON_PAD if CATEGORY_COLOR_BAR_ENABLED else ICON_PAD) + ICON_W + TEXT_GAP
