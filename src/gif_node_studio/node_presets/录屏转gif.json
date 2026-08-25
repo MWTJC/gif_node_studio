@@ -9,7 +9,7 @@
     "reject_connection_types":"{}"
   },
   "nodes":{
-    "0x18a0dc5a950":{
+    "0x223f1ab8750":{
       "type_":"anime_gif.VideoInputNode",
       "icon":null,
       "name":"\u89c6\u9891\u8f93\u5165",
@@ -17,22 +17,22 @@
       "selected":false,
       "visible":true,
       "width":265.0,
-      "height":376.6,
+      "height":378.6,
       "pos":[
-        -1307.7908051632191,
-        250.34130903005962
+        -209.1081581051542,
+        1217.7856655111823
       ],
       "layout_direction":0,
       "port_deletion_allowed":false,
       "subgraph_session":{},
       "custom":{
-        "path":"C:/Users/<user>/Videos/2026-08-22 20-40-47.mp4",
+        "path":"",
         "node_parameters":{
-          "path":"C:/Users/<user>/Videos/2026-08-22 20-40-47.mp4"
+          "path":""
         }
       }
     },
-    "0x18a0dc7ffd0":{
+    "0x223eed946d0":{
       "type_":"anime_gif.StaticHoldNode",
       "icon":null,
       "name":"\u5e27\u5dee\u9759\u6b62\u4fdd\u6301",
@@ -40,10 +40,10 @@
       "selected":false,
       "visible":true,
       "width":281.0,
-      "height":454.3,
+      "height":456.3,
       "pos":[
-        1835.3621442446943,
-        271.16395756520205
+        1175.8214566838128,
+        1188.6817501327637
       ],
       "layout_direction":0,
       "port_deletion_allowed":false,
@@ -59,7 +59,7 @@
         }
       }
     },
-    "0x18a0dc8c890":{
+    "0x223f1b5e010":{
       "type_":"anime_gif.FormatNode",
       "icon":null,
       "name":"\u683c\u5f0f\u5316",
@@ -67,10 +67,10 @@
       "selected":false,
       "visible":true,
       "width":308.0,
-      "height":395.5,
+      "height":397.5,
       "pos":[
-        -961.8752202635237,
-        251.00874615319884
+        135.8918418948458,
+        1208.335665511182
       ],
       "layout_direction":0,
       "port_deletion_allowed":false,
@@ -82,7 +82,7 @@
         }
       }
     },
-    "0x18a0dc8cf10":{
+    "0x223f1b6c490":{
       "type_":"anime_gif.ColorQuantizeNode",
       "icon":null,
       "name":"\u989c\u8272\u91cf\u5316\uff08IM\uff09",
@@ -90,10 +90,10 @@
       "selected":false,
       "visible":true,
       "width":329.0,
-      "height":599.2,
+      "height":601.2,
       "pos":[
-        2469.627010883143,
-        -970.3918711094542
+        1554.3997037206482,
+        453.46163496273687
       ],
       "layout_direction":0,
       "port_deletion_allowed":false,
@@ -119,18 +119,18 @@
         }
       }
     },
-    "0x18a0dcdc2d0":{
+    "0x223f1b6f410":{
       "type_":"anime_gif.SequenceCropNode",
       "icon":null,
       "name":"\u753b\u9762\u88c1\u526a",
       "disabled":false,
       "selected":false,
       "visible":true,
-      "width":1985.0,
-      "height":1430.8,
+      "width":265.0,
+      "height":508.8,
       "pos":[
-        -221.12469205248715,
-        256.671988570258
+        868.8918418948456,
+        1152.685665511182
       ],
       "layout_direction":0,
       "port_deletion_allowed":false,
@@ -150,18 +150,18 @@
         }
       }
     },
-    "0x18a0dcdea90":{
+    "0x223eed402d0":{
       "type_":"anime_gif.GifExportNode",
       "icon":null,
       "name":"GIF \u5408\u6210",
       "disabled":false,
       "selected":false,
       "visible":true,
-      "width":1562.0,
-      "height":1138.9,
+      "width":281.0,
+      "height":456.3,
       "pos":[
-        2924.7225034783787,
-        -964.1418429562473
+        1974.2045503035733,
+        478.33404800731694
       ],
       "layout_direction":0,
       "port_deletion_allowed":false,
@@ -177,18 +177,18 @@
         }
       }
     },
-    "0x18a0dc39050":{
+    "0x223f1b17d50":{
       "type_":"anime_gif.GifOptimizeNode",
       "icon":null,
       "name":"GIF \u4f18\u5316\uff08gifsicle\uff09",
       "disabled":false,
       "selected":false,
       "visible":true,
-      "width":1562.0,
-      "height":1319.5,
+      "width":338.0,
+      "height":636.9,
       "pos":[
-        4635.3295448205545,
-        -985.0863413986269
+        2360.6582032680594,
+        508.8538408599827
       ],
       "layout_direction":0,
       "port_deletion_allowed":false,
@@ -216,7 +216,7 @@
         }
       }
     },
-    "0x18a0dc39310":{
+    "0x223f1b39390":{
       "type_":"anime_gif.SamplingNode",
       "icon":null,
       "name":"\u62bd\u5e27",
@@ -224,10 +224,10 @@
       "selected":false,
       "visible":true,
       "width":265.0,
-      "height":422.8,
+      "height":424.8,
       "pos":[
-        -617.9182032624087,
-        261.78808607853824
+        523.8918418948458,
+        1194.685665511182
       ],
       "layout_direction":0,
       "port_deletion_allowed":false,
@@ -241,18 +241,18 @@
         }
       }
     },
-    "0x18a0dcddf10":{
+    "0x223f4424b50":{
       "type_":"anime_gif.GifExportFfmpegNode",
       "icon":null,
       "name":"GIF \u5408\u6210\uff08FFmpeg\uff09",
       "disabled":false,
       "selected":false,
       "visible":true,
-      "width":1562.0,
-      "height":1279.6000000000001,
+      "width":398.0,
+      "height":597.0,
       "pos":[
-        4617.425069862626,
-        416.25869709693757
+        2360.6582032680594,
+        1169.7538408599826
       ],
       "layout_direction":0,
       "port_deletion_allowed":false,
@@ -278,18 +278,18 @@
         }
       }
     },
-    "0x18a0dc82dd0":{
+    "0x223f4427ed0":{
       "type_":"anime_gif.WebpExportNode",
       "icon":null,
       "name":"WebP \u52a8\u753b\u5bfc\u51fa",
       "disabled":false,
-      "selected":true,
+      "selected":false,
       "visible":true,
-      "width":1562.0,
-      "height":1189.3,
+      "width":281.0,
+      "height":506.70000000000005,
       "pos":[
-        4608.621752263215,
-        1761.9009713193705
+        2360.6582032680594,
+        1790.7538408599826
       ],
       "layout_direction":0,
       "port_deletion_allowed":false,
@@ -309,115 +309,116 @@
         }
       }
     },
-    "0x18a0c816e10":{
+    "0x223f1b5ebd0":{
       "type_":"nodeGraphQt.nodes.BackdropNode",
       "icon":null,
       "name":"\u4e09\u9009\u4e00",
       "disabled":false,
       "selected":false,
       "visible":true,
-      "width":1705.7077925573394,
-      "height":4044.287312717998,
+      "width":915.5278487848841,
+      "height":1844.7478621232954,
       "pos":[
-        4550.121752263215,
-        -1039.0863413986267
+        2330.6582032680594,
+        482.8538408599827
       ],
       "layout_direction":0,
       "port_deletion_allowed":false,
       "subgraph_session":{},
       "custom":{
-        "backdrop_text":""
+        "backdrop_text":"",
+        "title_bar_height":26
       }
     }
   },
   "connections":[
     {
       "out":[
-        "0x18a0dc5a950",
+        "0x223f1ab8750",
         "\u683c\u5f0f\u5316\u6e05\u5355"
       ],
       "in":[
-        "0x18a0dc8c890",
+        "0x223f1b5e010",
         "\u683c\u5f0f\u5316\u6e05\u5355"
       ]
     },
     {
       "in":[
-        "0x18a0dc7ffd0",
+        "0x223eed946d0",
         "\u5e8f\u5217\u56fe\u7247"
       ],
       "out":[
-        "0x18a0dcdc2d0",
+        "0x223f1b6f410",
         "\u5e8f\u5217\u56fe\u7247"
       ]
     },
     {
       "out":[
-        "0x18a0dc7ffd0",
-        "\u5e8f\u5217\u56fe\u7247"
-      ],
-      "in":[
-        "0x18a0dc8cf10",
-        "\u5e8f\u5217\u56fe\u7247"
-      ]
-    },
-    {
-      "out":[
-        "0x18a0dc7ffd0",
+        "0x223eed946d0",
         "\u5e8f\u5217\u56fe\u7247"
       ],
       "in":[
-        "0x18a0dcddf10",
+        "0x223f1b6c490",
         "\u5e8f\u5217\u56fe\u7247"
       ]
     },
     {
       "out":[
-        "0x18a0dc7ffd0",
+        "0x223eed946d0",
         "\u5e8f\u5217\u56fe\u7247"
       ],
       "in":[
-        "0x18a0dc82dd0",
+        "0x223f4424b50",
         "\u5e8f\u5217\u56fe\u7247"
       ]
     },
     {
       "out":[
-        "0x18a0dc8c890",
+        "0x223eed946d0",
         "\u5e8f\u5217\u56fe\u7247"
       ],
       "in":[
-        "0x18a0dc39310",
+        "0x223f4427ed0",
         "\u5e8f\u5217\u56fe\u7247"
       ]
     },
     {
       "out":[
-        "0x18a0dc8cf10",
+        "0x223f1b5e010",
         "\u5e8f\u5217\u56fe\u7247"
       ],
       "in":[
-        "0x18a0dcdea90",
+        "0x223f1b39390",
+        "\u5e8f\u5217\u56fe\u7247"
+      ]
+    },
+    {
+      "out":[
+        "0x223f1b6c490",
+        "\u5e8f\u5217\u56fe\u7247"
+      ],
+      "in":[
+        "0x223eed402d0",
         "\u5e8f\u5217\u56fe\u7247"
       ]
     },
     {
       "in":[
-        "0x18a0dcdc2d0",
+        "0x223f1b6f410",
         "\u5e8f\u5217\u56fe\u7247"
       ],
       "out":[
-        "0x18a0dc39310",
+        "0x223f1b39390",
         "\u5e8f\u5217\u56fe\u7247"
       ]
     },
     {
       "out":[
-        "0x18a0dcdea90",
+        "0x223eed402d0",
         "\u683c\u5f0f\u5316\u6e05\u5355"
       ],
       "in":[
-        "0x18a0dc39050",
+        "0x223f1b17d50",
         "\u683c\u5f0f\u5316\u6e05\u5355"
       ]
     }
