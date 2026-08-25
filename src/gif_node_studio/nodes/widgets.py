@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from loguru import logger
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .definitions import ParamDefinition
@@ -103,6 +104,8 @@ class FilePathWidget(QtWidgets.QWidget):
         if value:
             self.edit.setText(value)
             self.changed.emit(value)
+            # 文件浏览事件：输入节点选择源文件/目录（排障可回溯用户数据来源）。
+            logger.info("文件浏览（{}）→ {}", parameter.label, value)
 
 
 

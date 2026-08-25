@@ -1,20 +1,23 @@
 from __future__ import annotations
 
 import asyncio
+import platform
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from loguru import logger
 
 from PySide6.QtWidgets import QApplication, QMessageBox
 from PySide6 import QtAsyncio, QtGui, QtCore
-from .core.paths import APP_NAME, ORG_NAME
+from .core.paths import APP_NAME, ORG_NAME, user_data_dir
 from .core.logging_setup import (
     install_exception_hooks,
     install_hang_diagnostics,
     setup_logging,
 )
+from .version_info import __version__ as APP_VERSION
 
 
 # 生产启动引导的退出码：0 = 正常；运行时不可用/加载失败 = 1。QtAsyncio.run
@@ -58,6 +61,16 @@ def main(argv: list[str] | None = None) -> int:
     # 卡死诊断（日志先行后安装）：进程挂起 30s 后自动把全部线程的
     # Python 栈转储到 logs/faulthandler.log，用于定位节点运行莫名卡死。
     install_hang_diagnostics()
+    # 生命周期事件：启动（版本/平台/数据目录，排障第一手信息）。
+    logger.info(
+        "应用启动：版本 {} | Python {} | {} | 数据目录 {} | 模式 {}",
+        APP_VERSION,
+        platform.python_version(),
+        platform.platform(),
+        user_data_dir(),
+        "自检" if selftest else "生产",
+    )
+    _t0 = time.monotonic()
     app = QApplication(argv)
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(ORG_NAME)
@@ -88,6 +101,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         window.show()
         window.worker.shutdown()
+        logger.info("自检完成：SMOKE_OK（{:.1f}s）", time.monotonic() - _t0)
         print("SMOKE_OK: initialization complete", flush=True)
         return 0
 
@@ -152,6 +166,12 @@ def main(argv: list[str] | None = None) -> int:
     # （quitOnLastWindowClosed）才退出；启动失败由 _startup_error 显式
     # QApplication.quit() 停止循环，退出码经 _startup_exit_code 传回。
     QtAsyncio.run(_bootstrap())
+    # 生命周期事件：退出（退出码 + 运行时长；覆盖正常关窗与启动失败两条路径）。
+    logger.info(
+        "应用退出：退出码 {}，运行时长 {:.1f}s",
+        _startup_exit_code,
+        time.monotonic() - _t0,
+    )
     return _startup_exit_code
 
 
