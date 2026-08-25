@@ -22,6 +22,7 @@ from .definitions import (
     PortType,
     VideoFileParam,
 )
+from .icon_resource import category_icon
 from .node_base import StudioNode
 from .parameter_panel import ParameterPanel
 
@@ -55,6 +56,7 @@ class VideoInputNode(InputNode):
         super().__init__(
             definition=NodeDefinition(
                 "video_input", self.NODE_NAME, NodeCategory.INPUT,
+                icon=category_icon(NodeCategory.INPUT),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(VideoFileParam("path", "视频文件", default=""),),
             ),
@@ -72,6 +74,7 @@ class ImageSequenceInputNode(InputNode):
         super().__init__(
             definition=NodeDefinition(
                 "image_sequence_input", self.NODE_NAME, NodeCategory.INPUT,
+                icon=category_icon(NodeCategory.INPUT),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(ImageFileParam("path", "序列首图", default=""),),
             ),
@@ -98,6 +101,7 @@ class GifInputNode(InputNode):
         super().__init__(
             definition=NodeDefinition(
                 "gif_input", self.NODE_NAME, NodeCategory.INPUT,
+                icon=category_icon(NodeCategory.INPUT),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(GifFileParam("path", "GIF 文件", default=""),),
             ),
@@ -120,6 +124,7 @@ class BlankSequenceNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "blank_sequence", self.NODE_NAME, NodeCategory.INPUT,
+                icon=category_icon(NodeCategory.INPUT),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
                     # 注意：参数名不能叫 width/height——NodeGraphQt 模型保留
@@ -163,6 +168,7 @@ class GradientSequenceNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "gradient_sequence", self.NODE_NAME, NodeCategory.INPUT,
+                icon=category_icon(NodeCategory.INPUT),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
                     # 同「空白序列」：参数名不能叫 width/height（NodeGraphQt 模型保留）。

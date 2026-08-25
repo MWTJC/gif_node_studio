@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from typing import Any
-
 from PIL import Image
 
 from ..core.domain import AnalysisResult, CropSpec, MediaKind, MediaManifest, SequenceArtifact
@@ -16,6 +15,7 @@ from .definitions import (
     PortDefinition,
     PortType,
 )
+from .icon_resource import category_icon
 from .node_base import StudioNode
 from .parameter_panel import ParameterPanel
 
@@ -28,6 +28,7 @@ class PaletteViewNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "palette_view", self.NODE_NAME, NodeCategory.ANALYSIS,
+                icon=category_icon(NodeCategory.ANALYSIS, "msc.symbol-color"),
                 inputs=(
                     PortDefinition("格式化清单", PortType.MANIFEST),
                     PortDefinition("序列图片", PortType.SEQUENCE),
@@ -63,6 +64,7 @@ class ResolutionViewNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "res1to1_view", self.NODE_NAME, NodeCategory.ANALYSIS,
+                icon=category_icon(NodeCategory.ANALYSIS),
                 inputs=(
                     PortDefinition("格式化清单", PortType.MANIFEST),
                     PortDefinition("序列图片", PortType.SEQUENCE),
@@ -126,6 +128,7 @@ class GifAnalysisNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "gif_analysis_view", self.NODE_NAME, NodeCategory.ANALYSIS,
+                icon=category_icon(NodeCategory.ANALYSIS),
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
                     ChoiceParam("view_mode", "解码方式", default="存储帧", choices=("存储帧", "合成帧")),
@@ -165,6 +168,7 @@ class IcoAnalysisNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "ico_analysis_view", self.NODE_NAME, NodeCategory.ANALYSIS,
+                icon=category_icon(NodeCategory.ANALYSIS),
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
                     BoolParam("transparent_bg", "透明背景", default=True),

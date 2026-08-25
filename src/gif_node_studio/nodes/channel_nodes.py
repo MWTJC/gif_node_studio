@@ -10,6 +10,7 @@ from .definitions import (
     PortDefinition,
     PortType,
 )
+from .icon_resource import category_icon
 from .parameter_panel import ParameterPanel
 from .sequence_nodes import SequenceNode
 
@@ -22,6 +23,7 @@ class ChannelSplitNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "channel_split", self.NODE_NAME, NodeCategory.CHANNEL,
+                icon=category_icon(NodeCategory.CHANNEL),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(
                     PortDefinition("R", PortType.SEQUENCE, show_name=True),
@@ -60,6 +62,7 @@ class ChannelMergeNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "channel_merge", self.NODE_NAME, NodeCategory.CHANNEL,
+                icon=category_icon(NodeCategory.CHANNEL),
                 inputs=(
                     PortDefinition("R", PortType.SEQUENCE, show_name=True),
                     PortDefinition("G", PortType.SEQUENCE, show_name=True),
@@ -99,6 +102,7 @@ class AlphaSplitNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "alpha_split", self.NODE_NAME, NodeCategory.CHANNEL,
+                icon=category_icon(NodeCategory.CHANNEL),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("透明度通道", PortType.SEQUENCE),),
                 panel=PanelSpec(scrub_frames=True),
@@ -126,6 +130,7 @@ class AlphaMergeNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "alpha_merge", self.NODE_NAME, NodeCategory.CHANNEL,
+                icon=category_icon(NodeCategory.CHANNEL),
                 inputs=(
                     PortDefinition("RGB序列", PortType.SEQUENCE, show_name=True),
                     PortDefinition("透明度通道", PortType.SEQUENCE, show_name=True),

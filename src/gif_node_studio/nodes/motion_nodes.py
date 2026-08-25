@@ -16,6 +16,7 @@ from .definitions import (
     PortDefinition,
     PortType,
 )
+from .icon_resource import category_icon
 from .parameter_panel import ParameterPanel
 from .sequence_nodes import SequenceNode
 
@@ -28,6 +29,7 @@ class PanScrollNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "pan_scroll", self.NODE_NAME, NodeCategory.MOTION,
+                icon=category_icon(NodeCategory.MOTION),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(

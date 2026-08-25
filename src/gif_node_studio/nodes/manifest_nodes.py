@@ -17,6 +17,7 @@ from .definitions import (
     PortDefinition,
     PortType,
 )
+from .icon_resource import category_icon
 from .node_base import StudioNode
 from .parameter_panel import ParameterPanel
 
@@ -37,6 +38,7 @@ class TimeTrimNode(ManifestNode):
         super().__init__(
             definition=NodeDefinition(
                 "time_trim", self.NODE_NAME, NodeCategory.PREFORMAT,
+                icon=category_icon(NodeCategory.PREFORMAT),
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
@@ -87,6 +89,7 @@ class FrameTrimNode(ManifestNode):
         super().__init__(
             definition=NodeDefinition(
                 "frame_trim", self.NODE_NAME, NodeCategory.PREFORMAT,
+                icon=category_icon(NodeCategory.PREFORMAT),
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
@@ -140,6 +143,7 @@ class FormatNode(ManifestNode):
         super().__init__(
             definition=NodeDefinition(
                 "format", self.NODE_NAME, NodeCategory.FORMAT,
+                icon=category_icon(NodeCategory.FORMAT),
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(IntParam("scale_percent", "解码分辨率 %", default=100, minimum=1, maximum=100),),

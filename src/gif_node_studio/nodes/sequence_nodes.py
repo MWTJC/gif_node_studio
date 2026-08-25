@@ -16,6 +16,7 @@ from .definitions import (
     PortType,
     RazorCutParam,
 )
+from .icon_resource import category_icon
 from .node_base import StudioNode
 from .parameter_panel import ParameterPanel
 from .razor_strip import make_razor_panel
@@ -37,6 +38,7 @@ class PingPongNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "ping_pong", self.NODE_NAME, NodeCategory.SEQUENCE,
+                icon=category_icon(NodeCategory.SEQUENCE),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 panel=PanelSpec(scrub_frames=True),
@@ -68,6 +70,7 @@ class SequenceAddNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "sequence_add", self.NODE_NAME, NodeCategory.SEQUENCE,
+                icon=category_icon(NodeCategory.SEQUENCE),
                 inputs=(
                     PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
                     PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
@@ -120,6 +123,7 @@ class SequenceOverlayNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "sequence_overlay", self.NODE_NAME, NodeCategory.SEQUENCE,
+                icon=category_icon(NodeCategory.SEQUENCE),
                 inputs=(
                     PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
                     PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
@@ -167,6 +171,7 @@ class SequenceTrimNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "sequence_trim", self.NODE_NAME, NodeCategory.SEQUENCE,
+                icon=category_icon(NodeCategory.SEQUENCE),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -209,6 +214,7 @@ class SequenceRazorNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "sequence_razor", self.NODE_NAME, NodeCategory.SEQUENCE,
+                icon=category_icon(NodeCategory.SEQUENCE),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(
                     PortDefinition("段A", PortType.SEQUENCE, show_name=True),
@@ -258,6 +264,7 @@ class ResolutionAlignNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "resolution_align", self.NODE_NAME, NodeCategory.SEQUENCE,
+                icon=category_icon(NodeCategory.SEQUENCE),
                 inputs=(
                     PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
                     PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
@@ -309,6 +316,7 @@ class LengthAlignNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "length_align", self.NODE_NAME, NodeCategory.SEQUENCE,
+                icon=category_icon(NodeCategory.SEQUENCE),
                 inputs=(
                     PortDefinition("序列B", PortType.SEQUENCE, show_name=True),
                     PortDefinition("序列A", PortType.SEQUENCE, show_name=True),
@@ -354,6 +362,7 @@ class SamplingNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "sampling", self.NODE_NAME, NodeCategory.SEQUENCE,
+                icon=category_icon(NodeCategory.SEQUENCE),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -397,6 +406,7 @@ class StaticHoldNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "static_hold", self.NODE_NAME, NodeCategory.SEQUENCE,
+                icon=category_icon(NodeCategory.SEQUENCE),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -450,6 +460,7 @@ class FrameFreezeNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "frame_freeze", self.NODE_NAME, NodeCategory.SEQUENCE,
+                icon=category_icon(NodeCategory.SEQUENCE),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(

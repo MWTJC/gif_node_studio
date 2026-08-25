@@ -1,9 +1,13 @@
-"""节点/参数/端口定义：与 Qt 无关的纯声明层。
+"""节点/参数/端口定义：纯声明层（Qt 对象仅作持有，不直接绘制）。
 
 - PortType / NodeCategory / PortDefinition —— 端口与分类枚举；
 - ParamDefinition 及全部参数子类 —— 节点参数声明（isinstance 分派面板控件）；
-- NodeDefinition —— 节点完整定义（kind/title/category/端口/参数），
+- NodeDefinition —— 节点完整定义（kind/title/category/icon/端口/参数），
   并在构造期做 enabled_when 互斥规则一致性校验。
+
+``NodeDefinition.icon`` 持有一个 Qt ``QIcon``（qtawesome 叠加图标，构建见
+``icon_resource.category_icon``）——图标从节点的单一定义出发，节点标题栏
+（``StudioNodeItem``）与节点库（``LibraryButton``）都只读它（ADR-0142）。
 """
 
 from __future__ import annotations
@@ -12,6 +16,8 @@ from copy import deepcopy
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, ClassVar
+
+from PySide6.QtGui import QIcon
 
 from ..core.options import ChoiceGroup
 
@@ -23,16 +29,44 @@ class PortType(str, Enum):
 
 
 class NodeCategory(str, Enum):
-    INPUT = "输入"
-    PREFORMAT = "预格式化"
-    FORMAT = "格式化"
-    SEQUENCE = "序列处理"
-    PROCESS = "一般处理"
-    MOTION = "动效处理"
-    CHANNEL = "通道处理"
-    OUTPUT = "输出"
-    ANALYSIS = "分析"
-    BACKDROP = "背景"
+    """节点分类：值=分类显示名；成员自带分类主色与叠加图标 options（唯一颜色源头）。
+
+    每类携带：
+    - ``color`` —— 分类主色（Material 400 系，深色节点图上可辨）。标题栏分类
+      色条与图标底板同源：``icon_resource.category_color`` 只读这里，不再维护
+      平行色表（ADR-0142 替代 ADR-0141 的 CATEGORY_COLORS）。
+    - ``icon_options`` —— 叠加图标 ``qta.icon`` 的**整个 options 参数**（底板色
+      + 白形样式），统一维护类型颜色方案；节点定义处只写
+      ``category_icon(category, glyph)``（见 icon_resource），上层图样
+      （scale_factor/offset/配色）改这里即可全局生效。
+    """
+
+    INPUT = ("输入", "#66BB6A")
+    PREFORMAT = ("预格式化", "#26C6DA")
+    FORMAT = ("格式化", "#4DB6AC")
+    SEQUENCE = ("序列处理", "#AB47BC")
+    PROCESS = ("一般处理", "#42A5F5")
+    MOTION = ("动效处理", "#FFA726")
+    CHANNEL = ("通道处理", "#EC407A")
+    OUTPUT = ("输出", "#EF5350")
+    ANALYSIS = ("分析", "#FFCA28")
+    BACKDROP = ("背景", "#90A4AE")
+
+    color: str
+    icon_options: tuple[dict, ...]
+
+    def __new__(cls, value: str, color: str) -> "NodeCategory":
+        obj = str.__new__(cls, value)
+        obj._value_ = value
+        obj.color = color
+        # 叠加图标 options：底层=分类主色实心方块，上层=白形缩小居中。
+        # （ADR-0141 自绘 SVG 底板=主色压暗 12% 圆角矩形；qtawesome 无圆角可叠，
+        #  改用实心方块，色值不再压暗——分类主色即底板色，见 ADR-0142。）
+        obj.icon_options = (
+            {"color": color},
+            {"color": "white", "scale_factor": 0.62},
+        )
+        return obj
 
 
 @dataclass(frozen=True)
@@ -290,6 +324,7 @@ class NodeDefinition:
     kind: str
     title: str
     category: NodeCategory
+    icon: QIcon
     inputs: tuple[PortDefinition, ...] = ()
     outputs: tuple[PortDefinition, ...] = ()
     params: tuple[ParamDefinition, ...] = ()

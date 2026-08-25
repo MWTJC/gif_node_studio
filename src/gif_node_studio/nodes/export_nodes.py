@@ -32,6 +32,7 @@ from .definitions import (
     PortDefinition,
     PortType,
 )
+from .icon_resource import category_icon
 from .node_base import StudioNode
 from .parameter_panel import ParameterPanel
 from .sequence_nodes import SequenceNode
@@ -55,6 +56,7 @@ class IconComposeNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "ico_compose", self.NODE_NAME, NodeCategory.OUTPUT,
+                icon=category_icon(NodeCategory.OUTPUT),
                 inputs=tuple(
                     PortDefinition(f"{res}", PortType.SEQUENCE, show_name=True)
                     for res in [256, 128, 64, 48, 32, 24, 16]
@@ -120,6 +122,7 @@ class GifExportNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "gif_export", self.NODE_NAME, NodeCategory.OUTPUT,
+                icon=category_icon(NodeCategory.OUTPUT),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(
                     PortDefinition("序列图片", PortType.SEQUENCE),
@@ -198,6 +201,7 @@ class GifExportFfmpegNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "gif_export_ffmpeg", self.NODE_NAME, NodeCategory.OUTPUT,
+                icon=category_icon(NodeCategory.OUTPUT),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(
                     PortDefinition("序列图片", PortType.SEQUENCE),
@@ -294,6 +298,7 @@ class GifOptimizeNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "gif_optimize", self.NODE_NAME, NodeCategory.OUTPUT,
+                icon=category_icon(NodeCategory.OUTPUT),
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
@@ -393,6 +398,7 @@ class PngExportNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "png_export", self.NODE_NAME, NodeCategory.OUTPUT,
+                icon=category_icon(NodeCategory.OUTPUT),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 panel=PanelSpec(export_enabled=True),
             ),
@@ -432,6 +438,7 @@ class WebpExportNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "webp_export", self.NODE_NAME, NodeCategory.OUTPUT,
+                icon=category_icon(NodeCategory.OUTPUT),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -510,6 +517,7 @@ class ApngExportNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "apng_export", self.NODE_NAME, NodeCategory.OUTPUT,
+                icon=category_icon(NodeCategory.OUTPUT),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(

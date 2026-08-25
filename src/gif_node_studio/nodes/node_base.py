@@ -16,7 +16,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from ..media.backend import MediaBackend
 from ..media.media_info import default_describe_output
 from .definitions import NodeDefinition, PortType
-from .icon_resource import category_color, node_icon_path
+from .icon_resource import category_color
 from .parameter_panel import ParameterPanel
 
 class EmbeddedPanelWidget(NodeBaseWidget):
@@ -261,11 +261,13 @@ class StudioNode(BaseNode, ABC):
         self.set_status("dirty")
         # 标题栏：分类色条颜色 + 分类图标。
         # 库的 icon 属性在场景重加节点（post_init/draw_node）时会被重置为默认
-        # 图标，故不依赖它；图标 pixmap 由本构造期写入 _node_icon，待节点加入
+        # 图标，故不依赖它；图标 QIcon 来自节点单一定义（definition.icon，
+        # ADR-0142），本构造期预渲染 2x pixmap 写入 _node_icon，待节点加入
         # 场景时由 StudioNodeItem.post_init 设到内置 _icon_item（子项）渲染。
-        _icon = node_icon_path(self.KIND)
         self.view._category_color = category_color(self.definition.category)
-        self.view._node_icon = QtGui.QPixmap(str(_icon)) if _icon.exists() else QtGui.QPixmap()
+        self.view._node_icon = self.definition.icon.pixmap(
+            QtCore.QSize(self.view.ICON_W * 2, self.view.ICON_W * 2)
+        )
 
     @property
     def KIND(self) -> str:

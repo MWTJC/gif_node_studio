@@ -13,9 +13,10 @@ NodeGraphQt 内建背景框的标题只能弹窗重命名：``BackdropNodeItem.m
 - ``EditableBackdropNode``：项目版背景框节点，视图即上述图形项。其 ``type_``
   （= ``__identifier__.__name__``）指回内建的 ``nodeGraphQt.nodes.BackdropNode``，
   注册进工厂时替换内建注册——旧存档按 ``type_`` 反序列化时同样获得就地重命名能力。
-- ``BACKDROP_DEFINITION`` / ``BACKDROP_HELP``：背景框的定义与说明，供上层
+- ``backdrop_definition()`` / ``BACKDROP_HELP``：背景框的定义与说明，供上层
   （节点库按钮悬停显示、create_backdrop 用标题作节点名）导入使用——背景框的
-  全部定义收归本模块，不再散落在 ui.py。
+  全部定义收归本模块，不再散落在 ui.py。定义**惰性构造**（图标需 QApplication，
+  见模块内注释，不能在导入期构建）。
 
 绘制说明：库的 ``paint()`` 用 ``painter.drawText`` 直接绘制标题，标题文本项与它
 无法共存（否则双重渲染）；因此本项目版重写 ``paint()`` 为库实现的副本、去掉标题
@@ -32,20 +33,42 @@ from NodeGraphQt.qgraphics.node_text_item import NodeTextItem
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .definitions import NodeCategory, NodeDefinition
+from .icon_resource import category_icon
 
 # 背景框定义与说明：由「节点库按钮」与 create_backdrop 共享（按钮悬停显示说明、
-# 创建时用其标题作节点名），故作为本模块的公共常量；节点类型字符串在
+# 创建时用其标题作节点名），故作为本模块的公共 API；节点类型字符串在
 # create_backdrop 内由 EditableBackdropNode.type_ 派生，不在这里维护。
-BACKDROP_DEFINITION = NodeDefinition(
-    kind="backdrop",
-    title="背景框",
-    category=NodeCategory.BACKDROP,
-)
+#
+# 背景框定义**不在模块导入期构造**（backdrop_definition 惰性构建）：其图标是
+# qtawesome 叠加图标（category_icon → qta.icon），而 qtawesome 在无 QApplication
+# 时字体/字形表加载失败且单例永久污染（charmap 为空，之后任何 icon 调用都抛
+# “Invalid font prefix”）。节点库/创建路径都在 QApplication 建立后运行，故由
+# 调用方在运行期取定义（首次调用构造并缓存）。
 BACKDROP_HELP = (
     "在画布上放置一个可缩放、可命名的背景框（分组框），用于把若干节点框在一起便于阅读。"
     "创建时若已有节点处于选中状态，背景框尺寸自动覆盖选中节点范围；"
     "双击背景框标题栏可就地重命名标题；右下角拖拽手柄可调整大小，双击该手柄自动贴合内部节点。"
 )
+
+_backdrop_definition: "NodeDefinition | None" = None
+
+
+def backdrop_definition() -> "NodeDefinition":
+    """背景框定义（惰性构造+缓存）：图标构建需要 QApplication，首次调用时创建。
+
+    ``NodeDefinition`` 的 ``icon`` 是必填字段且必须是非空 QIcon（ADR-0142），
+    但 ``qta.icon`` 不能在模块导入期调用——见本模块头注释。调用方保证在
+    QApplication 建立后调用（MainWindow 构造/创建背景框时）。
+    """
+    global _backdrop_definition
+    if _backdrop_definition is None:
+        _backdrop_definition = NodeDefinition(
+            kind="backdrop",
+            title="背景框",
+            category=NodeCategory.BACKDROP,
+            icon=category_icon(NodeCategory.BACKDROP),
+        )
+    return _backdrop_definition
 
 # 标题栏高度：与库 paint() 里 top_rect 的高度一致（26.0）。
 _TITLE_BAR_HEIGHT = 26.0

@@ -23,6 +23,7 @@ from .definitions import (
     PortDefinition,
     PortType,
 )
+from .icon_resource import category_icon
 from .parameter_panel import ParameterPanel
 from .sequence_nodes import SequenceNode
 
@@ -44,6 +45,7 @@ class BrightnessNode(ColorAdjustmentNode):
         super().__init__(
             definition=NodeDefinition(
                 "brightness", self.NODE_NAME, NodeCategory.PROCESS,
+                icon=category_icon(NodeCategory.PROCESS),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(FloatParam("amount", "亮度", default=0.0, minimum=-100, maximum=100),),
@@ -62,6 +64,7 @@ class SaturationNode(ColorAdjustmentNode):
         super().__init__(
             definition=NodeDefinition(
                 "saturation", self.NODE_NAME, NodeCategory.PROCESS,
+                icon=category_icon(NodeCategory.PROCESS),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(FloatParam("amount", "饱和度", default=0.0, minimum=-100, maximum=200),),
@@ -80,6 +83,7 @@ class HueNode(ColorAdjustmentNode):
         super().__init__(
             definition=NodeDefinition(
                 "hue", self.NODE_NAME, NodeCategory.PROCESS,
+                icon=category_icon(NodeCategory.PROCESS),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(FloatParam("amount", "色相", default=0.0, minimum=-180, maximum=180),),
@@ -97,6 +101,7 @@ class ColorBalanceNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "color_balance", self.NODE_NAME, NodeCategory.PROCESS,
+                icon=category_icon(NodeCategory.PROCESS),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -136,6 +141,7 @@ class BinarizeNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "binarize", self.NODE_NAME, NodeCategory.PROCESS,
+                icon=category_icon(NodeCategory.PROCESS),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(IntParam("threshold", "阈值", default=128, minimum=0, maximum=255),),
@@ -162,6 +168,7 @@ class GrayscaleNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "grayscale", self.NODE_NAME, NodeCategory.PROCESS,
+                icon=category_icon(NodeCategory.PROCESS),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 panel=PanelSpec(scrub_frames=True),
@@ -183,6 +190,7 @@ class ContrastNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "contrast", self.NODE_NAME, NodeCategory.PROCESS,
+                icon=category_icon(NodeCategory.PROCESS),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(FloatParam("amount", "对比度", default=0.0, minimum=-100, maximum=100),),
@@ -205,6 +213,7 @@ class InvertNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "invert", self.NODE_NAME, NodeCategory.PROCESS,
+                icon=category_icon(NodeCategory.PROCESS),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 panel=PanelSpec(scrub_frames=True),
@@ -232,6 +241,7 @@ class SuperKeyNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "super_key", self.NODE_NAME, NodeCategory.PROCESS,
+                icon=category_icon(NodeCategory.PROCESS),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -281,6 +291,7 @@ class RotateNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "rotate", self.NODE_NAME, NodeCategory.PROCESS,
+                icon=category_icon(NodeCategory.PROCESS),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -393,6 +404,7 @@ class AspectRatioNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "aspect_squeeze", self.NODE_NAME, NodeCategory.PROCESS,
+                icon=category_icon(NodeCategory.PROCESS),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(FloatParam("factor", "挤压程度", default=1.0, minimum=0.2, maximum=5.0),),
@@ -431,6 +443,7 @@ class SequenceCropNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "sequence_crop", self.NODE_NAME, NodeCategory.PROCESS,
+                icon=category_icon(NodeCategory.PROCESS),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -478,6 +491,7 @@ class DitherNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "dither", self.NODE_NAME, NodeCategory.PROCESS,
+                icon=category_icon(NodeCategory.PROCESS),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -542,6 +556,7 @@ class ColorQuantizeNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "color_quantize", self.NODE_NAME, NodeCategory.PROCESS,
+                icon=category_icon(NodeCategory.PROCESS),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
