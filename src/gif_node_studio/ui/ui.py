@@ -34,7 +34,7 @@ from ..core.logging_setup import add_faulthandler_observer, heartbeat, logs_dir,
 from ..core.paths import node_presets_dir
 from ..media.backend import MediaBackend
 from ..media.media_info import describe_output, format_bytes
-from ..nodes.backdrop import BACKDROP_DEFINITION, BACKDROP_HELP, EditableBackdropNode
+from ..nodes.backdrop import BACKDROP_HELP, EditableBackdropNode, backdrop_definition
 from ..nodes.definitions import NodeCategory, PortType
 from ..nodes.node_base import StudioNode
 from ..nodes.registry import NODE_CLASSES, node_class_by_kind, node_definitions, node_help_by_kind
@@ -491,6 +491,8 @@ class MainWindow(QtWidgets.QMainWindow):
         layout = QtWidgets.QVBoxLayout(container)
         for category in NodeCategory:
             box = QtWidgets.QGroupBox(category.value)
+            # 列表式：每分类一组单列 QVBoxLayout（整行「左图标+右标题」按钮，
+            # 曾改为 2 列方形网格但使用效率不高，已按 git 历史改回列表式）。
             group = QtWidgets.QVBoxLayout(box)
             self.node_category_groups[category] = box
             # pump（ADR-0131）：node_definitions 首次调用 = 46 个节点控件
@@ -505,7 +507,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if category is NodeCategory.BACKDROP:
                 # 背景框不是 StudioNode（不在 NODE_CLASSES 注册表/执行链中）：
                 # 单独添加按钮，点击走 create_backdrop。
-                button = LibraryButton(BACKDROP_DEFINITION, BACKDROP_HELP)
+                button = LibraryButton(backdrop_definition(), BACKDROP_HELP)
                 button.hover_entered.connect(self._on_library_hover)
                 button.hover_left.connect(self._on_library_leave)
                 button.clicked.connect(lambda _checked=False: self.create_backdrop())
@@ -861,7 +863,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage("节点运行中，暂不能创建背景框")
             return
         selected = [n for n in self.graph.selected_nodes() if not isinstance(n, BackdropNode)]
-        node = self.graph.create_node(EditableBackdropNode.type_, name=BACKDROP_DEFINITION.title)
+        node = self.graph.create_node(EditableBackdropNode.type_, name=backdrop_definition().title)
         if selected:
             # 覆盖选中节点的范围（BackdropNodeItem.calc_backdrop_size：节点外扩 40px）。
             size = node.view.calc_backdrop_size([n.view for n in selected])
@@ -1799,10 +1801,12 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         preview = self.preview_export_path(node)
         if node.dirty or not preview.exists():
+            logger.info("导出跳过（GIF，节点 {}）：缓存未生成", node.definition.title)
             QtWidgets.QMessageBox.information(self, "尚未生成缓存", "请先运行节点生成缓存 GIF，再点击导出。")
             return
         shutil.copy2(preview, path)
         self.statusBar().showMessage(f"已导出：{path}")
+        logger.info("导出 GIF：{}（节点 {}）", path, node.definition.title)
 
 
     def export_node(self, node):
@@ -1832,10 +1836,12 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         preview = self.preview_export_path(node)
         if node.dirty or not preview.exists():
+            logger.info("导出跳过（{}，节点 {}）：缓存未生成", title, node.definition.title)
             QtWidgets.QMessageBox.information(self, "尚未生成缓存", "请先运行节点生成缓存文件，再点击导出。")
             return
         shutil.copy2(preview, path)
         self.statusBar().showMessage(f"已导出：{path}")
+        logger.info("导出成功（{}，节点 {}）：{}", title, node.definition.title, path)
 
 
     def export_webp(self, node):
@@ -1864,10 +1870,12 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         preview = self.preview_export_path(node)
         if node.dirty or not preview.exists():
+            logger.info("导出跳过（ICO，节点 {}）：缓存未生成", node.definition.title)
             QtWidgets.QMessageBox.information(self, "尚未生成缓存", "请先运行节点生成缓存 ICO，再点击导出。")
             return
         shutil.copy2(preview, path)
         self.statusBar().showMessage(f"已导出：{path}")
+        logger.info("导出 ICO：{}（节点 {}）", path, node.definition.title)
 
 
     def export_png(self, node):
@@ -1891,6 +1899,7 @@ class MainWindow(QtWidgets.QMainWindow):
         cache_dir = self.backend.for_node(node.id).workspace / type(node).CACHE_FILENAME
         frames = sorted(cache_dir.glob("*.png")) if cache_dir.is_dir() else []
         if node.dirty or not frames:
+            logger.info("导出跳过（PNG 序列，节点 {}）：缓存未生成", node.definition.title)
             QtWidgets.QMessageBox.information(self, "尚未生成缓存", "请先运行节点生成 PNG 序列缓存，再点击导出。")
             return
         out_dir = target.parent
@@ -1901,6 +1910,7 @@ class MainWindow(QtWidgets.QMainWindow):
             shutil.copy2(source, dest)
             written.append(dest)
         self.statusBar().showMessage(f"已导出 {len(written)} 个 PNG：{out_dir}")
+        logger.info("导出 PNG 序列：{} 个文件 → {}", len(written), out_dir)
 
     # ===== 区段 6：预设存取/缓存清理（原 MainWindowSessionMixin） =====
 
@@ -1974,6 +1984,7 @@ class MainWindow(QtWidgets.QMainWindow):
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
         self._show_load_report(report, f"已导入 {imported} 个节点")
+        logger.info("导入方案：{}（新增 {} 个节点）", path, imported)
 
     def open_presets_folder(self, *_args):
         """打开（必要时创建）node_presets 预设文件夹（资源管理器）。
@@ -2028,6 +2039,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._session_path = None
         self._clean_undo_pos = None
         self.statusBar().showMessage("方案已清空")
+        logger.info("清空方案（移除 {} 个节点）", len(nodes))
 
 
     def save_preset(self, *_args) -> bool:
@@ -2069,6 +2081,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # 已保存 = 用户完成数据保全，隐藏不稳定警告。
         self._unstable_warning.hide()
         self.statusBar().showMessage(f"已保存：{path}")
+        logger.info("保存方案：{}", path)
 
 
     def load_preset(self, *_args):
@@ -2135,6 +2148,7 @@ class MainWindow(QtWidgets.QMainWindow):
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
         self._show_load_report(report, f"已读取：{path}")
+        logger.info("读取方案：{}（{} 个节点）", path, bound)
 
 
     def _read_session_compat(self, path: str) -> tuple[dict | None, SessionLoadReport | None]:

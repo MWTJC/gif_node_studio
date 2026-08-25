@@ -19,6 +19,19 @@ from .definitions import NodeDefinition, PortType
 from .icon_resource import category_color
 from .parameter_panel import ParameterPanel
 
+# ---------------------------------------------------------------------------
+# 标题栏外观开关（开发对比用，节点创建时读取，改动后重启生效）
+# ---------------------------------------------------------------------------
+# 分类色条（节点左缘强调竖条）总开关：False = 完全隐藏竖条效果，标题/图标
+# 的左偏移随之紧凑（_TITLE_LEFT 与 _align_icon_horizontal 同源判断）。
+CATEGORY_COLOR_BAR_ENABLED = True
+
+# 节点体圆角半径 / 内边距：与 NodeGraphQt ``NodeItem._paint_horizontal`` 的
+# ``radius=4.0`` / ``margin=1.0`` 保持一致——色条路径按同一圆角裁剪，
+# 保证「竖条圆角 = 节点体圆角」。
+_NODE_RADIUS = 4.0
+_NODE_MARGIN = 1.5
+
 class EmbeddedPanelWidget(NodeBaseWidget):
     def __init__(self, panel: ParameterPanel, parent=None):
         super().__init__(parent, name="node_parameters", label="")
@@ -68,42 +81,98 @@ class StudioNodeItem(NodeItem):
     """
 
     # 标题栏：分类色条 + 图标 + 标题的几何常量（图标从色条右侧开始，标题再右移让位）。
-    COLOR_BAR_W = 3
-    ICON_PAD = 5          # 色条与图标间距
-    ICON_W = 18           # 图标尺寸（与 NodeEnum.ICON_SIZE 一致）
-    TEXT_GAP = 6          # 图标与标题间距
-    _TITLE_LEFT = COLOR_BAR_W + ICON_PAD + ICON_W + TEXT_GAP  # 标题左偏移
+    # TITLE_SCALE：标题栏整体尺寸倍率（图标 + 字体 + 间距统一缩放，用户反馈
+    # 原尺寸偏小；1.0 = 原尺寸 18px 图标）。节点创建时读取，改动后重启生效。
+    TITLE_SCALE = 1.2
+    COLOR_BAR_W = 5
+    ICON_PAD = round(5 * TITLE_SCALE)    # 色条与图标间距
+    ICON_W = round(34 * TITLE_SCALE)     # 图标尺寸（与 NodeEnum.ICON_SIZE 同源，按倍率缩放）
+    TEXT_GAP = round(6 * TITLE_SCALE)    # 图标与标题间距
+    # 标题左偏移：色条关闭时省去色条占位（与 _align_icon_horizontal 同源判断）。
+    _TITLE_LEFT = (COLOR_BAR_W + ICON_PAD if CATEGORY_COLOR_BAR_ENABLED else ICON_PAD) + ICON_W + TEXT_GAP
 
     def post_init(self, viewer=None, pos=None):
         """库在节点加入场景时会把内置图标重置为默认（实测 _properties['icon']
         被清空）；且在本库版本里 ``paint()`` 中 ``super()`` 之后的绘制不生效。
         故分类图标与色条都改为**子项**（与端口/标题同机制，可靠渲染）：
         - 图标：把分类图标 pixmap 设到内置 ``_icon_item``（子项）；
-        - 色条：新增一个 3px 子矩形（分类主色），紧随节点体左缘。
+        - 色条：``_sync_color_bar`` 创建 QGraphicsPathItem（分类主色），路径
+          = 节点体圆角矩形 ∩ 左缘竖条（圆角跟随节点体）。
+
+        标题字体按 ``TITLE_SCALE`` 在布局计算前缩放：尺寸/对齐（
+        ``_calc_size_horizontal`` / ``_align_icon_horizontal`` /
+        ``_align_label_horizontal``）都基于缩放后的实际尺寸。
         """
-        super().post_init(viewer, pos)
         _icon = getattr(self, "_node_icon", None)
         if _icon is not None and not _icon.isNull():
             self._icon_item.setPixmap(
                 _icon.scaledToHeight(self.ICON_W, QtCore.Qt.SmoothTransformation)
             )
-        _color = getattr(self, "_category_color", None)
-        if _color is not None and not hasattr(self, "_color_bar_item"):
-            bar = QtWidgets.QGraphicsRectItem(
-                QtCore.QRectF(0.0, 0.0, self.COLOR_BAR_W,
-                              self.boundingRect().height()),
-                self,
-            )
-            bar.setBrush(QtGui.QBrush(QtGui.QColor(*_color)))
+        font = self._text_item.font()
+        font.setPointSizeF(max(1.0, font.pointSizeF() * self.TITLE_SCALE))
+        self._text_item.setFont(font)
+        super().post_init(viewer, pos)
+
+    def draw_node(self):
+        """节点重排后同步色条路径（尺寸变化/圆角跟随节点体）。"""
+        super().draw_node()
+        self._sync_color_bar()
+
+    def _sync_color_bar(self) -> None:
+        """创建/更新分类色条子项：路径 = 节点体圆角矩形 ∩ 左缘竖条。
+
+        - 圆角跟随：节点体用 radius=4/margin=1 圆角矩形（NodeGraphQt
+          ``_paint_horizontal``），竖条路径取与它的交集，顶端/底端圆角与
+          节点体一致，消除「节点圆角、竖条直角」的割裂感（原实现为直角
+          QGraphicsRectItem，且只在 post_init 定高一次，节点变高后残留）；
+        - 尺寸跟随：每次 ``draw_node`` 重算路径，节点变高/变矮时竖条
+          同步伸缩；
+        - 总开关：``CATEGORY_COLOR_BAR_ENABLED=False`` 时不创建/隐藏。
+        """
+        if not CATEGORY_COLOR_BAR_ENABLED:
+            bar = getattr(self, "_color_bar_item", None)
+            if bar is not None:
+                bar.setVisible(False)
+            return
+        color = getattr(self, "_category_color", None)
+        if color is None:
+            return
+        bar = getattr(self, "_color_bar_item", None)
+        if bar is None:
+            bar = QtWidgets.QGraphicsPathItem(QtGui.QPainterPath(), self)
+            bar.setBrush(QtGui.QBrush(QtGui.QColor(*color)))
             bar.setPen(QtCore.Qt.NoPen)
             bar.setZValue(-1)  # 节点体之上、端口/标题之下
             self._color_bar_item = bar
+        rect = self.boundingRect()
+        body = QtGui.QPainterPath()
+        body.addRoundedRect(
+            QtCore.QRectF(
+                rect.left() + _NODE_MARGIN,
+                rect.top() + _NODE_MARGIN,
+                rect.width() - 2 * _NODE_MARGIN,
+                rect.height() - 2 * _NODE_MARGIN,
+            ),
+            _NODE_RADIUS,
+            _NODE_RADIUS,
+        )
+        strip = QtGui.QPainterPath()
+        # 竖条外框 = margin + COLOR_BAR_W：与节点体求交后，落在节点体上的
+        # 可见宽度恰为 COLOR_BAR_W（左侧 margin 宽被圆角矩形外边裁掉）。
+        strip.addRect(
+            QtCore.QRectF(
+                rect.left(), rect.top(),
+                _NODE_MARGIN + self.COLOR_BAR_W, rect.height(),
+            )
+        )
+        bar.setPath(body.intersected(strip))
+        bar.setVisible(True)
 
     def _align_icon_horizontal(self, h_offset, v_offset):
         """图标水平定位到分类色条右侧（库默认 left+2 会压住自绘色条，右移让位）。"""
         icon_rect = self._icon_item.boundingRect()
         text_rect = self._text_item.boundingRect()
-        x = self.boundingRect().left() + self.COLOR_BAR_W + self.ICON_PAD
+        x = self.boundingRect().left() + (self.COLOR_BAR_W if CATEGORY_COLOR_BAR_ENABLED else 0) + self.ICON_PAD
         y = text_rect.center().y() - (icon_rect.height() / 2)
         self._icon_item.setPos(x + h_offset, y + v_offset)
 

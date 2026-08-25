@@ -7,7 +7,6 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtWidgets import QSpacerItem
 
 from ..media.media_info import display_metadata
-from ..nodes.icon_resource import node_icon_path
 
 
 class HelpWidget(QtWidgets.QWidget):
@@ -61,20 +60,35 @@ class HelpWidget(QtWidgets.QWidget):
 
 
 class LibraryButton(QtWidgets.QPushButton):
-    """节点库按钮：鼠标滑过时通知主窗口显示对应节点类型说明。"""
+    """节点库按钮：列表式「左图标 + 右标题」整行按钮。
+
+    QPushButton 全宽单列排布（每分类一组 QVBoxLayout）。曾改为方形
+    「上图下字」QToolButton 网格（2 列），实际使用效率不高，按 git 历史
+    （5c1faaf）改回列表式：分类图标（18px 缩略）+ 标题，一行一个节点，
+    信息密度与扫读效率更高。
+
+    图标来源 = 节点的单一定义（``definition.icon``，qtawesome 叠加图标，
+    与节点标题栏同源，ADR-0142）。悬停仍通知主窗口显示对应节点类型说明。
+    """
 
     hover_entered = QtCore.Signal(object)
     hover_left = QtCore.Signal()
+
+    # 节点列表图标缩略尺寸（与标题栏图标同源）。
+    ICON_SIZE = 36
 
     def __init__(self, definition, help_text: str, parent=None):
         super().__init__(definition.title, parent)
         self.definition = definition
         self.help_text = help_text
-        # 分类图标：与节点标题栏同源（runtime/icons/<kind>.svg），18px 缩略。
-        _icon = node_icon_path(definition.kind)
-        if _icon.exists():
-            self.setIcon(QtGui.QIcon(str(_icon)))
-            self.setIconSize(QtCore.QSize(18, 18))
+        # 分类图标：与节点标题栏同源（definition.icon，ADR-0142），18px 缩略。
+        icon = definition.icon
+        if not icon.isNull():
+            self.setIcon(icon)
+            self.setIconSize(QtCore.QSize(self.ICON_SIZE, self.ICON_SIZE))
+        # 列表式整行按钮：标题左对齐（默认 Fusion 按钮居中的是整块内容）。
+        self.setStyleSheet("QPushButton { text-align: left; }")
+        self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
 
     def enterEvent(self, event):
         self.hover_entered.emit(self)
