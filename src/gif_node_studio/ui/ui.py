@@ -1188,6 +1188,9 @@ class MainWindow(QtWidgets.QMainWindow):
             return []
         self.graph.copy_nodes(nodes)
         pasted = list(self.graph.paste_nodes(adjust_graph_style=False) or ())
+        # 方案 C（ADR-0118）：paste 走 _deserialize 建连，不触发 port_connected，
+        # 新管线保持库默认橙色——克隆后重刷全部管线色 = 输出端口色。
+        recolor_all_pipes(self.graph)
         clones = self._finalize_pasted(pasted)
         if clones:
             self._selected_node = clones[-1]
