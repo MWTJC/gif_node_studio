@@ -73,7 +73,7 @@ class IconComposeNode(SequenceNode):
                 ),
                 inputs=tuple(
                     PortDefinition(f"{res}", PortType.SEQUENCE, show_name=True)
-                    for res in [256, 128, 64, 48, 32, 24, 16]
+                    for res in [512, 256, 128, 64, 48, 32, 24, 16]
                 ),
                 outputs=(
                     PortDefinition("序列图片", PortType.SEQUENCE),
