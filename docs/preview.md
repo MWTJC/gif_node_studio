@@ -3,14 +3,14 @@
 ## 输入节点：默认首帧预览
 
 - 输入节点（`VideoInputNode` / `ImageSequenceInputNode` / `GifInputNode`，各自类内
-  `execute`，ADR-0143）调用 `backend.extract_first_frame(manifest)` 并把结果写入
+  `execute`，ADR-0112）调用 `backend.extract_first_frame(manifest)` 并把结果写入
   `manifest.preview`：
   - `STATIC_SEQUENCE` → 直接引用 `sources[0]`（本身即图像）；
   - `ANIMATED_IMAGE` → PIL 取第 0 帧保存 RGBA PNG；
   - `VIDEO` → PyAV 解码第一帧保存 PNG。
 - 预览图写入**该节点自己的缓存目录**（`backend.for_node(node_id)`）；清缓存后重跑即重建。
 
-## 裁剪节点：序列级裁剪 + 1:1 可视化交互（ADR-0110）
+## 裁剪节点：序列级裁剪 + 1:1 可视化交互（ADR-0095）
 
 - 画面裁剪已从「清单级」（`crop`，清单→清单，只能在格式化解码前生效）改为
   **「序列级」**（`sequence_crop`，序列→序列，一般处理）：`SequenceCropNode.execute`
@@ -20,7 +20,7 @@
 - **可视化裁剪（1:1）**：`SequenceCropNode` 声明接管型参数
   `CropOverlayParam("crop", ..., owned=("left","top","right","bottom"),
   linked=("aspect",), data_source="first_frame", widget_factory=make_crop_panel)`
-  + `PanelSpec(preview_1to1=True)`（ADR-0140）——面板按声明自动构造
+  + `PanelSpec(preview_1to1=True)`（ADR-0109）——面板按声明自动构造
   `CropOverlayPanel`（`nodes/crop_overlay.py`：画布 + 结果缩略图 + 数值只读，
   内嵌纵横比联动），**1:1 模式**：预览框 = 素材物理像素 ÷ 当前 DPR（跟随图片，
   与 `CheckerPreviewLabel` 1:1 终版同语义，见 ADR-0086），内容按设备像素 1:1
@@ -45,7 +45,7 @@
   （保证宏内第一条 `PropertyChangedCmd` 记录手势前的值），空手势（按下未拖动）
   不产生任何撤销记录。
 
-## 序列剃刀节点：胶片条拖拽切割（ADR-0135）
+## 序列剃刀节点：胶片条拖拽切割（ADR-0107）
 
 - `SequenceRazorNode`（`sequence_razor`，序列处理）：输入序列 → 输出两个序列
   （段A = frames[:cut]、段B = frames[cut:]，`cut` 为 0 基切片下标即帧边界），
@@ -55,7 +55,7 @@
   通道分离同款）。
 - `SequenceRazorNode` 声明接管型参数 `RazorCutParam("cut", "切割帧", ...,
   owned=("cut",), data_source="sequence_frames", widget_factory=make_razor_panel)`
-  （ADR-0140）——面板按声明自动构造 `RazorStripPanel`（`nodes/razor_strip.py`：
+  （ADR-0109）——面板按声明自动构造 `RazorStripPanel`（`nodes/razor_strip.py`：
   胶片条 + 切割处两侧预览 + 只读，替代旧 `ParameterPanel(..., razor_strip=True)`），
   帧缩略图横向铺成胶片条（等比缩放到固定行高 56px，条宽上限 420px；**长序列
   跨帧采样显示**——采样只影响显示，切割位置始终按全部帧边界精确映射），红色
@@ -75,7 +75,7 @@
 ## 帧滑动预览（格式化 / 序列往复 / 颜色深度 / 抽帧节点）
 
 - `FormatNode`、`PingPongNode`（序列倒带）、`DitherNode`、`SamplingNode` 等节点的
-  `NodeDefinition` 声明 `panel=PanelSpec(scrub_frames=True)`（ADR-0140），
+  `NodeDefinition` 声明 `panel=PanelSpec(scrub_frames=True)`（ADR-0109），
   预览区下方有帧滑条 + 「帧 i/N」标签；无输出时禁用。
 - UI 在步骤成功/单节点成功后，若结果为 `SequenceArtifact`，
   调用 `panel.set_sequence_frames(result.frames)` 喂入帧路径；拖动滑条即时切换预览帧。

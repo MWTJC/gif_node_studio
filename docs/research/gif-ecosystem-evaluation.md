@@ -65,11 +65,11 @@
   IM `-colors/-dither/-ordered-dither` 语义平行）。
 
 **⚠️ 与既有结论的冲突点**：paletteuse `dither=floyd_steinberg` 同样是误差
-扩散——ADR-0120 实测「FS 仿色对相同帧输出不同图案（变化敏感）」的教训
+扩散——ADR-0096 实测「FS 仿色对相同帧输出不同图案（变化敏感）」的教训
 **同样适用**：录屏冻结工作流应配 `dither=none` 或确定性有序仿色 `bayer`
 （`bayer_scale` 调粒度）。
 
-**落地形态**（已实现，见关键 ADR-0124）：「GIF 合成(FFmpeg)」作现有
+**落地形态**（已实现，见关键 ADR-0100）：「GIF 合成(FFmpeg)」作现有
 `gif_export` 的平行输出节点（EXPORT_KIND="gif"、CACHE_FILENAME="preview.gif"、
 MANIFEST 端口同构），参数 max_colors/stats_mode/dither（bayer/heckbert/
 floyd_steinberg/sierra2_4a/atkinson/none）/bayer_scale/diff_mode（帧优化
@@ -126,7 +126,7 @@ floyd_steinberg/sierra2_4a/atkinson/none）/bayer_scale/diff_mode（帧优化
 Pillow 12.3 实测：`save(save_all=True, append_images=..., duration=, loop=)`
 的 **WebP 动画**与 **APNG**（acTL chunk 存在）均直接可写——**零新依赖**。
 作为输出节点（与 `png_export` 同构），WebP 动画体积通常远小于 GIF、APNG
-无损，是「节点式」白送的两个输出维度。（已实现，见关键 ADR-0125。）
+无损，是「节点式」白送的两个输出维度。（已实现，见关键 ADR-0101。）
 
 ## 7. 落地优先级与结论
 

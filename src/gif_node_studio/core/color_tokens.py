@@ -1,20 +1,20 @@
 """颜色令牌引擎：Material 2014 色板 + B-1 OKLCH 等距环 + 派生函数（唯一颜色算法层）。
 
-角色（ADR-0142 延伸、ADR-0146、ADR-0152）：
+角色（ADR-0111 延伸、ADR-0114、ADR-0117）：
 - ``MATERIAL`` —— Material Design 2014 手工色板（hue → tone → hex）。
   数据源：MUI ``packages/mui-material/src/colors/*.js``（2026-08 抓取，与
   material.io 2014 色板逐值一致）。
-- ``OKLCH_ANCHORS`` —— **分类锚点主色板**（ADR-0152 方案 B-1）：OKLCH
+- ``OKLCH_ANCHORS`` —— **分类锚点主色板**（ADR-0117 方案 B-1）：OKLCH
   等距环 9 业务分类 + 背景低彩度锚点，``coloraide`` 预生成写死，全项目
   分类主色改查这里（生成/优化脚本见 scripts/palette_proposals.py 与
   scripts/optimize_category_mapping.py）。
 - ``ColorSpec`` —— 分类锚点表示：``(hue, tone)`` 查 Material 表，或
-  ``ColorSpec.ring(key)`` 查 OKLCH_ANCHORS（ADR-0146 选型 B 延伸；
+  ``ColorSpec.ring(key)`` 查 OKLCH_ANCHORS（ADR-0114 选型 B 延伸；
   NodeCategory 成员已全部切 ring）。
 - 工具函数 —— ``mix``/``rgba``/``hsl`` 等派生运算；所有派生色（图标底板、
   裁剪强调、手柄色等）由锚点经函数算出，不在组件里写死。
 - ``Palette``/``DARK`` —— 全局主题参数（背景/边框/文字/强调 + 底板压暗
-  比例 + 节点图壳色）；组件色统一读这里（ADR-0146 完整主题收编、ADR-0152 壳色）。
+  比例 + 节点图壳色）；组件色统一读这里（ADR-0114 完整主题收编、ADR-0117 壳色）。
 
 约定：hex 一律大写 ``#RRGGBB``；``tone`` 接受 ``400`` 或 ``"400"``（A 档
 必须字符串 ``"A100"``）。
@@ -28,7 +28,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 # ---------------------------------------------------------------------------
-# 分类锚点主色板（ADR-0152 方案 B-1）：OKLCH 等距环（唯一写死 hex 处之二）
+# 分类锚点主色板（ADR-0117 方案 B-1）：OKLCH 等距环（唯一写死 hex 处之二）
 # 生成参数：L=0.74, C=0.155, H=12+36k（k=0..9），coloraide 预生成后写死。
 # 映射经穷举优化（scripts/optimize_category_mapping.py）：语义锚定优先——
 # 输入=绿、输出=红粉、通道=粉、动效=橙、分析=黄、处理=蓝、序列=紫；
@@ -52,7 +52,7 @@ OKLCH_ANCHORS: dict[str, str] = {
 }
 
 # ---------------------------------------------------------------------------
-# 端口数据语义色（ADR-0153 方案 C）：唯一写死 hex 处之三。
+# 端口数据语义色（ADR-0118 方案 C）：唯一写死 hex 处之三。
 # 暖=素材流（MANIFEST）、冷=序列流（SEQUENCE），L=0.62/C=0.18 统一亮度
 # （搜索脚本 scripts/port_color_search.py）。端口圆点与连线同源——管线色
 # 在连接建立时取输出端口色（theme.py），不再用库默认橙。
@@ -252,7 +252,7 @@ def material_hex(hue: str, tone: int | str) -> str:
 @dataclass(frozen=True)
 class ColorSpec:
     """分类锚点：``(hue, tone)`` 查 Material 表，或 ``ring(key)`` 查
-    OKLCH_ANCHORS（ADR-0146 选型 B 延伸；tone=None = OKLCH_ANCHORS 键）。
+    OKLCH_ANCHORS（ADR-0114 选型 B 延伸；tone=None = OKLCH_ANCHORS 键）。
     """
 
     hue: str
@@ -260,7 +260,7 @@ class ColorSpec:
 
     @classmethod
     def ring(cls, key: str) -> "ColorSpec":
-        """B-1 OKLCH 等距环锚点（ADR-0152）：查 OKLCH_ANCHORS[key]。"""
+        """B-1 OKLCH 等距环锚点（ADR-0117）：查 OKLCH_ANCHORS[key]。"""
         return cls(key, None)
 
     @property
@@ -357,7 +357,7 @@ def hsl_to_hex(h: float, s: float, l: float) -> str:
 
 @dataclass(frozen=True)
 class Palette:
-    """全局主题参数：组件色与派生参数唯一来源（ADR-0146 完整主题收编）。
+    """全局主题参数：组件色与派生参数唯一来源（ADR-0114 完整主题收编）。
 
     组件不再写死 hex（preview/crop/razor/trim 读这里）；未来切亮色主题
     新建一个实例即可，派生函数（``plate`` 等）随主题自动重算。
@@ -374,7 +374,7 @@ class Palette:
     trim_start: str = "#4DA3FF"  # 起始手柄（蓝）
     trim_end: str = "#FF9A3C"  # 结束手柄（橙）
     checker: tuple[str, str] = ("#232323", "#181818")  # 预览棋盘格（亮格, 暗格）
-    # 节点图壳色（ADR-0152 方案 A）：画布/网格/节点体/边框/选中描边。
+    # 节点图壳色（ADR-0117 方案 A）：画布/网格/节点体/边框/选中描边。
     # 亮度阶梯：画布 < 网格 < 节点体 < 边框（ComfyUI 式三级层次）；选中描边
     # 用白——与全部分类锚点 ΔEOK≥0.29（实测无撞色），节点体上对比 13:1。
     canvas: str = "#191919"       # 画布（比原 #232323 更沉，衬托节点体）

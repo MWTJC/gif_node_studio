@@ -1,6 +1,6 @@
 """ui：UI 适配层。
 
-2026-08 收敛为单类（见关键 ADR-0122）：撤销 ADR-0082 的 mixin 拆分——PySide6 的
+2026-08 收敛为单类（见关键 ADR-0098）：撤销 ADR-0082 的 mixin 拆分——PySide6 的
 C3 线性化把 Qt 类排在 mixin 之前导致 C++ 虚函数遮蔽（ADR-0085），且 mixin
 内的跨文件引用无法被 IDE 静态分析定位。现 MainWindow 为单类：
 

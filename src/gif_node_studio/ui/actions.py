@@ -47,7 +47,7 @@ SEP = object()
 
 # 动态子菜单哨兵（仅 MENUBAR）：菜单栏「文件」下的「导入预设」子菜单由
 # MainWindowMenusMixin._build_presets_submenu 构建——内容随 node_presets
-# 目录动态刷新（aboutToShow），不是静态动作键，故用哨兵占位（见 ADR-0094）。
+# 目录动态刷新（aboutToShow），不是静态动作键，故用哨兵占位（见 ADR-0089）。
 PRESETS_SUBMENU = object()
 
 

@@ -6,7 +6,7 @@
   一致，见关键 ADR-0084——程序目录对非管理员只读）；构造时可传入自定义
   路径（测试用）。
 - 设定项：
-  * 颜色主题：**固定为深色**（关键 ADR-0100，暂无细化亮色主题的计划）；
+  * 颜色主题：**固定为深色**（关键 ADR-0090，暂无细化亮色主题的计划）；
     设置页仅只读展示「深色」（下拉置灰，不可调整），``theme()`` 恒返回
     ``dark``，忽略存储值——旧 settings.ini 的 ``light``/``system`` 不再生效；
   * 连线样式（``view/pipe_style``）与背景网格（``view/grid_mode``）：
@@ -115,7 +115,7 @@ class SettingGroup:
 
 
 # 颜色主题（QSettings 中存储的字符串键；载荷 = Qt 颜色方案枚举）。
-# 主题固定为深色后（ADR-0100），UI 只展示「深色」一项；浅色/跟随系统保留在
+# 主题固定为深色后（ADR-0090），UI 只展示「深色」一项；浅色/跟随系统保留在
 # 词汇表内（apply_color_scheme 的 payload 映射源头 + 兼容别名不漂移），
 # 但 theme() 恒返回 default，存储值不再被读取。
 THEME = SettingGroup(
@@ -226,7 +226,7 @@ class SettingsManager:
     # --- 颜色主题 ---
 
     def theme(self) -> str:
-        """颜色主题。**固定为深色**（ADR-0100，暂无细化亮色主题的计划）：
+        """颜色主题。**固定为深色**（ADR-0090，暂无细化亮色主题的计划）：
         恒返回默认值，忽略 settings.ini 存储值——旧存档的 ``light``/``system``
         静默回退深色，无需迁移。
         """
@@ -298,7 +298,7 @@ class SettingsManager:
     # --- 重置 ---
 
     def reset(self) -> None:
-        """恢复默认设置：深色主题（固定，ADR-0100）、网格线背景、曲线连线样式、
+        """恢复默认设置：深色主题（固定，ADR-0090）、网格线背景、曲线连线样式、
         棋盘格透明背景。"""
         # 主题固定为深色，无需重置（set_theme 已不再生效）。
         self.set_pipe_style(self.DEFAULT_PIPE_STYLE)
@@ -319,7 +319,7 @@ def apply_color_scheme(app, theme: str) -> None:
 
     存储值 → Qt 枚举的映射在 THEME 选项组的 payload 里（唯一源头），
     不再维护平行映射字典；非法值回退默认主题的载荷。
-    主题固定为深色后（ADR-0100），生产路径只会传入 ``THEME.default``。
+    主题固定为深色后（ADR-0090），生产路径只会传入 ``THEME.default``。
     """
     scheme = THEME.payload_of(theme if theme in THEME.value_set else THEME.default)
     app.styleHints().setColorScheme(scheme)
@@ -419,7 +419,7 @@ def _about_label(text: str = "", *, selectable: bool = False) -> QtWidgets.QLabe
 class SettingsDialog(QtWidgets.QDialog):
     """设置对话框：固定尺寸；QTabWidget 切换「设置」/「关于」页。
 
-    - 「设置」页：颜色主题固定为深色（ADR-0100，下拉置灰只读展示，不可
+    - 「设置」页：颜色主题固定为深色（ADR-0090，下拉置灰只读展示，不可
       调整；暂无细化亮色主题的计划）、透明背景色、缓存管理、「重置设置」
       按钮（恢复默认：深色主题、网格线背景、曲线连线样式）；连线样式/
       背景网格**不在此界面显示**（由工具栏切换并自动保存）。
@@ -462,7 +462,7 @@ class SettingsDialog(QtWidgets.QDialog):
         form.setContentsMargins(14, 14, 14, 14)
         form.setSpacing(10)
 
-        # 颜色主题：固定为深色（ADR-0100），置灰只读展示、不可调整——
+        # 颜色主题：固定为深色（ADR-0090），置灰只读展示、不可调整——
         # 暂无细化亮色主题的计划，下拉仅含「深色」一项。
         self.theme_combo = QtWidgets.QComboBox()
         self.theme_combo.addItem(THEME.label_of(THEME.default), THEME.default)
@@ -791,7 +791,7 @@ class SettingsDialog(QtWidgets.QDialog):
 
     def _on_reset(self) -> None:
         self.settings.reset()
-        # 主题固定为深色（ADR-0100），设置页为只读展示，无需重置/应用。
+        # 主题固定为深色（ADR-0090），设置页为只读展示，无需重置/应用。
         alpha_index = self.alpha_bg_combo.findData(self.settings.alpha_bg())
         self.alpha_bg_combo.setCurrentIndex(alpha_index)
         if self.settings.alpha_bg() != self.alpha_bg_combo.currentData():

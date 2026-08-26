@@ -7,7 +7,7 @@ from .settings_manager import SettingsManager, apply_color_scheme
 
 
 def apply_theme(app, settings: SettingsManager | None = None):
-    """应用全局主题：Fusion 样式 + 深色颜色方案（固定，ADR-0100）。
+    """应用全局主题：Fusion 样式 + 深色颜色方案（固定，ADR-0090）。
 
     主题固定为深色（暂无细化亮色主题的计划），不再读取设置；未传入设置
     管理器时按默认构造（设置文件位置不影响主题）。
@@ -18,8 +18,8 @@ def apply_theme(app, settings: SettingsManager | None = None):
 
 
 def apply_graph_theme(graph) -> None:
-    """应用节点图壳色（ADR-0152 方案 A）+ 网格换挡修复 + 管线色跟随端口色
-    （ADR-0153 方案 C）。
+    """应用节点图壳色（ADR-0117 方案 A）+ 网格换挡修复 + 管线色跟随端口色
+    （ADR-0118 方案 C）。
 
     节点体/边框在 StudioNode 构造时设置（node_base.py，读同一 DARK）；
     这里只处理画布级：背景、网格、选中描边常量、场景绘制补丁与管线着色。
@@ -54,7 +54,7 @@ def _hook_port_connected(graph) -> None:
 
 
 def _on_port_connected(input_port, output_port):
-    """管线色 = 输出端口色：端口/连线同色，数据语义一致（ADR-0153 方案 C）。"""
+    """管线色 = 输出端口色：端口/连线同色，数据语义一致（ADR-0118 方案 C）。"""
     color = tuple(output_port.color)
     for pipe in output_port.view.connected_pipes:
         if pipe.input_port is input_port.view:
@@ -63,7 +63,7 @@ def _on_port_connected(input_port, output_port):
 
 
 def _patch_scene_grid() -> None:
-    """修复 NodeGraphQt 网格换挡（ADR-0152 修正）：次级网格（400px，缩小
+    """修复 NodeGraphQt 网格换挡（ADR-0117 修正）：次级网格（400px，缩小
     画布时显形）原用背景色 darker(200)——深背景下比背景更深；改为与细网格
     同色（grid 令牌），缩放时网格颜色恒定。NodeScene 在 viewer 内硬编码
     创建（viewer.setScene(NodeScene(self))），无法注入子类，故直接替换

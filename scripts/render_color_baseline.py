@@ -37,7 +37,7 @@ for node_class in registry.NODE_CLASSES:
 from gif_node_studio.nodes.backdrop import EditableBackdropNode, backdrop_definition
 g.register_node(EditableBackdropNode, alias="Backdrop")
 
-# 背景模式 = 默认网格线（ADR-0100 默认）
+# 背景模式 = 默认网格线（ADR-0090 默认）
 from NodeGraphQt.constants import ViewerEnum
 g.set_grid_mode(ViewerEnum.GRID_DISPLAY_LINES.value)
 

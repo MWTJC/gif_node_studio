@@ -2,9 +2,9 @@
 
 > 结论先行：**纯计算核心与 UI 适配层均已落地并全量测试通过**（31 项全绿，
 > 含 logo.json 真实场景回归与 4 项离屏 UI 适配测试）；评审确认项均已拍板
-> （按 ADR-0136 接线 + 工具栏、新背景框重设、nest_inset 默认、垂直方向推迟）。
+> （按 ADR-0108 接线 + 工具栏、新背景框重设、nest_inset 默认、垂直方向推迟）。
 > 前置文档：[可行性分析 v2](compound-layout-feasibility.md)（算法语义、
-> 实测数据与败因分析）；ADR-0136 智能布局回退记录。
+> 实测数据与败因分析）；ADR-0108 智能布局回退记录。
 >
 > 用户已确认：带的垂直次序等审美微调**推迟到后续迭代**，不在本方案范围；
 > 垂直布局方向同样推迟。
@@ -68,7 +68,7 @@ def layout_compound(
 
 `layout_graph_smart(graph)` 的职责（动作 `node.layout.smart`，
 `Ctrl+Shift+L`，`mdi.auto-fix`，挂画布右键菜单 + 菜单栏「节点」组，
-位置在「上游/下游自动布局」之后——与 ADR-0136 相同的接线位置）：
+位置在「上游/下游自动布局」之后——与 ADR-0108 相同的接线位置）：
 
 ```python
 def layout_graph_smart(graph):
@@ -134,7 +134,7 @@ def layout_graph_smart(graph):
 
 **关键细节**：
 
-- **成员快照**：`backdrop.nodes()` 在布局前调用并保存（ADR-0136 沉淀）；
+- **成员快照**：`backdrop.nodes()` 在布局前调用并保存（ADR-0108 沉淀）；
 - **锚点提取**：从 `nodes/registry.py` 的 `NODE_CLASSES` 取 `EXPORT_KIND`
   类属性（不实例化）；端口序需实例化节点读 `input_ports()`——原型已验证
   离屏可实例化（`QT_QPA_PLATFORM=offscreen` + QApplication）；可加一层
@@ -142,7 +142,7 @@ def layout_graph_smart(graph):
 - **背景框重设**：直接 `set_pos` + `set_property("width"/"height")`
   （不用 `wrap_nodes`——其按位置判定会在成员移动后失真；且会打开自己的
   撤销宏，与步骤 6 的单宏冲突）；
-- **undo**：`begin_undo`/`end_undo` 包住全部移动与重设（ADR-0136 已验证
+- **undo**：`begin_undo`/`end_undo` 包住全部移动与重设（ADR-0108 已验证
   undo/redo 往返一致）；
 - **垂直方向**：`graph.viewer().get_layout_direction() == 1` 时对
   `layout_compound` 结果做 (x, y) 转置（核心暂不内置）。
@@ -173,7 +173,7 @@ def layout_graph_smart(graph):
 
 1. `uv run pytest` 全量（27 项）；
 2. offscreen 渲染 logo.json 布局 → PNG（~1800px 宽）→ 目检：
-   嵌套留白、7 输入单列扇入、三带方向、无重叠（ADR-0136 教训：勿只信几何
+   嵌套留白、7 输入单列扇入、三带方向、无重叠（ADR-0108 教训：勿只信几何
    断言）；
 3. 用户实测：加载 logo.json → Ctrl+Shift+L → 目检 + Ctrl+Z 恢复。
 
@@ -190,11 +190,11 @@ def layout_graph_smart(graph):
 
 ## 8. 评审确认结果（已拍板）
 
-1. ✅ UI 适配层按 ADR-0136 接线实现（`node.layout.smart`，Ctrl+Shift+L，
+1. ✅ UI 适配层按 ADR-0108 接线实现（`node.layout.smart`，Ctrl+Shift+L，
    画布右键 + 菜单栏「节点」组），**额外附加到工具栏**；
 2. ✅ 背景框重设用新方案（`set_pos` + `set_property("width"/"height")`，
    单 undo 宏内；不用 wrap_nodes）；
 3. ✅ `nest_inset` 默认 100/60px（优雅即可，不必对齐手排数值）；
 4. ✅ 垂直布局方向推迟到后续迭代。
 
-> 本方案已落地，后续如需正式记录可转决策编号（接 ADR-0140）。
+> 本方案已落地，后续如需正式记录可转决策编号（接 ADR-0109）。

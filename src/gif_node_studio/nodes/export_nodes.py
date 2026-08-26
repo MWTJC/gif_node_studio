@@ -202,7 +202,7 @@ class GifExportNode(SequenceNode):
 
 
 class GifExportFfmpegNode(SequenceNode):
-    """GIF 合成(FFmpeg)：PyAV 进程内 palettegen/paletteuse 管线（见[关键 ADR-0124]）。
+    """GIF 合成(FFmpeg)：PyAV 进程内 palettegen/paletteuse 管线（见[关键 ADR-0100]）。
 
     处理：backend.export_gif_ffmpeg → MultiOutput(序列图片/格式化清单)
     参数：fps/size_percent（数值）、max_colors/bayer_scale（IntParam）、
@@ -461,7 +461,7 @@ class PngExportNode(SequenceNode):
 
 
 class WebpExportNode(SequenceNode):
-    """WebP 动画导出：Pillow 内建动画 WebP 写入（零新依赖，见[关键 ADR-0125]）。
+    """WebP 动画导出：Pillow 内建动画 WebP 写入（零新依赖，见[关键 ADR-0101]）。
 
     处理：backend.export_webp → MultiOutput(序列图片)
     参数：fps/size_percent/quality（IntParam/FloatParam 数值）、
@@ -545,7 +545,7 @@ class WebpExportNode(SequenceNode):
 
 
 class ApngExportNode(SequenceNode):
-    """APNG 动画导出：Pillow 内建 APNG 写入（零新依赖，见[关键 ADR-0125]）。
+    """APNG 动画导出：Pillow 内建 APNG 写入（零新依赖，见[关键 ADR-0101]）。
 
     处理：backend.export_apng → MultiOutput(序列图片)
     参数：fps（FloatParam 滑条+数值框）、size_percent（IntParam 滑条+数值框）、

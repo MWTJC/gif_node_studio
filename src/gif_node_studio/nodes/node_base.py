@@ -295,7 +295,7 @@ class StudioNode(BaseNode, ABC):
 
     __identifier__ = "anime_gif"
     NODE_NAME = "媒体节点"
-    # 端口数据语义色（ADR-0153 方案 C）：收编自 color_tokens.PORT_ANCHORS
+    # 端口数据语义色（ADR-0118 方案 C）：收编自 color_tokens.PORT_ANCHORS
     # （暖=素材流红橙、冷=序列流蓝），不再硬编码；管线色连接时取同源值。
     PORT_COLORS: ClassVar[dict[PortType, tuple[int, int, int]]] = {
         PortType.MANIFEST: parse_hex(PORT_ANCHORS["manifest"]),
@@ -314,7 +314,7 @@ class StudioNode(BaseNode, ABC):
             self.add_input(port.name, display_name=port.show_name, color=self.PORT_COLORS[port.type])
         for port in self.definition.outputs:
             self.add_output(port.name, display_name=port.show_name, color=self.PORT_COLORS[port.type])
-        # 方案 A 节点壳色（ADR-0152）：节点体/边框统一读 DARK，与画布形成
+        # 方案 A 节点壳色（ADR-0117）：节点体/边框统一读 DARK，与画布形成
         # 亮度阶梯；存档已剥离 color/border_color（session.py），新旧存档
         # 兼容（加载时 model 保持本处设置值，不被旧存档覆盖）。
         _r, _g, _b = parse_hex(DARK.node)
@@ -340,7 +340,7 @@ class StudioNode(BaseNode, ABC):
         # 标题栏：分类色条颜色 + 分类图标。
         # 库的 icon 属性在场景重加节点（post_init/draw_node）时会被重置为默认
         # 图标，故不依赖它；图标 QIcon 来自节点单一定义（definition.icon，
-        # ADR-0142），本构造期预渲染 2x pixmap 写入 _node_icon，待节点加入
+        # ADR-0111），本构造期预渲染 2x pixmap 写入 _node_icon，待节点加入
         # 场景时由 StudioNodeItem.post_init 设到内置 _icon_item（子项）渲染。
         self.view._category_color = category_color(self.definition.category)
         self.view._node_icon = self.definition.icon.pixmap(
@@ -369,7 +369,7 @@ class StudioNode(BaseNode, ABC):
         self.embedded.sync_geometry()
 
     def create_panel(self) -> ParameterPanel:
-        """构造参数面板：完全由节点声明驱动（ADR-0140），无需覆写。
+        """构造参数面板：完全由节点声明驱动（ADR-0109），无需覆写。
 
         - ``definition.panel``（``PanelSpec``）—— 显示/装饰特征（scrub 滑条、
           1:1 预览、透明背景、导出按钮）；

@@ -1,4 +1,4 @@
-"""接管型参数（TakeoverParam，ADR-0140）面板专项测试。
+"""接管型参数（TakeoverParam，ADR-0109）面板专项测试。
 
 覆盖：
 - 剃刀（RazorCutParam → RazorStripPanel）：values/set_values 往返、程序化
@@ -166,7 +166,7 @@ def test_razor_data_sources(razor):
     assert razor.panel.takeover_data_sources() == frozenset({"sequence_frames"})
 
 
-# --- 序列截取（TrimRangeParam → TrimStripPanel，ADR-0150） ---
+# --- 序列截取（TrimRangeParam → TrimStripPanel，ADR-0115） ---
 
 
 def test_trim_default_params(qt_app):

@@ -1,10 +1,10 @@
-"""节点图标：qtawesome 叠加图标构建 + 分类色解析（ADR-0142，替代 ADR-0141 自绘 SVG）。
+"""节点图标：qtawesome 叠加图标构建 + 分类色解析（ADR-0111，替代 ADR-0110 自绘 SVG）。
 
 图标 = 底层分类色实心方块（``fa6s.square``）+ 上层白色字形（qtawesome 多层
 堆叠）。颜色方案唯一源头是 ``NodeCategory``（``color`` + ``icon_options``，
 整个 options 参数都在分类上统一维护）；本模块只提供：
 
-- ``PLACEHOLDER_GLYPH`` —— 上层图样未敲定前的统一占位字形（ADR-0142：由用户自行
+- ``PLACEHOLDER_GLYPH`` —— 上层图样未敲定前的统一占位字形（ADR-0111：由用户自行
   推敲，节点定义处把 ``category_icon(category)`` 改成
   ``category_icon(category, "fa6s.xxx")`` 即可逐节点替换）；
 - ``category_icon(category, glyph)`` —— 按分类构建叠加图标 QIcon；
@@ -20,7 +20,7 @@ from PySide6.QtWidgets import QApplication
 from ..core.color_tokens import OKLCH_ANCHORS
 from .definitions import NodeCategory
 
-# 上层图样未敲定前的统一占位字形（ADR-0142：由用户自行推敲，节点定义处一行替换）。
+# 上层图样未敲定前的统一占位字形（ADR-0111：由用户自行推敲，节点定义处一行替换）。
 PLACEHOLDER_GLYPH = "fa6s.folder"
 
 # 底板字形：分类色实心方块（qta 堆叠的底层）。

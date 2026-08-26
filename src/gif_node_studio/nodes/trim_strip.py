@@ -1,6 +1,6 @@
 """序列截取可视化：帧缩略图胶片条 + 可拖动的起止双手柄（区间选择式截取）。
 
-``TrimStripWidget`` 是「序列截取」节点的鼠标交互组件（胶片条画布，ADR-0150，
+``TrimStripWidget`` 是「序列截取」节点的鼠标交互组件（胶片条画布，ADR-0115，
 与「序列剃刀」的 ``RazorStripWidget`` 同构）：
 
 - 输入序列全部帧以缩略图横向铺成胶片条（等比缩放到固定行高，长序列自动
@@ -17,7 +17,7 @@
   一条撤销记录（与 ``RazorStripWidget`` / ``CropOverlayWidget`` 同约定）；
   帧集合变化发 ``frames_changed``。
 
-``TrimStripPanel`` 是接管面板（ADR-0140/ADR-0150）：容器内嵌胶片条 + 区间
+``TrimStripPanel`` 是接管面板（ADR-0109/ADR-0115）：容器内嵌胶片条 + 区间
 起止两侧帧实时预览（起始帧 / 结束帧）+ 区间只读，作为 ``TrimRangeParam``
 的复合控件直接在节点内声明使用。
 
@@ -362,7 +362,7 @@ class TrimStripWidget(QtWidgets.QWidget):
 
 
 class TrimStripPanel(QtWidgets.QWidget):
-    """序列截取接管面板（复合控件，ADR-0140/ADR-0150）：胶片条 + 区间起止帧预览 + 只读。
+    """序列截取接管面板（复合控件，ADR-0109/ADR-0115）：胶片条 + 区间起止帧预览 + 只读。
 
     作为 ``TrimRangeParam`` 的接管控件（``widget_factory=make_trim_panel``）在
     节点 params 中声明即排版。

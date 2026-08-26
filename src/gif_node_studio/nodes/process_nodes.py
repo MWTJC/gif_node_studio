@@ -563,7 +563,7 @@ class SequenceCropNode(SequenceNode):
                     FloatParam("top", "上 %", default=0.0, minimum=0, maximum=99),
                     FloatParam("right", "右 %", default=100.0, minimum=1, maximum=100),
                     FloatParam("bottom", "下 %", default=100.0, minimum=1, maximum=100),
-                    # 接管型参数（ADR-0140）：面板用 CropOverlayPanel 接管
+                    # 接管型参数（ADR-0109）：面板用 CropOverlayPanel 接管
                     # left/top/right/bottom 四参数（1:1 源图拖拽），纵横比
                     # 下拉保留常规行并联动锁定裁剪框比例。
                     CropOverlayParam(

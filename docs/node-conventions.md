@@ -11,7 +11,7 @@
   `self.NODE_NAME = definition.title`（实例遮蔽类属性，使新创建节点按声明标题命名）。
 - 声明只存在于实例上（`self.definition`），**不得**放模块级全局变量，也不得拆成平行类属性。
 
-## 面板声明（`PanelSpec` + 接管型参数，ADR-0140）
+## 面板声明（`PanelSpec` + 接管型参数，ADR-0109）
 
 - **禁止覆写 `create_panel()`**：面板完全由节点声明驱动，
   `ParameterPanel(definition)` 单参数构造（基类默认实现即全部行为）。
@@ -42,7 +42,7 @@
   分派与固定缓存保留，不再平行维护 kind 字符串集合/缓存文件名常量（关键 ADR-0051）。
 - `PORT_COLORS` / `__identifier__` — 家族共享常量。
 
-> `MEDIA_KIND`（输入族）/ `CHANNEL`（颜色族）已随 ADR-0143 移除——execute 现在
+> `MEDIA_KIND`（输入族）/ `CHANNEL`（颜色族）已随 ADR-0112 移除——execute 现在
 > 全部写在具体节点类体内，不再需要「被共享 execute 读取的每类执行常量」。
 
 ## 注册表与目录派生
@@ -60,7 +60,7 @@
 ## 族基类
 
 - `ManifestNode` / `SequenceNode` 只拥有共享的**输入校验**（`require_input` /
-  `manifest` / `sequence`），无自身 `__init__`，**不承载 execute**——ADR-0143 后
+  `manifest` / `sequence`），无自身 `__init__`，**不承载 execute**——ADR-0112 后
   全部 49 个具体节点类的 `execute` 都在自身类体内直接调用后端处理函数
   （`backend.xxx`），单看类代码即可确认处理链路。
 
@@ -75,7 +75,7 @@
 2. **组件** —— 由参数类型派生的面板控件 + `PanelSpec` 显示/装饰特征（见下方映射表）；
 3. **处理函数** —— 类内 `execute` 调用的 `backend.xxx`（或 PIL/PyAV 等直写算法）。
 
-## 节点类 docstring 自述约定（ADR-0143）
+## 节点类 docstring 自述约定（ADR-0112）
 
 每个具体节点类 docstring 必须自述上述三样增量，统一格式：
 
@@ -94,7 +94,7 @@
   接管型复合控件（剃刀胶片条 / 可视化裁剪画布）；
 - 复杂节点的补充说明（边界策略、算法动机等）接在三行之后，不破坏统一格式。
 
-## 参数类型 → 面板组件映射（`parameter_panel.make_parameter_widget` 的分派，ADR-0140）
+## 参数类型 → 面板组件映射（`parameter_panel.make_parameter_widget` 的分派，ADR-0109）
 
 | 参数声明 | 面板组件 |
 |---|---|
@@ -120,6 +120,6 @@
   execute 附到 `MultiOutput.metadata` 的关键信息（见 `export_nodes.py`）。
 - 禁止把节点特例写回 `media/media_info.py` 的中央函数（曾以
   `EXPORT_KIND` 类属性在 `describe_output` 内 if 分派，节点多样化后不可扩展，
-  已改为继承实现，见 关键 ADR-0130）。
+  已改为继承实现，见 关键 ADR-0102）。
 - 类方法约束：元数据探测在工作线程进行且只持有**节点类**（`worker` 传
   `step[1]`），覆写不能依赖实例状态。

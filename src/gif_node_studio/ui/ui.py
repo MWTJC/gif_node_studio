@@ -1,6 +1,6 @@
 """主窗口：MainWindow 单类。
 
-2026-08 代码整理（见关键 ADR-0122）：撤销 ADR-0082 的 mixin 拆分——PySide6 的 C3
+2026-08 代码整理（见关键 ADR-0098）：撤销 ADR-0082 的 mixin 拆分——PySide6 的 C3
 线性化把 Qt 类排在 mixin 之前导致 C++ 虚函数遮蔽（ADR-0085），且 mixin 内的
 跨文件引用无法被 IDE 静态分析定位（PyCharm 不做反向 MRO）。现收敛为单类：
 六个职责区段（菜单/节点/视图/执行/预览/存档）以区段注释分组；无状态辅助
@@ -55,7 +55,7 @@ from .widgets import HelpWidget, LibraryButton, StatusBar
 PNG_EXPORT_DEFAULT_PREFIX = "sequence_"
 
 # ---------------------------------------------------------------------------
-# 模块级纯函数（无窗口状态；由 mixin 提升，ADR-0122）
+# 模块级纯函数（无窗口状态；由 mixin 提升，ADR-0098）
 # ---------------------------------------------------------------------------
 
 
@@ -73,10 +73,10 @@ def release_previews(nodes):
 
 
 def _pump_startup_events() -> None:
-    """启动构建期间的轻量事件泵动（ADR-0131）。
+    """启动构建期间的轻量事件泵动（ADR-0103）。
 
     ``MainWindow.__init__`` 是主线程同步块：期间 QMovie 帧定时器无法触发，
-    splash 动画冻结（ADR-0093 只异步化了重量级库导入，未覆盖控件构建段）。
+    splash 动画冻结（ADR-0088 只异步化了重量级库导入，未覆盖控件构建段）。
     在构造阶段边界与节点定义缓存热点内部周期调用本函数，让动画持续推进。
     ``ExcludeUserInputEvents``：只处理定时器/投递事件，不重入处理用户
     点击/按键（构造期窗口未就绪，嵌套输入无意义）。测试/自检环境无待处理
@@ -233,7 +233,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def __init__(self, workspace=None, settings: SettingsManager | None = None):
         super().__init__()
         # 设置管理器（QSettings，用户数据目录 settings.ini）：应用启动时恢复
-        # 保存的连线样式/背景网格（颜色主题固定为深色，见 ADR-0100）；测试可
+        # 保存的连线样式/背景网格（颜色主题固定为深色，见 ADR-0090）；测试可
         # 注入临时路径的管理器。
         self.settings = settings if settings is not None else SettingsManager()
         # 底部状态栏使用继承重写的 StatusBar：未指定持续时间时统一
@@ -272,10 +272,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._auto_timer.timeout.connect(self._flush_auto_run)
         # 画布重绘冻结状态（窗口最小化时 setUpdatesEnabled(False)，恢复时解冻）。
         self._view_frozen = False
-        # 构造期事件泵动（ADR-0131）：splash 动画在阶段间隙持续推进。
+        # 构造期事件泵动（ADR-0103）：splash 动画在阶段间隙持续推进。
         _pump_startup_events()
         self.graph = NodeGraph()
-        # 节点图壳色（ADR-0152 方案 A）：画布/网格/选中描边；节点体/边框在
+        # 节点图壳色（ADR-0117 方案 A）：画布/网格/选中描边；节点体/边框在
         # StudioNode 构造时设置（node_base.py），两者读同一 DARK 令牌。
         apply_graph_theme(self.graph)
         # 右键菜单命令引用表（单 action 管理器）：_build_graph_context_menu 登记，
@@ -363,7 +363,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if app is not None:
             app.installEventFilter(self)
 
-    # --- C++ 虚函数覆盖必须在类体直接定义（ADR-0085/ADR-0122：单类后无 mixin 可移） ---
+    # --- C++ 虚函数覆盖必须在类体直接定义（ADR-0085/ADR-0098：单类后无 mixin 可移） ---
     # PySide6/shiboken 的 C3 线性化把 Qt 类（QMainWindow/QWidget/QObject）排在
     # 所有 mixin 之前：定义在 mixin 里的 closeEvent/changeEvent/eventFilter 会被
     # C++ method_descriptor 遮蔽（ADR-0082 拆分后关闭保存提示、空闲暂停、空格键
@@ -505,7 +505,7 @@ class MainWindow(QtWidgets.QMainWindow):
             # 曾改为 2 列方形网格但使用效率不高，已按 git 历史改回列表式）。
             group = QtWidgets.QVBoxLayout(box)
             self.node_category_groups[category] = box
-            # pump（ADR-0131）：node_definitions 首次调用 = 46 个节点控件
+            # pump（ADR-0103）：node_definitions 首次调用 = 46 个节点控件
             # 实例化的耗时热点（~0.6s），其内部每 4 个节点泵动一次事件循环，
             # splash 动画在热点期间持续推进；缓存命中后 pump 不再被调用。
             for definition in (d for d in node_definitions(pump=_pump_startup_events) if d.category is category):
@@ -714,7 +714,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if action is not None:
                 qmenu.addAction(action)
 
-    # --- 「导入预设」动态子菜单（用户需求，见 ADR-0094） ---
+    # --- 「导入预设」动态子菜单（用户需求，见 ADR-0089） ---
     # 菜单栏「文件」下的快捷入口：列出 node_presets 目录中的全部 *.json
     # 项目预设，点击逐个**增量导入**（合并进当前画布，不清空现有节点——
     # 与「导入方案…」相同语义，但路径直接来自预设文件夹，不弹文件框）。
@@ -1734,7 +1734,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
 
     def preview_path_for_node(self, node):
-        # 接管组件（TakeoverParam，ADR-0140）：按面板声明的数据源需求分发，
+        # 接管组件（TakeoverParam，ADR-0109）：按面板声明的数据源需求分发，
         # 不再按节点 KIND 特判——新接管组件（胶片条/裁剪框等）无需改 ui。
         sources = node.panel.takeover_data_sources()
         if "sequence_frames" in sources:
@@ -1959,7 +1959,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def import_preset_file(self, path: str | Path) -> None:
         """把磁盘方案文件**增量合并**进当前画布（文件框「导入方案…」与
-        菜单栏「导入预设」子菜单共用，见 ADR-0094）。
+        菜单栏「导入预设」子菜单共用，见 ADR-0089）。
 
         与 ``import_preset`` 相同的合并语义（``clear_session=False``、不清空
         现有节点），但路径直接传入、不弹文件框；运行中拒绝执行。
@@ -2017,7 +2017,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """打开（必要时创建）node_presets 预设文件夹（资源管理器）。
 
         菜单栏「导入预设」子菜单底部的引导入口：用户把预设 JSON 丢进该
-        目录即可在子菜单中看到（ADR-0094）。
+        目录即可在子菜单中看到（ADR-0089）。
         """
         directory = node_presets_dir()
         try:

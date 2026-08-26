@@ -3,7 +3,7 @@
 ``CropOverlayWidget`` 是裁剪交互画布：源图上绘制四条红色裁剪线，支持鼠标
 拖动调整裁剪范围（归一化值，与 ``CropSpec`` 一致）。
 
-``CropOverlayPanel`` 是接管面板（ADR-0140）：容器内嵌画布 + 结果缩略图 +
+``CropOverlayPanel`` 是接管面板（ADR-0109）：容器内嵌画布 + 结果缩略图 +
 数值只读，并联动纵横比下拉（``CropOverlayParam.linked``），作为接管控件
 直接在节点 params 中声明使用（替代旧面板 ``crop_overlay=True`` 构造标志）。
 """
@@ -665,7 +665,7 @@ class CropOverlayWidget(QtWidgets.QWidget):
 
 
 class CropOverlayPanel(QtWidgets.QWidget):
-    """可视化裁剪接管面板（复合控件，ADR-0140）：画布 + 结果缩略图 + 数值只读。
+    """可视化裁剪接管面板（复合控件，ADR-0109）：画布 + 结果缩略图 + 数值只读。
 
     作为 ``CropOverlayParam`` 的接管控件（``widget_factory=make_crop_panel``）
     在节点 params 中声明即排版，替代旧面板 ``crop_overlay=True`` 构造标志：

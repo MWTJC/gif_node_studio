@@ -61,16 +61,16 @@
     运行时缺失时该节点报清晰中文错误；设置「关于」页显示 gifsicle 版本探测
     结果。优化语义边界：`-O` 不保证缩小（罕见变大）；`--lossy/--colors`
     不可逆，重复优化累积伪影。
-15. **GIF 合成(FFmpeg) 节点 = PyAV 进程内滤镜图（2026-08 已实现，见关键 ADR-0124）**：
+15. **GIF 合成(FFmpeg) 节点 = PyAV 进程内滤镜图（2026-08 已实现，见关键 ADR-0100）**：
     「GIF 合成(FFmpeg)」用 `av.filter.Graph` 进程内跑 palettegen/paletteuse 业界事实标准
     管线（零新依赖），`diff_mode=rectangle` 编码时直接产出局部帧（gifsicle -O2 级）。
     与 wand「GIF 合成」（原样合成）平行：wand 管共享调色板精确控制（录屏冻结等
     确定性调色板场景），FFmpeg 管线管「调色板 + 编码时帧优化」一体。已知边界：
     ① paletteuse 在调色板到达前会 FIFO 缓冲全部帧（内存 ≈ 序列总像素，与 wand
     `MagickQuantizeImages` 全量装配同量级，非流式）；② paletteuse 的
-    Floyd-Steinberg 仿色对相同帧输出不同图案（ADR-0120 教训同样适用，录屏工作流
+    Floyd-Steinberg 仿色对相同帧输出不同图案（ADR-0096 教训同样适用，录屏工作流
     配无仿色或 Bayer 有序仿色）；③ FFmpeg 编码器对非整除帧速有 ±1 厘秒延迟取整。
-16. **WebP/APNG 动画导出 = Pillow 内建（2026-08 已实现，见关键 ADR-0125）**：
+16. **WebP/APNG 动画导出 = Pillow 内建（2026-08 已实现，见关键 ADR-0101）**：
     `WebpExportNode`/`ApngExportNode` 用 Pillow `save_all` 直接写动画（零新依赖）。
     ⚠️ **Pillow WebP 动画有损路径丢失 alpha**（透明区域写为不透明黑；单帧有损/动画
     无损均正常，Pillow #8101 同类缺陷）——序列含透明时后端自动强制无损编码，

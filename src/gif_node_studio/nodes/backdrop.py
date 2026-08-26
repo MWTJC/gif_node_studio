@@ -13,7 +13,7 @@ NodeGraphQt 内建背景框的标题只能弹窗重命名：``BackdropNodeItem.m
 - ``EditableBackdropNode``：项目版背景框节点，视图即上述图形项。其 ``type_``
   （= ``__identifier__.__name__``）指回内建的 ``nodeGraphQt.nodes.BackdropNode``，
   注册进工厂时替换内建注册——旧存档按 ``type_`` 反序列化时同样获得就地重命名能力。
-  节点列表图标与普通节点同机制：``backdrop_definition().icon``（ADR-0142 单一
+  节点列表图标与普通节点同机制：``backdrop_definition().icon``（ADR-0111 单一
   图标源）由节点库按钮 ``LibraryButton`` 读取显示；画布上背景框不再绘制图标。
   本节点新增两处画布特性（属性面板 Backdrop 标签页可调，存档可持久化）：
   - ``title_bar_height``（QSPIN_BOX，14–120，默认 26）——标题栏高度，绘制/标题
@@ -64,7 +64,7 @@ _backdrop_definition: "NodeDefinition | None" = None
 def backdrop_definition() -> "NodeDefinition":
     """背景框定义（惰性构造+缓存）：图标构建需要 QApplication，首次调用时创建。
 
-    ``NodeDefinition`` 的 ``icon`` 是必填字段且必须是非空 QIcon（ADR-0142），
+    ``NodeDefinition`` 的 ``icon`` 是必填字段且必须是非空 QIcon（ADR-0111），
     但 ``qta.icon`` 不能在模块导入期调用——见本模块头注释。调用方保证在
     QApplication 建立后调用（MainWindow 构造/创建背景框时）。
     """
@@ -74,7 +74,7 @@ def backdrop_definition() -> "NodeDefinition":
             kind="backdrop",
             title="背景框",
             category=NodeCategory.BACKDROP,
-            # 节点列表图标与普通节点同机制（ADR-0142）：glyph 直接写在定义处，
+            # 节点列表图标与普通节点同机制（ADR-0111）：glyph 直接写在定义处，
             # 想换图样改这一行即可（占位字形 fa6s.folder 的显式替代）。
             icon=category_icon(NodeCategory.BACKDROP, "mdi6.vector-square"),
         )
@@ -289,7 +289,7 @@ class EditableBackdropNode(BackdropNode):
 
     def __init__(self, qgraphics_views=None):
         super().__init__(qgraphics_views or InlineEditableBackdropNodeItem)
-        # 背景框颜色收编（ADR-0153 方案 C）：库默认青 (5,129,138) 未纳入配色——
+        # 背景框颜色收编（ADR-0118 方案 C）：库默认青 (5,129,138) 未纳入配色——
         # 标题栏/边框/框体填充改由 backdrop 锚点（低彩度蓝灰）压向背景的
         # 深色变体派生（低调容器，不抢节点风头）。set_color 走 set_property，
         # 与普通节点一致；背景框 color 同样被会话剥离，新旧存档兼容。

@@ -1,6 +1,6 @@
 """序列剃刀可视化：帧缩略图胶片条 + 可拖动的红色剃刀线（PR 剃刀工具式切割）。
 
-``RazorStripWidget`` 是「序列剃刀」节点的鼠标交互组件（胶片条画布，ADR-0135）：
+``RazorStripWidget`` 是「序列剃刀」节点的鼠标交互组件（胶片条画布，ADR-0107）：
 
 - 输入序列全部帧以缩略图横向铺成胶片条（等比缩放到固定行高，长序列自动
   跨帧采样显示——采样只影响**显示**，切割位置始终按帧边界精确映射）；
@@ -11,7 +11,7 @@
   发 ``gesture_begin`` / ``gesture_end``，供上层把整个拖拽折叠为一条撤销记录
   （与 ``CropOverlayWidget`` 同约定）；帧集合变化发 ``frames_changed``。
 
-``RazorStripPanel`` 是接管面板（ADR-0140）：容器内嵌胶片条 + 切割处两侧帧
+``RazorStripPanel`` 是接管面板（ADR-0109）：容器内嵌胶片条 + 切割处两侧帧
 实时预览（段A末帧/段B首帧）+ 切割位置只读，作为 ``RazorCutParam`` 的复合
 控件直接在节点内声明使用。
 
@@ -303,7 +303,7 @@ class RazorStripWidget(QtWidgets.QWidget):
 
 
 class RazorStripPanel(QtWidgets.QWidget):
-    """序列剃刀接管面板（复合控件，ADR-0140）：胶片条 + 切割处两侧帧预览 + 只读。
+    """序列剃刀接管面板（复合控件，ADR-0109）：胶片条 + 切割处两侧帧预览 + 只读。
 
     作为 ``RazorCutParam`` 的接管控件（``widget_factory=make_razor_panel``）在
     节点 params 中声明即排版，替代旧面板 ``razor_strip=True`` 构造标志。

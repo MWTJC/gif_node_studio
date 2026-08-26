@@ -136,7 +136,7 @@ RESAMPLE = ChoiceGroup(
 # 溢出居中裁剪，保证画面填满）/ 适合（保纵横比缩小到完整容纳，未填满区域用
 # 全透明黑 rgba(0,0,0,0) 填充，保证画面无裁剪）/ 不缩放（保持原尺寸：单轴超出
 # 画布时该轴居中裁剪到画布大小，未超出轴保持原尺寸居中摆放，未覆盖区域透明）。
-# 默认「适合」。「不缩放」为「序列叠加」节点新增（用户需求，ADR-0104），
+# 默认「适合」。「不缩放」为「序列叠加」节点新增（用户需求，ADR-0094），
 # 供像素画素材按 1:1 叠放；序列相加/分辨率统一共享同一下拉，行为一致。
 SCALE_STRATEGY = ChoiceGroup(
     "strategy",
@@ -363,7 +363,7 @@ PAN_INTERPOLATION = ChoiceGroup(
     default="双线性",
 )
 
-# 帧差静止保持节点（序列处理，见关键 ADR-0120）：静止像素判定的参考帧。
+# 帧差静止保持节点（序列处理，见关键 ADR-0096）：静止像素判定的参考帧。
 # - prev（前一帧，默认）：参考 = 上一帧的「保持后」结果（流式因果，
 #   内容变化后自动恢复静止判定，噪声不回流）；
 # - first（首帧）：参考 = 首帧的「保持后」结果（静止背景整体统一到首帧；
@@ -389,7 +389,7 @@ FREEZE_END = ChoiceGroup(
     default="第一帧",
 )
 
-# GIF 合成(FFmpeg)节点（PyAV 进程内 palettegen/paletteuse，见关键 ADR-0124）：
+# GIF 合成(FFmpeg)节点（PyAV 进程内 palettegen/paletteuse，见关键 ADR-0100）：
 # palettegen 的 stats_mode（机器键 = ffmpeg 滤镜参数值）。
 # - full（默认）：对**整段序列**统计颜色，生成全局共享调色板——与项目
 #   MagickQuantizeImages 共享调色板防闪烁哲学一致（区别于 gifski 的每帧
@@ -421,7 +421,7 @@ FLIP_DIRECTION = ChoiceGroup(
 # GIF 合成(FFmpeg)节点：paletteuse 的仿色方法（机器键 = ffmpeg 滤镜参数值，
 # 直接拼进滤镜参数串）。floyd_steinberg 与项目「颜色量化」默认一致；
 # sierra2_4a 为 ffmpeg paletteuse 默认。⚠️ FS 系误差扩散对相同帧输出不同
-# 图案（ADR-0120 实测「变化敏感」）——录屏冻结工作流配 none 或确定性
+# 图案（ADR-0096 实测「变化敏感」）——录屏冻结工作流配 none 或确定性
 # 有序仿色 bayer（bayer_scale 调图案粒度）。
 FFMPEG_DITHER = ChoiceGroup(
     "dither",

@@ -4,7 +4,7 @@
 PyAV 已是项目依赖（av>=18.0.0），其 ``av.filter.Graph`` 暴露全部 FFmpeg
 滤镜——业界事实标准的 GIF 管线 palettegen（两遍法调色板生成）+ paletteuse
 （调色板映射，含仿色/帧优化）因此**零新依赖**可用（见 [gif 生态调研存档]
-../../docs/research/gif-ecosystem-evaluation.md 与关键 ADR-0124）。
+../../docs/research/gif-ecosystem-evaluation.md 与关键 ADR-0100）。
 
 可行性验证与全部 API 陷阱见技能 node-based-media-processing-apps →
 references/pyav-inprocess-filter-graphs.md（2026-08 实测）：split 动态输出口
@@ -29,7 +29,7 @@ from PIL import Image
 
 # paletteuse 仿色方法（机器键 = ffmpeg 滤镜参数值，直接拼进滤镜参数串）。
 # floyd_steinberg 与项目「颜色量化」默认一致；sierra2_4a 为 ffmpeg 默认；
-# ⚠️ FS 系误差扩散对相同帧输出不同图案（ADR-0120 实测「变化敏感」）——
+# ⚠️ FS 系误差扩散对相同帧输出不同图案（ADR-0096 实测「变化敏感」）——
 # 录屏冻结工作流配 none 或确定性有序仿色 bayer（bayer_scale 调粒度）。
 DITHER_KEYS = frozenset({"none", "floyd_steinberg", "atkinson", "sierra2_4a", "bayer", "heckbert"})
 

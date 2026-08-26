@@ -68,7 +68,7 @@ class LibraryButton(QtWidgets.QPushButton):
     信息密度与扫读效率更高。
 
     图标来源 = 节点的单一定义（``definition.icon``，qtawesome 叠加图标，
-    与节点标题栏同源，ADR-0142）。悬停仍通知主窗口显示对应节点类型说明。
+    与节点标题栏同源，ADR-0111）。悬停仍通知主窗口显示对应节点类型说明。
     """
 
     hover_entered = QtCore.Signal(object)
@@ -81,7 +81,7 @@ class LibraryButton(QtWidgets.QPushButton):
         super().__init__(definition.title, parent)
         self.definition = definition
         self.help_text = help_text
-        # 分类图标：与节点标题栏同源（definition.icon，ADR-0142），18px 缩略。
+        # 分类图标：与节点标题栏同源（definition.icon，ADR-0111），18px 缩略。
         icon = definition.icon
         if not icon.isNull():
             self.setIcon(icon)

@@ -11,14 +11,14 @@ PIL / numpy / qtawesome 等重量级库；重量级库的加载由 ``app.main()`
 默认不透明，logo 带透明通道——必须设 ``WA_TranslucentBackground``，否则
 GIF 的透明区域显示为不透明底色。
 
-**异步化（ADR-0093 增补）**：启动期间重量级库（NodeGraphQt / PyAV / wand /
+**异步化（ADR-0088 增补）**：启动期间重量级库（NodeGraphQt / PyAV / wand /
 PIL / numpy / qtawesome）的导入与运行时探测由 ``app.main()`` 放进**后台
 线程**（``asyncio.to_thread``），主线程事件循环保持空闲——QMovie 帧定时器
 随事件循环正常触发，动画在整个导入期间**流畅推进**（同步导入会阻塞主线程，
 动画只能停在当前帧）。Qt 控件（MainWindow 等）仍在主线程构建（协程 await
 返回之后）。
 
-**构造期泵动（ADR-0131 增补）**：MainWindow 控件构建段仍是主线程同步块
+**构造期泵动（ADR-0103 增补）**：MainWindow 控件构建段仍是主线程同步块
 （实测真实显示 ~1.3s，其中节点定义缓存实例化 46 个节点控件占 ~0.6s），期间
 事件循环被占满、动画会冻结。修复：MainWindow 构造阶段边界泵动
 ``processEvents(ExcludeUserInputEvents)``，且节点定义缓存构建热点内部每 4 个

@@ -49,7 +49,7 @@ class ParameterPanel(QtWidgets.QWidget):
     }
 
     def __init__(self, definition: NodeDefinition, parent=None):
-        """面板完全由节点声明驱动（ADR-0140），不再接收构造标志：
+        """面板完全由节点声明驱动（ADR-0109），不再接收构造标志：
 
         - ``definition.panel``（``PanelSpec``）—— 显示/装饰特征（scrub 滑条、
           1:1 预览、透明背景选项、导出按钮）；

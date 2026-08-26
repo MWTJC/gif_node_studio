@@ -1,7 +1,7 @@
 """媒体后端：MediaBackend 单类。
 
-2026-08 代码整理（见关键 ADR-0123）：撤销 ADR-0082 的 mixin 拆分，与 MainWindow 同源
-问题（ADR-0122）——mixin 内跨文件引用无法被 IDE 静态分析定位。现收敛为单类：
+2026-08 代码整理（见关键 ADR-0099）：撤销 ADR-0082 的 mixin 拆分，与 MainWindow 同源
+问题（ADR-0098）——mixin 内跨文件引用无法被 IDE 静态分析定位。现收敛为单类：
 七个职责区段（格式化/颜色/序列/导出/量化/分析/缓存）以区段注释分组；无状态
 辅助提升为模块级纯函数。
 
@@ -64,7 +64,7 @@ from .palettes import _palette_png_blob, _websafe_map_blob, system_palette_blob
 ProgressReporter = Callable[[float | None, str], None]
 
 # ---------------------------------------------------------------------------
-# 模块级纯函数（无窗口状态；原模块级函数 + 由 mixin 提升，ADR-0123）
+# 模块级纯函数（无窗口状态；原模块级函数 + 由 mixin 提升，ADR-0099）
 # ---------------------------------------------------------------------------
 
 
@@ -140,7 +140,7 @@ def _sequence_within_color_budget(frames, budget: int = 256) -> bool:
     - 并集用 Python set 累积（每帧 ≤ budget 项，内存有界），超过 budget 即
       短路返回 False；
     - RGBA 计数（含 Alpha）：对 GIF 1-bit 透明语义偏保守，安全；
-    - 供 ``_assemble_gif`` 判定「已 ≤256 色 → 跳过二次量化」（ADR-0121）。
+    - 供 ``_assemble_gif`` 判定「已 ≤256 色 → 跳过二次量化」（ADR-0097）。
     """
     seen: set[tuple[int, int, int, int]] = set()
     for path in frames:
@@ -1851,7 +1851,7 @@ class MediaBackend:
     ) -> Path:
         """GIF 导出（FFmpeg palettegen/paletteuse 管线，PyAV 进程内）。
 
-        对应[关键 ADR-0124]的「GIF 合成(FFmpeg)」节点后端：业界事实标准
+        对应[关键 ADR-0100]的「GIF 合成(FFmpeg)」节点后端：业界事实标准
         管线 palettegen（整段序列共享调色板，与 wand MagickQuantizeImages
         哲学一致）→ paletteuse（仿色/帧优化）→ gif 编码器；``diff_mode``
         开启时编码器**直接产出局部帧**（gifsicle -O2 级帧优化，无需后处理）。
@@ -1884,7 +1884,7 @@ class MediaBackend:
         lossless: bool = False,
         width_percent: int = 100,
     ) -> Path:
-        """WebP 动画导出（Pillow 内建，零新依赖，见[关键 ADR-0125]）。
+        """WebP 动画导出（Pillow 内建，零新依赖，见[关键 ADR-0101]）。
 
         RGBA 逐帧保留 alpha（WebP 动画支持全透明通道）；``lossless`` 勾选时
         用无损编码（体积更大），否则 ``quality`` 0–100 有损编码。
@@ -1909,7 +1909,7 @@ class MediaBackend:
         fps: float | None = None,
         width_percent: int = 100,
     ) -> Path:
-        """APNG 动画导出（Pillow 内建，零新依赖，见[关键 ADR-0125]）。
+        """APNG 动画导出（Pillow 内建，零新依赖，见[关键 ADR-0101]）。
 
         APNG 为无损格式（PNG 帧 + acTL 动画块），alpha 全保留。
         """
@@ -2099,7 +2099,7 @@ class MediaBackend:
         帧间未变化区域全幅存储（旧版内容包围盒裁剪及其 1px 背景色边距
         机制已移除，优化交由后续「GIF 优化」节点/gifsicle 承担）。
 
-        量化步骤（见[关键 ADR-0121]）：整条序列的跨帧颜色并集 ≤256 且未发生
+        量化步骤（见[关键 ADR-0097]）：整条序列的跨帧颜色并集 ≤256 且未发生
         缩放时**跳过二次量化**——上游「颜色量化」节点已确定调色板/仿色
         （ADR-0077 语义），导出不再用 256-FS 重新仿色（IM Floyd-Steinberg
         误差扩散对相同帧也输出不同图案，会破坏「帧差静止保持」的逐帧冻结

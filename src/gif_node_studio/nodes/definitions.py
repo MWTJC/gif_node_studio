@@ -7,7 +7,7 @@
 
 ``NodeDefinition.icon`` 持有一个 Qt ``QIcon``（qtawesome 叠加图标，构建见
 ``icon_resource.category_icon``）——图标从节点的单一定义出发，节点标题栏
-（``StudioNodeItem``）与节点库（``LibraryButton``）都只读它（ADR-0142）。
+（``StudioNodeItem``）与节点库（``LibraryButton``）都只读它（ADR-0111）。
 """
 
 from __future__ import annotations
@@ -34,11 +34,11 @@ class NodeCategory(str, Enum):
 
     每类携带：
     - ``spec`` —— 分类锚点 ``ColorSpec(hue, tone)``（查 Material 2014 色板，
-      ADR-0146 选型 B：不再写死 hex；换档位/换色相改一处）。
+      ADR-0114 选型 B：不再写死 hex；换档位/换色相改一处）。
     - ``color`` —— 锚点查表后的分类主色（``spec.hex``，Material 400 系为主；
       深色节点图上可辨）。标题栏分类色条与图标底板同源：
       ``icon_resource.category_color`` 只读这里，不再维护平行色表
-      （ADR-0142 替代 ADR-0141 的 CATEGORY_COLORS）。
+      （ADR-0111 替代 ADR-0110 的 CATEGORY_COLORS）。
     - ``icon_options`` —— 叠加图标 ``qta.icon`` 的**整个 options 参数**（底板色
       + 白形样式），统一维护类型颜色方案；节点定义处只写
       ``category_icon(category, glyph)``（见 icon_resource），上层图样
@@ -48,7 +48,7 @@ class NodeCategory(str, Enum):
     INPUT = ("输入", ColorSpec.ring("input"))
     PREFORMAT = ("预格式化", ColorSpec.ring("preformat"))
     # FORMAT/PREFORMAT/INPUT 取 OKLCH 等距环相邻三点（156°→192°→228°），
-    # 「绿→青绿→青」数据流色相渐变（ADR-0152 方案 B-1，见 OKLCH_ANCHORS 注释）。
+    # 「绿→青绿→青」数据流色相渐变（ADR-0117 方案 B-1，见 OKLCH_ANCHORS 注释）。
     FORMAT = ("格式化", ColorSpec.ring("format"))
     SEQUENCE = ("序列处理", ColorSpec.ring("sequence"))
     PROCESS = ("一般处理", ColorSpec.ring("process"))
@@ -69,7 +69,7 @@ class NodeCategory(str, Enum):
         obj.spec = spec
         obj.color = spec.hex  # 查 Material 2014 色板（大写 #RRGGBB）
         # 叠加图标 options：底层=分类主色实心方块，上层=白形缩小居中。
-        #  改用实心方块，色值不再压暗——分类主色即底板色，见 ADR-0142。）
+        #  改用实心方块，色值不再压暗——分类主色即底板色，见 ADR-0111。）
         obj.icon_options = (
             {"color": obj.color},
             {"color": "white", "scale_factor": 0.8},
@@ -189,7 +189,7 @@ class TakeoverParam(ParamDefinition):
     """接管型参数声明：面板不生成常规行，由复合控件接管（序列剃刀/可视化裁剪等）。
 
     ``ParameterPanel`` 对 ``TakeoverParam`` 子类统一处理（不再按面板构造标志
-    特判，见 ADR-0140）：接管 ``owned`` 参数的值读写、保留 ``linked`` 参数的
+    特判，见 ADR-0109）：接管 ``owned`` 参数的值读写、保留 ``linked`` 参数的
     常规行并与控件联动、按 ``data_source`` 声明外部数据需求。
 
     - ``owned`` —— 本控件接管（不生成常规行）的参数名；值由控件统一读写
@@ -254,7 +254,7 @@ class CropOverlayParam(TakeoverParam):
 
 @dataclass(frozen=True)
 class PanelSpec:
-    """面板显示/装饰声明（与 Qt 无关）：替代 ParameterPanel 构造标志（ADR-0140）。
+    """面板显示/装饰声明（与 Qt 无关）：替代 ParameterPanel 构造标志（ADR-0109）。
 
     - ``scrub_frames`` —— 预览区加可拖动帧滑条（不承载参数值）；
     - ``preview_1to1`` —— 预览框按素材原始像素 1:1（框 = 物理像素 ÷ 当前 DPR）；
@@ -350,7 +350,7 @@ class NodeDefinition:
     outputs: tuple[PortDefinition, ...] = ()
     params: tuple[ParamDefinition, ...] = ()
     # 面板显示/装饰声明（scrub 滑条/1:1/透明背景/导出按钮）；接管型组件
-    # 由 params 里的 TakeoverParam 声明，面板按类型统一处理（ADR-0140）。
+    # 由 params 里的 TakeoverParam 声明，面板按类型统一处理（ADR-0109）。
     panel: PanelSpec = PanelSpec()
 
     def __post_init__(self) -> None:

@@ -73,7 +73,7 @@ class SequenceAddNode(SequenceNode):
     参数：resample/strategy（ChoiceParam 下拉）
     组件：帧滑条（PanelSpec.scrub_frames）
 
-    端口位约定（ADR-0104）：待处理序列（被缩放追加的 B）在上、基准序列
+    端口位约定（ADR-0094）：待处理序列（被缩放追加的 B）在上、基准序列
     （决定画布与输出顺序的 A）在下——与「分辨率统一」「序列长度统一」一致。
     """
 
@@ -130,7 +130,7 @@ class SequenceOverlayNode(SequenceNode):
     参数：resample/strategy（ChoiceParam 下拉）
     组件：帧滑条（PanelSpec.scrub_frames）
 
-    端口位约定（ADR-0104）：基础序列（A，画布/底层，决定输出长度与分辨率）
+    端口位约定（ADR-0094）：基础序列（A，画布/底层，决定输出长度与分辨率）
     在上、叠加序列（B，顶层）在下——与「A通道合并」的 RGB/透明度端口顺序一致。
     """
 
@@ -186,7 +186,7 @@ class SequenceTrimNode(SequenceNode):
     参数：start/end（IntParam spin 数值框，被 TrimRangeParam 接管不生成常规行）
     组件：区间截取胶片条（TrimStripPanel 双手柄接管，PR 时间轴式）
 
-    从「起始/结束帧两个数值框」升级为「胶片条双手柄拖拽」（ADR-0150，与
+    从「起始/结束帧两个数值框」升级为「胶片条双手柄拖拽」（ADR-0115，与
     序列剃刀同构）：蓝色起始手柄/橙色结束手柄标记区间，区间内部高亮、外部
     压暗，拖拽实时预览区间首尾帧（起始帧 / 结束帧，不依赖运行）；``start``/
     ``end`` 仍为 0 基切片下标、参数名/值域与旧版一致——旧存档读取透明。
@@ -207,7 +207,7 @@ class SequenceTrimNode(SequenceNode):
                     # left/top/right/bottom 同款「纯声明 + 常规参数」模式）。
                     IntParam("start", "起始帧", default=0, minimum=0, maximum=1000000, widget="spin"),
                     IntParam("end", "结束帧", default=1, minimum=5, maximum=1000000, widget="spin"),
-                    # 接管型参数（ADR-0140/ADR-0150）：面板用双手柄胶片条
+                    # 接管型参数（ADR-0109/ADR-0115）：面板用双手柄胶片条
                     # （TrimStripPanel）接管 start/end 参数行，值由拖拽直接
                     # 读写，不再生成数值滑条。
                     TrimRangeParam(
@@ -267,7 +267,7 @@ class SequenceRazorNode(SequenceNode):
                     PortDefinition("段B", PortType.SEQUENCE, show_name=True),
                 ),
                 params=(
-                    # 接管型参数（ADR-0140）：面板用胶片条（RazorStripPanel）
+                    # 接管型参数（ADR-0109）：面板用胶片条（RazorStripPanel）
                     # 接管 cut 参数行，值由拖拽直接读写，不再生成数值滑条。
                     RazorCutParam(
                         "cut", "切割帧",
@@ -304,7 +304,7 @@ class ResolutionAlignNode(SequenceNode):
     参数：resample/strategy（ChoiceParam 下拉）
     组件：帧滑条（PanelSpec.scrub_frames）
 
-    端口位约定（ADR-0104）：待处理序列（被缩放的 B，也是输出）在上、
+    端口位约定（ADR-0094）：待处理序列（被缩放的 B，也是输出）在上、
     基准序列（决定目标分辨率的 A）在下。
     """
 
@@ -360,7 +360,7 @@ class LengthAlignNode(SequenceNode):
     参数：method（ChoiceParam 下拉）
     组件：帧滑条（PanelSpec.scrub_frames）
 
-    端口位约定（ADR-0104）：待处理序列（被统一长度的 B，也是输出）在上、
+    端口位约定（ADR-0094）：待处理序列（被统一长度的 B，也是输出）在上、
     基准序列（决定目标长度的 A）在下。
     """
 
@@ -452,7 +452,7 @@ class StaticHoldNode(SequenceNode):
     参数：threshold/neighbors（IntParam 滑条+数值框）、reference（ChoiceParam 下拉）
     组件：帧滑条（PanelSpec.scrub_frames）
 
-    针对「电脑录屏 → GIF」场景（见关键 ADR-0120）：录屏编码器（H.264/HEVC）
+    针对「电脑录屏 → GIF」场景（见关键 ADR-0096）：录屏编码器（H.264/HEVC）
     在静止 UI 区域留下逐帧 ±1~3 级的量化噪声，颜色量化的扩散仿色会把它
     放大成「烂噪」图案、浪费共享调色板条目并造成帧间闪烁，且使 gifsicle
     帧优化（逐像素精确比较）失效——静止区域每帧像素都不同，无法合并为
