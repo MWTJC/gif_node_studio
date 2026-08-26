@@ -18,11 +18,15 @@
 3. **孤立源节点贴近输出目标**（用户新增）：入度 0 的源节点不再堆在层 0，
    而是下放到 ``min(消费者层) - 1``（``_source_sink``）——节点的直连输入
    中若有孤立 node，贴近其输出目标以强调局部作用性；跨级边随之缩短。
-4. **布局宽度以列数衡量，最短路径深度保底**（用户新增）：任一层合并
-   （方形化）不得把任一源→终点链压到短于其最短路径节点数
-   （``_shortest_path_floor`` 传入 ``_squarify_layers`` 的 floor_pairs）。
-5. **方向性由构造保证**：任意边 u→v 恒有 layer(u) ≤ layer(v)（无任何
-   后置平移——ADR-0108 失败的根源是布局后组块平移破坏了拓扑方向）。
+4. **布局宽度以列数衡量，最长路径深度保底**（用户 2026-08 修订）：宽度
+   最小宽度 = 从起点到对应终点**最长**路径所经过的节点数——任一层合并
+   （方形化）不得把任一源→终点链压到短于其最长路径节点数
+   （``_longest_path_floor`` 传入 ``_squarify_layers`` 的 floor_pairs），
+   否则扇形扩散节点（同一节点输出到多种级别节点）的消费者会被压到与
+   输入同列，破坏「节点恒位于所有输出目标左边」。
+5. **方向性由构造保证**：任意边 u→v 恒有 layer(u) < layer(v)（严格递增，
+   无同列边——扇入钳制已移除；无任何后置平移——ADR-0108 失败的根源是布局后
+   组块平移破坏了拓扑方向）。
 6. **无遮挡由逐级 gap 打包复合保证**：每级内部节点/超节点间距 ≥ gap，
    组块尺寸 = 内容 bbox + 内边距（含 ``nest_inset``：含嵌套子框的父框
    加大内边距，嵌套框四周可见父框底色）。
@@ -169,15 +173,16 @@ def _sink_anchored_layers(
     edges: list[tuple[str, str]],
     anchors: set[str],
 ) -> tuple[list[list[str]], dict[str, int]]:
-    """终点锚定分层：层 = D − 到锚的最长距离；锚的直连输入钳制 dist=1。
+    """终点锚定分层：层 = D − 到锚的最长距离。
 
-    - 锚（语义终点）在最右列 D；锚的直连输入全部在 D−1（**同一列**，
-      扇入对齐）；锚的下游侧输出（如 ico分辨率查看）在核心之后一列；
+    - 锚（语义终点）在最右列 D；锚的直连输入按其**自然最长路深度**分层
+      （菱形结构 A→B→锚 且 A→锚：A 深度 2 在 B 左侧一列，B 深度 1 在
+      扇入列）——**不做扇入钳制**：钳制会把菱形消费者拉到与输入同列，
+      违反「节点恒位于所有输出目标左边」（用户 2026-08 修订，见
+      logo_sand.json 手排基准：A通道合并 2 恒在 分辨率统一 18/12/13/14
+      左侧）；锚的下游侧输出（如 ico分辨率查看）在核心之后一列；
     - 不达锚的节点（中游分叉叶子，如 gif调色板查看 ← 颜色量化）从
       「最近核心祖先」向后排，方向保持；
-    - 扇入钳制（菱形结构 A→B→锚 且 A→锚）：直连输入的最长路深度可能 >1，
-      当其所有后继 dist ≤ 1 时强制 dist=1（同列），否则保持最长路
-      （避免方向反转）；同列边在列内垂直呈现。
     - 无锚/空边时退化为单层（调用方在无锚时改用源侧最长路，见
       ``_CompoundLayout._layout_level``）。
     """
@@ -202,6 +207,7 @@ def _sink_anchored_layers(
                 dq.append(up)
 
     # 反向最长路：dist(up) = max(dist(up), dist(cur) + 1)；锚 dist=0。
+    # 任意边 u→v 恒有 dist(u) ≥ dist(v)+1 → 层严格递增（无同列边）。
     dist: dict[str, int] = {n: 0 for n in anchors if n in ids}
     for cur in order:
         dc = dist.get(cur)
@@ -209,19 +215,6 @@ def _sink_anchored_layers(
             continue
         for up in pred[cur]:
             dist[up] = max(dist.get(up, -1), dc + 1)
-
-    # 扇入钳制（终点直连输入同列）。仅当该输入的所有后继 dist ≤ 1 时钳制。
-    changed = True
-    while changed:
-        changed = False
-        for a in anchors:
-            if a not in ids:
-                continue
-            for u, v in edges:
-                if v == a and u in dist and dist[u] > 1:
-                    if all(dist.get(w, 1) <= 1 for w in succ.get(u, ())):
-                        dist[u] = 1
-                        changed = True
 
     # 非核心节点（不达锚）：从核心边界向后 —— fwd[核心] = 其层号，
     # 下游分叉叶子 = 最近核心祖先的层号 + 1（方向保持）。
@@ -262,7 +255,7 @@ def _sink_anchored_layers(
 
 
 # ---------------------------------------------------------------------------
-# 源节点下放 + 最短路径列数下限
+# 源节点下放 + 最长路径列数下限
 # ---------------------------------------------------------------------------
 
 
@@ -305,39 +298,54 @@ def _source_sink(
     return layers, layer_of
 
 
-def _shortest_path_floor(
+def _longest_path_floor(
     ids: list[str],
     edges: list[tuple[str, str]],
     sources: set[str],
     terminals: set[str],
 ) -> dict[tuple[str, str], int]:
-    """源→终点最短路径节点数（列数下限），用于方形化合并守卫。
+    """源→终点**最长**路径节点数（列数下限），用于方形化合并守卫。
 
-    ``{(源id, 终点id): 最短路径节点数}``；对每个可达源→终点对做 BFS。
-    用户语义：布局宽度以列数衡量，最小列数 = 起点到对应终点最短路径
-    所经过的节点数——链不可被层合并压到短于其最短路径深度。
+    ``{(源id, 终点id): 最长路径节点数}``；对每个源做可达子图拓扑 DP。
+    用户语义（2026-08 修订）：布局宽度的最小宽度（列数）= 从起点到对应
+    终点**最长**路径所经过的节点数——同一节点输出到多种级别节点（扇形
+    扩散）时，所有输出目标必须保持在它右侧：最长路径层已保证任意边
+    层严格递增，层合并不得把任一源→终点链压到短于其最长路径深度
+    （否则消费者可能被压到与输入同列，破坏「节点恒位于输出目标左边」）。
     """
     id_set = set(ids)
     succ: dict[str, list[str]] = {n: [] for n in ids}
+    indeg: dict[str, int] = {n: 0 for n in ids}
     for u, v in edges:
         if u in id_set and v in id_set:
             succ[u].append(v)
+            indeg[v] += 1
+    # 全局拓扑序（DAG；环忽略，布局不崩）。
+    indeg2 = dict(indeg)
+    dq = deque(n for n in ids if indeg2[n] == 0)
+    topo: list[str] = []
+    while dq:
+        cur = dq.popleft()
+        topo.append(cur)
+        for w in succ[cur]:
+            indeg2[w] -= 1
+            if indeg2[w] == 0:
+                dq.append(w)
     floor: dict[tuple[str, str], int] = {}
     for s in sources:
         if s not in id_set:
             continue
-        dist: dict[str, int] = {s: 1}
-        dq = deque([s])
-        while dq:
-            cur = dq.popleft()
-            for nxt in succ[cur]:
-                if nxt in dist:
-                    continue
-                dist[nxt] = dist[cur] + 1
-                dq.append(nxt)
+        # 拓扑 DP：dist_to[w] = 从 s 到 w 的最长路径节点数（可达子图内）。
+        dist_to: dict[str, int] = {s: 1}
+        for v in topo:
+            if v not in dist_to:
+                continue
+            dv = dist_to[v]
+            for w in succ[v]:
+                dist_to[w] = max(dist_to.get(w, 0), dv + 1)
         for t in terminals:
-            if t in dist and t != s:
-                floor[(s, t)] = dist[t]
+            if t in dist_to and t != s:
+                floor[(s, t)] = dist_to[t]
     return floor
 
 
@@ -493,9 +501,10 @@ class _CompoundLayout:
                 protected.add(u)
                 protected.add(v)
 
-        # 列数下限（用户语义：宽度以列数衡量，最小 = 源→终点最短路径节点数）：
-        # 层合并不得压垮任一源→终点链。源 = 本层入度 0 的 item；终点 =
-        # 锚 + 本层出度 0 的 item。
+        # 列数下限（用户语义：宽度最小宽度 = 源→终点**最长**路径节点数）：
+        # 层合并不得压垮任一源→终点链（否则扇形扩散节点的消费者可能被
+        # 压到与输入同列，违反「节点恒位于所有输出目标左边」）。源 = 本层
+        # 入度 0 的 item；终点 = 锚 + 本层出度 0 的 item。
         pred_local: dict[str, list[str]] = {i: [] for i in item_ids}
         succ_local: dict[str, list[str]] = {i: [] for i in item_ids}
         for u, v in local_edges:
@@ -503,7 +512,7 @@ class _CompoundLayout:
             succ_local[u].append(v)
         sources = {i for i in item_ids if not pred_local[i]}
         terminals = set(anchors) | {i for i in item_ids if not succ_local[i]}
-        floor_pairs = _shortest_path_floor(item_ids, local_edges, sources, terminals)
+        floor_pairs = _longest_path_floor(item_ids, local_edges, sources, terminals)
 
         # 方形化（保护层不参与合并；跨度下限不破）
         if len(layers) > 1:
