@@ -6,7 +6,8 @@
 组内/根级复用 graph_layout 的 barycenter / 方形化 / 列拆分（新增
 ``protected`` 参数避免拆散终点输入列）。
 
-语义（用户需求，2026-08，见 docs/research/compound-layout-feasibility.md）：
+语义（用户需求，2026-08，见 docs/research/compound-layout-feasibility.md，
+用户手排基准 logo_sand.json 的指标对比见 tests/test_compound_layout.py）：
 
 1. **终点节点语义明确性优先**：以语义终点（EXPORT 类节点，如 ico合成）为锚
    做**反向最长路分层**——终点的全部直连输入落在同一层（同一列），列内
@@ -14,14 +15,23 @@
 2. **背景板 = 输出端口并集节点**：组提升为超节点时出边 = 成员出边并集；
    组内无显式终点时以「有组外出边的成员」为伪锚，组内流水线向右对齐到
    组的输出侧。
-3. **方向性由构造保证**：任意边 u→v 恒有 layer(u) ≤ layer(v)（无任何
+3. **孤立源节点贴近输出目标**（用户新增）：入度 0 的源节点不再堆在层 0，
+   而是下放到 ``min(消费者层) - 1``（``_source_sink``）——节点的直连输入
+   中若有孤立 node，贴近其输出目标以强调局部作用性；跨级边随之缩短。
+4. **布局宽度以列数衡量，最短路径深度保底**（用户新增）：任一层合并
+   （方形化）不得把任一源→终点链压到短于其最短路径节点数
+   （``_shortest_path_floor`` 传入 ``_squarify_layers`` 的 floor_pairs）。
+5. **方向性由构造保证**：任意边 u→v 恒有 layer(u) ≤ layer(v)（无任何
    后置平移——ADR-0108 失败的根源是布局后组块平移破坏了拓扑方向）。
-4. **无遮挡由逐级 gap 打包复合保证**：每级内部节点/超节点间距 ≥ gap，
+6. **无遮挡由逐级 gap 打包复合保证**：每级内部节点/超节点间距 ≥ gap，
    组块尺寸 = 内容 bbox + 内边距（含 ``nest_inset``：含嵌套子框的父框
    加大内边距，嵌套框四周可见父框底色）。
-5. **保护层**：锚层与锚直连输入层不参与方形化合并与列拆分（否则终点
+7. **保护层**：锚层与锚直连输入层不参与方形化合并与列拆分（否则终点
    输入列会被拆散，破坏「同一级别语义」）；保护以节点 id 集传递
    （层索引在合并后会漂移，不可靠）。
+8. **几何容差（eps）**：成员/嵌套判定容忍节点实际渲染尺寸与存档尺寸的
+   漂移（NodeGraphQt 重绘后视图尺寸变化，成员可能恰好越出框边几像素），
+   默认 20px，防止成员被误判为游离节点后整体脱框。
 
 调用方职责（UI 适配层，见实现方案）：成员快照（``backdrop.nodes()``
 按位置判定，布局前必须记录）、语义终点/端口序提取（注册表 EXPORT_KIND
@@ -69,6 +79,7 @@ def layout_compound(
     *,
     anchors: set[str] | None = None,
     sink_input_order: dict[str, list[str]] | None = None,
+    eps: float = 20.0,
     h_gap: float = 80.0,
     v_gap: float = 24.0,
     max_h_gap: float = 160.0,
@@ -92,6 +103,11 @@ def layout_compound(
             用于终点输入列内排序（终点语义优先级最高，覆盖 barycenter）。
         nest_inset: 含嵌套子框的父框额外内边距（左/右 ≥ nest_inset，
             上/下 ≥ 0.6·nest_inset；嵌套框四周可见父框底色）。
+        eps: 成员/嵌套判定的几何容差（像素）。节点实际渲染尺寸可能与
+            存档尺寸有漂移（NodeGraphQt 重绘后视图尺寸变化），导致成员
+            恰好越出框边几像素而被误判为游离节点、布局后整体脱框——
+            以 eps 容忍越界（默认 20px，足够覆盖渲染漂移，且远小于
+            正常内边距 30px+，不会误收真正游离的节点）。
         max_aspect_ratio: 组内方形化阈值；根级固定 0（不合并，保持带结构）。
 
     Returns:
@@ -102,6 +118,7 @@ def layout_compound(
         nodes, edges, groups, saved_positions,
         anchors=anchors,
         sink_input_order=sink_input_order,
+        eps=eps,
         h_gap=h_gap,
         v_gap=v_gap,
         max_h_gap=max_h_gap,
@@ -122,6 +139,20 @@ def _rect(x: float, y: float, w: float, h: float) -> tuple[float, float, float, 
 
 def _contains(big: tuple[float, float, float, float], small: tuple[float, float, float, float]) -> bool:
     return big[0] <= small[0] and big[1] <= small[1] and small[2] <= big[2] and small[3] <= big[3]
+
+
+def _contains_eps(
+    big: tuple[float, float, float, float],
+    small: tuple[float, float, float, float],
+    eps: float,
+) -> bool:
+    """容差包含：小矩形可越出大矩形边界至多 eps（几何漂移容忍）。"""
+    return (
+        big[0] - eps <= small[0]
+        and big[1] - eps <= small[1]
+        and small[2] <= big[2] + eps
+        and small[3] <= big[3] + eps
+    )
 
 
 def _group_rect(g: GroupBox) -> tuple[float, float, float, float]:
@@ -220,11 +251,94 @@ def _sink_anchored_layers(
             layer[n] = 0
     count = max(layer.values(), default=0) + 1
     layers: list[list[str]] = [[] for _ in range(count)]
-    for n in sorted(comp_ids):
+    # 层内初始顺序 = 输入顺序（comp_ids）而非 sorted(id)：反序列化每次生成
+    # 随机节点 id，按 id 排序会导致跨运行列内顺序翻转（barycenter 稳定排序
+    # 保持初始顺序）——实测 UI 路径两次运行 y 序不一致。
+    for n in comp_ids:
         layers[layer[n]].append(n)
     layers = [col for col in layers if col]
     layer_of = {n: i for i, col in enumerate(layers) for n in col}
     return layers, layer_of
+
+
+# ---------------------------------------------------------------------------
+# 源节点下放 + 最短路径列数下限
+# ---------------------------------------------------------------------------
+
+
+def _source_sink(
+    layers: list[list[str]],
+    layer_of: dict[str, int],
+    edges: list[tuple[str, str]],
+) -> tuple[list[list[str]], dict[str, int]]:
+    """孤立源节点下放：入度 0 的节点下沉到 ``min(消费者层) - 1``。
+
+    用户语义（2026-08，logo_sand.json 手排基准）：节点的直连输入中若有
+    孤立 node（入度 0 的源），应贴近其输出目标，强调局部作用性——源节点
+    不再全部堆在层 0，而是紧贴消费它的节点前一列（方向恒保持：目标层
+    < 消费者层）。源节点无入边，移动不影响其他节点层号，单遍即可；
+    空层移除后层号重排。
+    """
+    ids = {n for col in layers for n in col}
+    pred: dict[str, list[str]] = {n: [] for n in ids}
+    succ: dict[str, list[str]] = {n: [] for n in ids}
+    for u, v in edges:
+        if u in ids and v in ids:
+            pred[v].append(u)
+            succ[u].append(v)
+    layers = [list(c) for c in layers]
+    # 迭代顺序 = 层顺序快照（确定性；不按 id 排序——反序列化生成的随机 id
+    # 会破坏跨运行确定性；且避免迭代中修改 layers 列表）。
+    order = [u for col in layers for u in col]
+    for u in order:
+        if pred[u] or not succ[u]:
+            continue
+        cur = layer_of[u]
+        target = min(layer_of[v] for v in succ[u]) - 1
+        if target <= cur:
+            continue
+        layers[cur].remove(u)
+        layers[target].append(u)
+        layer_of[u] = target
+    layers = [c for c in layers if c]
+    layer_of = {n: i for i, c in enumerate(layers) for n in c}
+    return layers, layer_of
+
+
+def _shortest_path_floor(
+    ids: list[str],
+    edges: list[tuple[str, str]],
+    sources: set[str],
+    terminals: set[str],
+) -> dict[tuple[str, str], int]:
+    """源→终点最短路径节点数（列数下限），用于方形化合并守卫。
+
+    ``{(源id, 终点id): 最短路径节点数}``；对每个可达源→终点对做 BFS。
+    用户语义：布局宽度以列数衡量，最小列数 = 起点到对应终点最短路径
+    所经过的节点数——链不可被层合并压到短于其最短路径深度。
+    """
+    id_set = set(ids)
+    succ: dict[str, list[str]] = {n: [] for n in ids}
+    for u, v in edges:
+        if u in id_set and v in id_set:
+            succ[u].append(v)
+    floor: dict[tuple[str, str], int] = {}
+    for s in sources:
+        if s not in id_set:
+            continue
+        dist: dict[str, int] = {s: 1}
+        dq = deque([s])
+        while dq:
+            cur = dq.popleft()
+            for nxt in succ[cur]:
+                if nxt in dist:
+                    continue
+                dist[nxt] = dist[cur] + 1
+                dq.append(nxt)
+        for t in terminals:
+            if t in dist and t != s:
+                floor[(s, t)] = dist[t]
+    return floor
 
 
 # ---------------------------------------------------------------------------
@@ -244,6 +358,7 @@ class _CompoundLayout:
         *,
         anchors: set[str] | None,
         sink_input_order: dict[str, list[str]] | None,
+        eps: float,
         h_gap: float,
         v_gap: float,
         max_h_gap: float,
@@ -260,6 +375,7 @@ class _CompoundLayout:
             raise ValueError("layout_compound: 组框 id 重复")
         self.anchors = set(anchors or ())
         self.sink_input_order = sink_input_order or {}
+        self.eps = eps
         self.h_gap = h_gap
         self.v_gap = v_gap
         self.max_h_gap = max_h_gap
@@ -271,7 +387,7 @@ class _CompoundLayout:
         known = set(self.by_id) | set(self.groups)
         self.edges = sorted({(u, v) for u, v in edges if u in known and v in known})
 
-        self.root, self.tree = _decompose(self.by_id, self.groups, self.saved_positions)
+        self.root, self.tree = _decompose(self.by_id, self.groups, self.saved_positions, self.eps)
         self.group_has_anchor = self._compute_group_anchors()
         # 组块缓存：{gid: {members, item_pos, pos(局部), w, h, parent_local}}
         self.blocks: dict[str, dict] = {}
@@ -377,7 +493,19 @@ class _CompoundLayout:
                 protected.add(u)
                 protected.add(v)
 
-        # 方形化（保护层不参与合并）
+        # 列数下限（用户语义：宽度以列数衡量，最小 = 源→终点最短路径节点数）：
+        # 层合并不得压垮任一源→终点链。源 = 本层入度 0 的 item；终点 =
+        # 锚 + 本层出度 0 的 item。
+        pred_local: dict[str, list[str]] = {i: [] for i in item_ids}
+        succ_local: dict[str, list[str]] = {i: [] for i in item_ids}
+        for u, v in local_edges:
+            pred_local[v].append(u)
+            succ_local[u].append(v)
+        sources = {i for i in item_ids if not pred_local[i]}
+        terminals = set(anchors) | {i for i in item_ids if not succ_local[i]}
+        floor_pairs = _shortest_path_floor(item_ids, local_edges, sources, terminals)
+
+        # 方形化（保护层不参与合并；跨度下限不破）
         if len(layers) > 1:
             layers = _squarify_layers(
                 layers,
@@ -385,6 +513,7 @@ class _CompoundLayout:
                 [(i[1], i[2]) for i in items],
                 max_aspect_ratio=max_aspect,
                 protected=protected,
+                floor_pairs=floor_pairs,
             )
             layer_of = {n: i for i, col in enumerate(layers) for n in col}
         layers = _barycenter_order(layers, layer_of, local_edges, self.iterations)
@@ -403,6 +532,12 @@ class _CompoundLayout:
             layer_of = {n: i for i, col in enumerate(layers) for n in col}
             layers = _barycenter_order(layers, layer_of, local_edges, self.iterations)
             layers = _apply_port_order(layers, layer_of, local_edges, anchors, self.sink_input_order)
+
+        # 孤立源节点下放（用户语义：源贴近其输出目标，强调局部作用性）：
+        # 入度 0 的 item 下沉到 min(消费者层)-1；再重跑一次层内排序与端口序。
+        layers, layer_of = _source_sink(layers, layer_of, local_edges)
+        layers = _barycenter_order(layers, layer_of, local_edges, self.iterations)
+        layers = _apply_port_order(layers, layer_of, local_edges, anchors, self.sink_input_order)
 
         return _assign_columns(layers, sizes, self.h_gap, self.v_gap, self.max_h_gap)
 
@@ -519,23 +654,29 @@ def _decompose(
     by_id: dict[str, GraphNode],
     groups: dict[str, GroupBox],
     saved_positions: dict[str, tuple[float, float]],
+    eps: float = 0.0,
 ) -> tuple[dict, dict[str, dict]]:
     """几何分解：节点归最深包含框；组框按包含关系成树。
 
     返回 ``(root, tree)``；root/tree 均为 ``{"exclusive": [...], "nested": [...]}``
     （tree 键为组框 id，另含 "depth"）。
+
+    eps: 包含判定的几何容差（见 layout_compound）；漂移导致成员恰好越出
+    框边几像素时仍归属原框，避免被误判为游离节点。
     """
     depth: dict[str, int] = {}
     for gid, g in groups.items():
         r = _group_rect(g)
-        depth[gid] = sum(1 for g2 in groups.values() if g2.id != gid and _contains(_group_rect(g2), r))
+        depth[gid] = sum(
+            1 for g2 in groups.values() if g2.id != gid and _contains_eps(_group_rect(g2), r, eps)
+        )
     tree: dict[str, dict] = {gid: {"exclusive": [], "nested": [], "depth": depth[gid]} for gid in groups}
     root: dict = {"exclusive": [], "nested": [], "depth": -1}
 
     for gid in groups:
         par = None
         for g2 in groups.values():
-            if g2.id != gid and _contains(_group_rect(g2), _group_rect(groups[gid])) and (
+            if g2.id != gid and _contains_eps(_group_rect(g2), _group_rect(groups[gid]), eps) and (
                 par is None or depth[g2.id] > depth[par]
             ):
                 par = g2.id
@@ -549,7 +690,7 @@ def _decompose(
         r = _rect(x, y, node.width, node.height)
         best, bestd = None, -1
         for gid, g in groups.items():
-            if _contains(_group_rect(g), r) and depth[gid] > bestd:
+            if _contains_eps(_group_rect(g), r, eps) and depth[gid] > bestd:
                 best, bestd = gid, depth[gid]
         (tree[best]["exclusive"] if best else root["exclusive"]).append(nid)
     return root, tree
@@ -584,11 +725,11 @@ def _apply_port_order(
         if a_layer is None or a_layer <= 0:
             continue
         col = ordered[a_layer - 1]
-        keyed = sorted(
-            ((rank.get(n, 10**9), n) for n in col),
-            key=lambda kv: (kv[0] == 10**9, kv[0]),
-        )
-        ordered[a_layer - 1] = [n for _, n in keyed]
+        # 稳定排序：端口序内的节点按 rank 排，其余保持原相对次序；
+        # 同 rank 平局由稳定排序保持输入顺序（不引入 id 决胜，避免
+        # 反序列化随机 id 破坏跨运行确定性）。
+        keyed = sorted(col, key=lambda n: rank.get(n, 10**9))
+        ordered[a_layer - 1] = keyed
     return ordered
 
 

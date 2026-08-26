@@ -147,13 +147,18 @@ def _connected_components(ids: list[str], edges: list[tuple[str, str]]) -> list[
 
 
 def _topo_order(ids: list[str], edges: list[tuple[str, str]]) -> list[str]:
-    """Kahn 拓扑序；出现环时把环内剩余节点按 id 序追加（布局不崩）。"""
+    """Kahn 拓扑序；出现环时把环内剩余节点按输入序追加（布局不崩）。
+
+    队列按**输入顺序**维护（不按 id 排序）：反序列化每次生成随机节点 id，
+    按 id 排序会让同一图的两次布局产生不同初始列内顺序（barycenter 稳定
+    排序保持初始顺序）——跨运行确定性要求一切决胜键不依赖 id 字符串。
+    """
     succ: dict[str, list[str]] = {node_id: [] for node_id in ids}
     indegree = {node_id: 0 for node_id in ids}
     for source, target in edges:
         succ[source].append(target)
         indegree[target] += 1
-    ready = sorted([node_id for node_id in ids if indegree[node_id] == 0])
+    ready = [node_id for node_id in ids if indegree[node_id] == 0]
     order: list[str] = []
     while ready:
         current = ready.pop(0)
@@ -162,8 +167,7 @@ def _topo_order(ids: list[str], edges: list[tuple[str, str]]) -> list[str]:
             indegree[target] -= 1
             if indegree[target] == 0:
                 ready.append(target)
-                ready.sort()
-    remaining = sorted(set(ids) - set(order))
+    remaining = [node_id for node_id in ids if node_id not in set(order)]
     return order + remaining
 
 
@@ -216,6 +220,7 @@ def _squarify_layers(
     *,
     max_aspect_ratio: float,
     protected: set[str] | None = None,
+    floor_pairs: dict[tuple[str, str], int] | None = None,
 ) -> list[list[str]]:
     """把层压缩到目标列数，使整体接近方形；贪心合并相邻稀疏层。
 
@@ -228,6 +233,10 @@ def _squarify_layers(
     Args:
         protected: 含这些节点 id 的层**不参与合并**（终点锚定分层中保护
             终点输入列/锚层，见 core.compound_layout）。None = 全部可合并。
+        floor_pairs: 跨度下限 ``{(源id, 终点id): 最短路径节点数}``——合并
+            不得把任一源→终点链压到短于其最短路径节点数的列数（用户语义：
+            布局宽度以列数衡量，最小列数 = 起点到对应终点最短路径节点数）。
+            None = 不限（平铺布局保持原行为）。
     """
     if node_count <= 1:
         return [list(column) for column in layers]
@@ -243,13 +252,28 @@ def _squarify_layers(
     def _is_protected(column: list[str]) -> bool:
         return bool(protected) and any(node_id in protected for node_id in column)
 
+    def _floor_ok(candidate: list[list[str]]) -> bool:
+        """候选层列表是否满足所有源→终点跨度下限。"""
+        if not floor_pairs:
+            return True
+        layer_of = {nid: i for i, col in enumerate(candidate) for nid in col}
+        for (s, t), floor in floor_pairs.items():
+            ls, lt = layer_of.get(s), layer_of.get(t)
+            if ls is None or lt is None or lt - ls + 1 < floor:
+                return False
+        return True
+
     while len(merged) > target:
         # 选相邻层对 (i, i+1) 使合并后节点数最小；平局取索引小者；
-        # 保护层不参与合并（若全部候选都被保护则停止合并）。
+        # 保护层不参与合并；合并不得违反跨度下限（若全部候选被保护/
+        # 违规则停止合并）。
         best_index: int | None = None
         best_sum = 0
         for index in range(len(merged) - 1):
             if _is_protected(merged[index]) or _is_protected(merged[index + 1]):
+                continue
+            candidate = merged[:index] + [merged[index] + merged[index + 1]] + merged[index + 2:]
+            if not _floor_ok(candidate):
                 continue
             total = len(merged[index]) + len(merged[index + 1])
             if best_index is None or total < best_sum:
