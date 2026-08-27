@@ -176,6 +176,90 @@ def _remove_path(path: Path, attempts: int = 5) -> None:
             time.sleep(0.05 * (attempt + 1))
 
 
+def _sum_path_bytes(path: Path) -> int:
+    """单条路径（目录递归）下所有文件的字节和——即原 cache_size /
+    total_cache_size 的 rglob 表达式。抽取为模块级纯函数，供账本与后端复用。"""
+    if not path.exists():
+        return 0
+    return sum(entry.stat().st_size for entry in path.rglob("*") if entry.is_file())
+
+
+class _CacheSizeLedger:
+    """缓存大小增量账本（node 工作区目录名 → 字节数）。
+
+    背景：cache_size() / total_cache_size() 原实现都是 ``rglob("*")`` + 逐文件
+    ``stat()`` 求和，在 GUI 线程执行。缓存里文件一多（如格式化节点物化
+    6000 帧/200MB），一次遍历实测约 0.5 s，设置对话框又在打开时 + 每秒各跑
+    一次 → 界面明显卡顿（见 _perf_probe/time_cache_scan.py 实测）。
+
+    本账本让**读**变成 O(1)：每个节点工作区的字节数由工作线程在节点运行
+    结束后增量写入（``note_node`` / ``rebuild_from``）；``cache_size`` /
+    ``total_cache_size`` 直接取账本值求和，不再逐文件 stat。任何**删除**
+    （clear_workspace / clear_cache / clear_previous_run / enforce_cache_limit
+    淘汰 job）都会 ``invalidate``，下一次 ``total_cache_size`` 因失效回到一次
+    全量重建——该重建同样安排在**工作线程**（见 ui._execute_step 末尾），
+    GUI 线程只读到已就绪的账本值。
+
+    线程安全：写（工作线程）与读（GUI 线程）可能并发，内部用锁保护。
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._nodes: dict[str, int] = {}
+        self._total_dirty = True  # 初始未知 → 首次 total 触发一次全量重建
+
+    # --- 写（工作线程） ---
+
+    def note_node(self, safe_id: str, size: int) -> None:
+        """记录某节点工作区字节数（节点运行结束后调用）。"""
+        with self._lock:
+            self._nodes[safe_id] = max(0, int(size))
+
+    def remove_node(self, safe_id: str) -> None:
+        """节点工作区被删除后移除其账本条目并使总账失效。"""
+        with self._lock:
+            self._nodes.pop(safe_id, None)
+            self._total_dirty = True
+
+    def clear_known_empty(self) -> None:
+        """缓存已知被清空：账本置空并标记干净（避免下次对空树全量重建）。"""
+        with self._lock:
+            self._nodes.clear()
+            self._total_dirty = False
+
+    def invalidate(self) -> None:
+        """任何缓存删除/变动：使总账失效，下次 total_cache_size 全量重建。"""
+        with self._lock:
+            self._total_dirty = True
+
+    def rebuild_from(self, root_workspace: Path) -> None:
+        """（工作线程）全量重建：遍历 ``root_workspace/nodes/*`` 记录各节点字节数。"""
+        sizes: dict[str, int] = {}
+        nodes_dir = root_workspace / "nodes"
+        if nodes_dir.is_dir():
+            for node_dir in nodes_dir.iterdir():
+                if node_dir.is_dir():
+                    sizes[node_dir.name] = _sum_path_bytes(node_dir)
+        with self._lock:
+            self._nodes = sizes
+            self._total_dirty = False
+
+    # --- 读（GUI 线程） ---
+
+    def get_node(self, safe_id: str) -> int | None:
+        with self._lock:
+            return self._nodes.get(safe_id)
+
+    def total_bytes(self) -> int:
+        with self._lock:
+            return sum(self._nodes.values())
+
+    def total_dirty(self) -> bool:
+        with self._lock:
+            return self._total_dirty
+
+
+
 
 
 
@@ -328,12 +412,16 @@ class MediaBackend:
         root_workspace: str | Path | None = None,
         imagemagick: ImageMagickRuntime | None = None,
         progress_callback: ProgressReporter | None = None,
+        cache_ledger: _CacheSizeLedger | None = None,
     ):
         self.workspace = Path(workspace)
         self.root_workspace = Path(root_workspace) if root_workspace is not None else self.workspace
         self.workspace.mkdir(parents=True, exist_ok=True)
         self.imagemagick = imagemagick or configure_imagemagick()
         self.progress_callback = progress_callback
+        # 缓存大小增量账本：根后端（workspace == root_workspace）新建持有，
+        # 节点后端经 for_node 共享同一实例（跨实例一致，读 O(1)）。
+        self._cache_ledger = cache_ledger if cache_ledger is not None else _CacheSizeLedger()
 
     def for_node(self, node_id: str, progress_callback: ProgressReporter | None = None) -> "MediaBackend":
         safe_id = "".join(character if character.isalnum() or character in "-_" else "_" for character in node_id)
@@ -342,6 +430,7 @@ class MediaBackend:
             self.root_workspace,
             self.imagemagick,
             progress_callback if progress_callback is not None else self.progress_callback,
+            cache_ledger=self._cache_ledger,
         )
 
     def _progress(self, fraction: float | None, label: str) -> None:
@@ -2717,6 +2806,8 @@ class MediaBackend:
         self.workspace.mkdir(parents=True, exist_ok=True)
         for child in self.workspace.iterdir():
             _remove_path(child)
+        # 已知清空：账本置空并标记干净（避免下次对空树全量重建）。
+        self._cache_ledger.clear_known_empty()
 
 
     def clear_cache(self) -> None:
@@ -2724,6 +2815,7 @@ class MediaBackend:
             self.clear_workspace()
             return
         _remove_path(self.workspace)
+        self._cache_ledger.remove_node(self.workspace.name)
 
 
     def snapshot_workspace(self) -> list[Path]:
@@ -2753,9 +2845,36 @@ class MediaBackend:
                 pass
 
     def cache_size(self) -> int:
-        if not self.workspace.exists():
-            return 0
-        return sum(path.stat().st_size for path in self.workspace.rglob("*") if path.is_file())
+        """本节点工作区（``root_workspace/nodes/<id>``）字节数。
+
+        读 O(1)（取增量账本值）；未被账本覆盖时回退一次单节点 rglob 统计并记录
+        （账本在节点运行结束时由工作线程写入，GUI 线程只在步骤成功后调用）。
+        """
+        if self.workspace == self.root_workspace:
+            return self.total_cache_size()
+        safe_id = self.workspace.name
+        cached = self._cache_ledger.get_node(safe_id)
+        if cached is not None:
+            return cached
+        size = _sum_path_bytes(self.workspace)
+        self._cache_ledger.note_node(safe_id, size)
+        return size
+
+    def refresh_node_cache_size(self) -> None:
+        """（工作线程）重新统计本节点工作区字节数并写入账本。
+
+        在节点运行结束、旧缓存清理后调用；使后续 ``cache_size`` 读到 O(1) 的
+        最新值（避免 GUI 线程为显示缓存大小而全量 stat）。
+        """
+        self._cache_ledger.note_node(self.workspace.name, _sum_path_bytes(self.workspace))
+
+    def refresh_cache_ledger(self) -> None:
+        """（工作线程）全量重建账本：遍历 ``root_workspace/nodes/*`` 记录各节点字节数。
+
+        在某次运行淘汰了**其他**节点的旧 job（``enforce_cache_limit`` 返回
+        ``removed > 0``）之后调用，保证总账与实际磁盘一致。
+        """
+        self._cache_ledger.rebuild_from(self.root_workspace)
 
     # ------------------------------------------------------------------
     # 缓存总量限制（用户需求：缓存总大小上限，超限自动淘汰最旧中间缓存）
@@ -2768,10 +2887,15 @@ class MediaBackend:
 
 
     def total_cache_size(self) -> int:
-        """整个缓存根（root_workspace）下所有文件的字节总和。"""
-        if not self.root_workspace.exists():
-            return 0
-        return sum(path.stat().st_size for path in self.root_workspace.rglob("*") if path.is_file())
+        """整个缓存根（``root_workspace``）下所有文件的字节总和。
+
+        读 O(1)（账本求和）；账本失效（发生过删除）时触发一次全量重建。
+        重建通常已由工作线程完成（``refresh_cache_ledger``），此处仅在
+        未被覆盖的兜底路径上重建（如测试直接构造后未运行节点）。
+        """
+        if self._cache_ledger.total_dirty():
+            self._cache_ledger.rebuild_from(self.root_workspace)
+        return self._cache_ledger.total_bytes()
 
 
     def _collect_evictable_jobs(self) -> tuple[list[Path], int]:
@@ -2832,5 +2956,9 @@ class MediaBackend:
                 continue  # 文件占用等删除失败：跳过该条目，不中断淘汰
             freed += size
             removed += 1
+        if removed:
+            # 淘汰了旧 job：账本失效（下一次 total_cache_size 重建；
+            # _execute_step 会随之调用 refresh_cache_ledger 在工作线程就绪）。
+            self._cache_ledger.invalidate()
         return (freed, removed)
 

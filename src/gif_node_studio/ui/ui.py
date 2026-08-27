@@ -1587,13 +1587,19 @@ class MainWindow(QtWidgets.QMainWindow):
         cache_name = getattr(node_class, "CACHE_FILENAME", None)
         keep = {backend.workspace / cache_name} if cache_name else set()
         backend.clear_previous_run(snapshot, keep)
+        # 重新统计本节点工作区（工作线程）→ GUI 线程后续 cache_size 读到 O(1) 的
+        # 账本值，不再为显示缓存大小而全量 stat（6000 帧时一次约 0.5s 卡顿）。
+        backend.refresh_node_cache_size()
         # 缓存总量超限时自动淘汰最旧中间缓存（保留各节点最新结果与导出固定缓存）；
         # 限额在提交时已由 UI 线程读入，工作线程只读这个值。
         limit_bytes = getattr(self, "_active_cache_limit_bytes", None)
+        removed = 0
         if limit_bytes is not None:
             freed, removed = backend.enforce_cache_limit(limit_bytes)
             if removed:
                 self._cache_eviction_note = f"缓存超限，已自动清理 {removed} 项（{format_bytes(freed)}）"
+                # 淘汰了其他节点的旧 job：全量重建账本，保证总账与实际磁盘一致。
+                backend.refresh_cache_ledger()
         return result
 
 
