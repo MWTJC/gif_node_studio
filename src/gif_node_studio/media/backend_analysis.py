@@ -10,6 +10,7 @@ from ..core.domain import SequenceArtifact
 from .image_utils import PNG_CACHE_COMPRESS_LEVEL
 from .image_utils import _wand_rgba_bytes
 from .imagemagick import require_wand
+from .media_info import _format_frame_times
 from .media_info import frame_optimization_ratio
 from .media_info import gif_palette_entries
 from .media_info import gif_playback_info
@@ -18,6 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
 import numpy as np
+import shutil
 ProgressReporter = Callable[[float | None, str], None]
 from .backend_format import extract_first_frame
 
@@ -39,6 +41,11 @@ def analysis_first_frame(workspace, manifest: MediaManifest | None=None, sequenc
 def analysis_gif_frames(workspace, imagemagick, progress, manifest: MediaManifest | None=None, mode: str='stored'):
     """GIF 优化分析：特殊解码——按文件实际存储结构逐帧解出 PNG（1:1 供预览滑条）。
 
+    先把输入清单指向的源 GIF **复制进本节点工作区**（分析自有缓存副本）再
+    解码：解码全程只打开本节点自己的文件，不持有上游节点的产物；结果
+    （副本 + 解出的帧）完全自包含——上游节点删除/重跑不影响本节点预览，
+    也不因本节点读取而占用上游文件（Windows 句柄）。
+
     ``mode``：
     - ``stored``（存储帧）：按文件**实际存储**解码——帧优化（局部帧只存
       变化区域）与透明优化（帧间未变化像素置透明）的真实形态原样可见：
@@ -53,21 +60,27 @@ def analysis_gif_frames(workspace, imagemagick, progress, manifest: MediaManifes
     **按文件结构计算**——两种解码方式都如实反映文件的帧优化情况，合成帧
     模式下 coalesce 抹掉的只是显示层）、帧优化占比（以最短帧时间为基准，
     相对等时长全最短帧序列节省的帧数比例）、透明优化统计（含透明像素帧数、
-    占比）——不含逐帧明细（按需求收敛为关键统计，逐帧信息由滑条逐帧查看
-    承担）。
+    占比）与**时长诊断**（总时长/全局帧率/帧时间汇总——帧延迟非恒定时
+    直接暴露「合成帧速 ≠ 参数帧速」的漂移，如 30fps 参数但帧时间 30/40ms
+    交替 → 实际 30fps；统一 30ms → 实际 33.3fps）——不含逐帧明细
+    （按需求收敛为关键统计，逐帧信息由滑条逐帧查看承担）。
     """
     if manifest is None or not manifest.sources:
         raise ValueError("gif优化分析：节点无输入")
-    path = Path(manifest.sources[0])
-    if not path.is_file() or path.suffix.lower() != ".gif":
-        raise ValueError(f"gif优化分析：输入清单必须指向 GIF 文件（{path}）")
-    info = gif_playback_info(str(path))
+    source = Path(manifest.sources[0])
+    if not source.is_file() or source.suffix.lower() != ".gif":
+        raise ValueError(f"gif优化分析：输入清单必须指向 GIF 文件（{source}）")
+    info = gif_playback_info(str(source))
     if info is None:
-        raise ValueError(f"gif优化分析：无法解析 GIF 文件结构：{path}")
+        raise ValueError(f"gif优化分析：无法解析 GIF 文件结构：{source}")
     canvas_w, canvas_h = info["width"], info["height"]
     frame_count = info["frame_count"]
     loop = info["loop"]
+    durations = info.get("durations_ms") or []
     output = _job_dir(workspace, "gif_analysis")
+    # 分析自有缓存副本：先把源 GIF 复制进本节点工作区再解码（docstring）。
+    path = output / "source.gif"
+    shutil.copy2(source, path)
     frames: list[str] = []
     # 帧优化统计按文件结构（图像描述符声明的存储区域）计算：合成帧模式下
     # coalesce 会抹掉局部帧的显示痕迹，但文件的优化情况仍应如实报告。
@@ -161,6 +174,9 @@ def analysis_gif_frames(workspace, imagemagick, progress, manifest: MediaManifes
         "解码方式": "存储帧（按文件实际存储）"
         if mode == "stored"
         else "合成帧（coalesce）",
+        "总时长": f"{sum(durations)} ms" if durations else "未知",
+        "全局帧率": _global_fps_label(durations),
+        "帧时间": _format_frame_times(durations),
         "帧优化": (
             f"{partial_count}/{frame_count} 帧为局部帧（仅存变化区域）"
             if partial_count
@@ -325,6 +341,19 @@ def palette_swatch(workspace, colors: list[tuple[int, int, int]], has_transparen
     target = output / "palette.png"
     image.save(target, "PNG")
     return str(target)
+
+def _global_fps_label(durations_ms: list[int]) -> str:
+    """全局帧率展示文本：平均帧时间（>0）换算的播放帧率。
+
+    帧优化/漂移补偿 GIF 的帧时间不恒定（如 30fps 合成时 30/40ms 交替），
+    用**均值**才反映真实播放速率（1000 ÷ 平均 ms）——中位数会把「多数
+    短帧 + 少数长帧」误算成偏快的帧率。无法计算时显示原因。
+    """
+    positive = [value for value in durations_ms if value > 0]
+    if not positive:
+        return "—（帧时间缺失或含 0）"
+    fps = 1000.0 / (sum(positive) / len(positive))
+    return f"{fps:.3f}".rstrip("0").rstrip(".") + " fps"
 
 def _frame_optimization_label(durations_ms: list[int], frame_count: int) -> str:
     """帧优化占比展示文本：相对等时长全最短帧序列节省的帧数比例。

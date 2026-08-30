@@ -18,7 +18,7 @@ from pathlib import Path
 from uuid import uuid4
 from collections.abc import Callable
 
-from core.domain import MediaManifest, SequenceArtifact, CropSpec
+from ..core.domain import MediaManifest, SequenceArtifact, CropSpec
 from . import (
     backend_analysis,
     backend_cache,
@@ -210,8 +210,8 @@ class MediaBackend:
     def optimize_gif(self, manifest: MediaManifest, path: str | Path, *, optimize: str='o3', lossy: int=0, recolor: bool=False, colors: int=128, color_method: str='diversity', dither: str='floyd-steinberg', colormap: str='none', colormap_file: str | None=None, careful: bool=False):
         return backend_export.optimize_gif(self._progress, manifest, path, optimize=optimize, lossy=lossy, recolor=recolor, colors=colors, color_method=color_method, dither=dither, colormap=colormap, colormap_file=colormap_file, careful=careful)
 
-    def _assemble_gif(self, artifact: SequenceArtifact, path: str | Path, *, delay: int, target_width: int, target_height: int, colors: int, dither_index: int, loop: int):
-        return backend_export._assemble_gif(self.imagemagick, self._progress, artifact, path, delay=delay, target_width=target_width, target_height=target_height, colors=colors, dither_index=dither_index, loop=loop)
+    def _assemble_gif(self, artifact: SequenceArtifact, path: str | Path, *, delay: int, target_width: int, target_height: int, colors: int, dither_index: int, loop: int, fps: float | None=None):
+        return backend_export._assemble_gif(self.imagemagick, self._progress, artifact, path, delay=delay, target_width=target_width, target_height=target_height, colors=colors, dither_index=dither_index, loop=loop, fps=fps)
 
     # ===== 区段 5（转发至 backend_quantize，ADR-0120） =====
     def color_reduce_sequence(self, artifact: SequenceArtifact, *, algorithm: str='adaptive', colors: int=256, dither: str='diffusion', map_name: str='o8x8', levels: str='13'):

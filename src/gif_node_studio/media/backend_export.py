@@ -32,7 +32,7 @@ from .backend_cache import _remove_path
 from .backend_sequence import _scale_to_canvas
 
 
-def _assemble_gif(imagemagick, progress, artifact: SequenceArtifact, path: str | Path, *, delay: int, target_width: int, target_height: int, colors: int, dither_index: int, loop: int):
+def _assemble_gif(imagemagick, progress, artifact: SequenceArtifact, path: str | Path, *, delay: int, target_width: int, target_height: int, colors: int, dither_index: int, loop: int, fps: float | None=None):
     """GIF 组装公共流程：逐帧载入（含缩放）→ 共享调色板量化（≤256 色时跳过）
     → 重设帧延迟 → loop → 保存。
 
@@ -46,6 +46,13 @@ def _assemble_gif(imagemagick, progress, artifact: SequenceArtifact, path: str |
     误差扩散对相同帧也输出不同图案，会破坏「帧差静止保持」的逐帧冻结
     并重新引入帧间闪烁）；>256 色或缩放插值出新颜色的场景保留
     256-FS 量化安全网。
+
+    ``fps`` 传入时帧延迟按**累积舍入**（与 FFmpeg gif muxer 一致，见
+    ``ffmpeg_gif.encode_gif_frames`` 实测）：``delay_i = round((i+1)*100/fps)
+    - round(i*100/fps)``，把每帧小数延迟的余量滚动累积，总时长精确等于
+    帧数 × 100/fps；统一 ``round(100/fps)`` 会让总时长漂移（如 30fps 每帧
+    3.33cs → 统一 3cs 短 11%），与「GIF 合成(FFmpeg)」节点产出的时长不一致。
+    未传 ``fps``（旧调用方）时回落统一 ``delay``。
     """
     require_wand(imagemagick, "GIF 导出")
     from wand.image import Image as WandImage
@@ -73,8 +80,19 @@ def _assemble_gif(imagemagick, progress, artifact: SequenceArtifact, path: str |
             _wand_quantize_all(gif.wand, max(2, min(256, colors)), dither_index)
             _progress(progress, 1.0, "量化调色板")
 
-        for frame in gif.sequence:
-            frame.delay = delay
+        if fps and fps > 0:
+            # 帧延迟按累积舍入（与 FFmpeg gif muxer 一致，见函数 docstring）：
+            # 每帧把小数余量滚动累积，总时长精确等于 帧数×100/fps。
+            # 用 away-from-zero 取整（int(x+0.5)，正数域）对齐 av_rescale_q 的
+            # AV_ROUND_NEAR_INF（Python round 为银行家舍入，半值处会差 1cs）。
+            cumulative = 0
+            for index, frame in enumerate(gif.sequence):
+                target = int((index + 1) * 100.0 / fps + 0.5)
+                frame.delay = max(1, target - cumulative)
+                cumulative = target
+        else:
+            for frame in gif.sequence:
+                frame.delay = delay
         gif.loop = loop
 
         gif.save(filename=str(path))
@@ -171,7 +189,7 @@ def export_gif(imagemagick, progress, artifact: SequenceArtifact, path: str | Pa
         artifact, path, delay=delay,
         target_width=target_width, target_height=target_height,
         colors=colors, dither_index=dither_method,
-        loop=loop,
+        loop=loop, fps=fps,
     )
 
 def export_gif_ffmpeg(progress, artifact: SequenceArtifact, path: str | Path, *, fps: float | None=None, width_percent: int=100, max_colors: int=256, stats_mode: str='full', dither: str='floyd_steinberg', bayer_scale: int=5, diff_mode: bool=True):
@@ -196,7 +214,7 @@ def export_gif_ffmpeg(progress, artifact: SequenceArtifact, path: str | Path, *,
         dither=dither,
         bayer_scale=bayer_scale,
         diff_mode=diff_mode,
-        progress=_progress,
+        progress=progress,
     )
 
 def export_pngs(progress, artifact: SequenceArtifact, directory: str | Path, prefix: str='frame_'):

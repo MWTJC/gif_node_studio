@@ -439,6 +439,14 @@ def pan_sequence(workspace, progress, artifact: SequenceArtifact, *, direction: 
     - ``interpolation``（机器键）：位移为小数时的插值方式——nearest 取整
       （像素锐利）/ bilinear 双线性（平滑，亚像素运动不抖动）。
     """
+    # 速度曲线：机器键 → 进度 p∈[0,1] 到位移比例 curve(p)∈[0,1]（单调不减）。
+    _SPEED_CURVES: dict[str, Callable[[float], float]] = {
+        "linear": lambda p: p,
+        "accelerate": lambda p: p * p,
+        "decelerate": lambda p: 1.0 - (1.0 - p) ** 2,
+        "win10_decelerate": lambda p: _cubic_bezier_ease_out(p, 0.1, 0.9, 0.2, 1.0),
+    }
+    
     if direction not in PAN_DIRECTION.key_set:
         raise ValueError(f"未知平移方向：{direction!r}（可选：{sorted(PAN_DIRECTION.key_set)}）")
     if curve not in SPEED_CURVE.key_set:
