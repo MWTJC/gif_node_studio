@@ -239,6 +239,9 @@ class MediaBackend:
     def analysis_gif_frames(self, manifest: MediaManifest | None=None, mode: str='stored'):
         return backend_analysis.analysis_gif_frames(self.workspace, self.imagemagick, self._progress, manifest, mode)
 
+    def analysis_palette_frames(self, manifest: MediaManifest | None=None):
+        return backend_analysis.analysis_palette_frames(self.workspace, manifest)
+
     def analysis_ico_montage(self, manifest: MediaManifest | None=None):
         return backend_analysis.analysis_ico_montage(self.workspace, manifest)
 

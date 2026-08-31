@@ -92,6 +92,7 @@ def _gif_parse(path: str | Path) -> dict[str, Any] | None:
         pos += 3 * global_colors
     size = len(data)
     frame_count = 0
+    local_table_frames = 0
     durations: list[int] = []
     pending_delay: int | None = None  # 最近一个 GCE 的延迟（毫秒），作用于下一个图像
     loop: int | None = None
@@ -118,6 +119,7 @@ def _gif_parse(path: str | Path) -> dict[str, Any] | None:
             image_packed = data[pos + 9]
             pos += 10
             if image_packed & 0x80:  # 局部颜色表
+                local_table_frames += 1
                 local_colors = 1 << ((image_packed & 0x07) + 1)
                 local_colors_max = max(local_colors_max, local_colors)
                 pos += 3 * local_colors
@@ -184,6 +186,8 @@ def _gif_parse(path: str | Path) -> dict[str, Any] | None:
         "loop": loop,
         "palette_size": global_colors if global_colors is not None else (local_colors_max or None),
         "global_table": global_table,
+        "local_table_frames": local_table_frames,
+        "local_colors_max": local_colors_max,
         "regions": regions,
     }
 
@@ -279,6 +283,111 @@ def gif_palette_entries(path: str | Path) -> tuple[list[tuple[int, int, int]], i
     return local_union, transparent
 
 
+def gif_palette_type(path: str | Path) -> str:
+    """GIF 调色板类型（色表形态）：全局色表(GCT) / 每帧局部色表(LCT) 组合（ADR-0126）。
+
+    - 非退化全局色表（≥2 种不同条目，全黑占位表视为退化）视为「有全局色表」；
+    - 带局部色表的帧数 > 0 视为「有每帧局部色表」。
+
+    供 gif输入 / gif优化分析 节点元数据展示（probe_gif / analysis_gif_frames）。
+    """
+    parsed = _gif_parse(path)
+    if parsed is None:
+        return "未知"
+    has_gct = bool(parsed.get("global_table") and len(set(parsed["global_table"])) >= 2)
+    has_lct = bool(parsed.get("local_table_frames"))
+    if has_gct and has_lct:
+        return "全局色表 + 每帧局部色表"
+    if has_gct:
+        return "仅全局色表"
+    if has_lct:
+        return "仅每帧局部色表"
+    return "无调色板"
+
+
+def gif_frame_palettes(path: str | Path) -> tuple[list[list[tuple[int, int, int]]], list[bool]]:
+    """逐帧解析 GIF 各帧的**生效色表**与透明标志（ADR-0126）。
+
+    生效规则：帧带局部色表（LCT）→ 用该帧 LCT；否则 → 非退化全局色表
+    （全黑占位表视为退化）；两者皆无 → 空表。透明标志 = 该帧图形控制
+    扩展（GCE）是否声明透明。
+
+    只做结构扫描不解码像素（与 ``_gif_parse`` 同层）；供调色板查看节点的
+    逐帧 slider（gifski 式每帧独立色表的文件，逐帧色表差异大）。
+
+    返回 ``(每帧色表列表, 每帧透明标志列表)``；解析失败抛 ``ValueError``。
+    """
+    data = Path(path).read_bytes()
+    if len(data) < 13 or data[:6] not in (b"GIF87a", b"GIF89a"):
+        raise ValueError("不是有效的 GIF 文件")
+    pos = 6 + 7
+    packed = data[10]  # 逻辑屏幕描述符，bit7=全局颜色表标志
+    global_table: list[tuple[int, int, int]] = []
+    if packed & 0x80:
+        count = 1 << ((packed & 0x07) + 1)
+        global_table = _read_table(data, pos, count)
+        pos += 3 * count
+    global_table = global_table if len(set(global_table)) >= 2 else []
+    size = len(data)
+    palettes: list[list[tuple[int, int, int]]] = []
+    transparent_flags: list[bool] = []
+    pending_transparent = False  # 最近一个 GCE 的透明标志，作用于下一个图像
+    while pos < size:
+        block = data[pos]
+        if block == 0x3B:  # trailer
+            break
+        if block == 0x2C:  # 图像描述符 → 一帧
+            if pos + 10 > size:
+                break
+            image_packed = data[pos + 9]
+            pos += 10
+            frame_table: list[tuple[int, int, int]] = []
+            if image_packed & 0x80:  # 局部颜色表
+                count = 1 << ((image_packed & 0x07) + 1)
+                frame_table = _read_table(data, pos, count)
+                pos += 3 * count
+            else:
+                frame_table = list(global_table)
+            palettes.append(frame_table)
+            transparent_flags.append(pending_transparent)
+            pending_transparent = False
+            if pos >= size:
+                break
+            pos += 1  # LZW 最小码长
+            while pos < size:
+                sub_size = data[pos]
+                pos += 1
+                if sub_size == 0:
+                    break
+                pos += sub_size
+            continue
+        if block == 0x21:  # 扩展块
+            pos += 1
+            if pos >= size:
+                break
+            label = data[pos]
+            pos += 1
+            if label == 0xF9:  # 图形控制扩展：size=4, packed, delay_lo, delay_hi, transparent, 0x00
+                if pos + 6 > size:
+                    break
+                sub_size = data[pos]
+                if sub_size == 4 and (data[pos + 1] & 0x01):  # 透明标志
+                    pending_transparent = True
+                pos += sub_size + 2
+                continue
+            while pos < size:
+                sub_size = data[pos]
+                pos += 1
+                if sub_size == 0:
+                    break
+                pos += sub_size
+            continue
+        break  # 未知块：放弃
+    if not palettes:
+        raise ValueError("未能解析 GIF 帧色表")
+    return palettes, transparent_flags
+
+
 def _format_frame_times(durations: list[int]) -> str:
     """帧时间显示：恒定时单值；不恒定时按从小到大列举（去重）。"""
     if not durations:
@@ -314,6 +423,7 @@ def probe_gif(path: str | Path) -> dict[str, Any]:
             "总时长": f"{sum(durations)} ms",
             "帧时间是否恒定": "是" if constant else "否",
             "帧时间": _format_frame_times(durations),
+            "调色板类型": gif_palette_type(path),
             "颜色板颜色数": f"{palette_size} 色（{scope}）" if palette_size else "无颜色板",
             "循环次数": parsed["loop"] if parsed["loop"] is not None else "未指定",
         }
