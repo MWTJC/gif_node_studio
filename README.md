@@ -51,11 +51,13 @@
 git clone
 cd 进入
 ```
-将imagemagick与gifsicle（1.96）分别复制到  
+将imagemagick与gifsicle（1.96）与gifski-cli分别复制到  
 `src\gif_node_studio\runtime\gifsicle`   
 与  
-`src\gif_node_studio\runtime\imagemagick`  
-（或者参照`scripts\prepare_imagemagick_runtime.py`与`scripts\prepare_gifsicle_runtime.py`）
+`src\gif_node_studio\runtime\imagemagick` 
+与
+`src\gif_node_studio\runtime\gifski` 
+（或者参照`scripts\prepare_imagemagick_runtime.py`与`scripts\prepare_gifsicle_runtime.py`与`scripts/prepare_gifski_runtime.py`）
 
 ```bash
 # 安装环境
