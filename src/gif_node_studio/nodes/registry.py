@@ -20,6 +20,7 @@ from .definitions import NodeDefinition
 from .export_nodes import (
     ApngExportNode,
     GifExportFfmpegNode,
+    GifExportGifskiNode,
     GifExportNode,
     GifOptimizeNode,
     IconComposeNode,
@@ -101,6 +102,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     IconComposeNode,
     GifExportNode,
     GifExportFfmpegNode,
+    GifExportGifskiNode,
     GifOptimizeNode,
     DitherNode,
     ColorQuantizeNode,

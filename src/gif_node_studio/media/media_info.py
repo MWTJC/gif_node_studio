@@ -83,8 +83,12 @@ def _gif_parse(path: str | Path) -> dict[str, Any] | None:
     pos = 6 + 7
     packed = data[10]  # 逻辑屏幕描述符第 4 字节（偏移 10），bit7=全局颜色表标志
     global_colors: int | None = None
+    global_table: list[tuple[int, int, int]] | None = None
     if packed & 0x80:  # 全局颜色表
         global_colors = 1 << ((packed & 0x07) + 1)
+        # 顺带记录条目内容（≤768B）：probe_gif 据此判断「非退化全局表」
+        # （≥2 种不同条目）以给出准确的色表口径（全局表 vs 每帧并集）。
+        global_table = _read_table(data, pos, global_colors)
         pos += 3 * global_colors
     size = len(data)
     frame_count = 0
@@ -179,6 +183,7 @@ def _gif_parse(path: str | Path) -> dict[str, Any] | None:
         "durations_ms": durations,
         "loop": loop,
         "palette_size": global_colors if global_colors is not None else (local_colors_max or None),
+        "global_table": global_table,
         "regions": regions,
     }
 
@@ -196,8 +201,11 @@ def gif_palette_entries(path: str | Path) -> tuple[list[tuple[int, int, int]], i
 
     返回 ``(条目列表, 透明索引或 None)``。规则：全局颜色表存在且**非退化**
     （至少 2 种不同条目，PIL 等编码器写的全黑占位表视为退化）时用全局表；
-    否则取各帧局部颜色表的并集（保持出现顺序）。并集超过 256 时抛
-    ``ValueError``（不支持）。透明索引来自图形控制扩展（GCE）的透明标志。
+    否则取各帧局部颜色表的并集（保持出现顺序）。**并集不设上限**——GIF 只
+    约束单帧 ≤256 色，帧间并集可远超 256（gifski 式每帧独立色表正是如此），
+    返回完整并集不抛错；展示口径（全局表 / 并集）由调用方按
+    ``_gif_parse`` 的 ``global_table`` 判断。透明索引来自图形控制扩展
+    （GCE）的透明标志。
     """
     data = Path(path).read_bytes()
     if len(data) < 13 or data[:6] not in (b"GIF87a", b"GIF89a"):
@@ -212,6 +220,7 @@ def gif_palette_entries(path: str | Path) -> tuple[list[tuple[int, int, int]], i
         pos += 3 * count
     size = len(data)
     local_union: list[tuple[int, int, int]] = []
+    seen: set[tuple[int, int, int]] = set()
     while pos < size:
         block = data[pos]
         if block == 0x3B:  # trailer
@@ -225,7 +234,11 @@ def gif_palette_entries(path: str | Path) -> tuple[list[tuple[int, int, int]], i
                 count = 1 << ((image_packed & 0x07) + 1)
                 table = _read_table(data, pos, count)
                 for entry in table:
-                    if entry not in local_union:
+                    # 集合去重保序（O(1) 判重）：旧实现 `entry not in local_union`
+                    # 是 O(n²) 列表线性扫描——162 帧 × 256 色本地表 ≈ 4 万条，
+                    # 实测 probe_gif 单次 5.1s（describe_output 与预览播放都会调）。
+                    if entry not in seen:
+                        seen.add(entry)
                         local_union.append(entry)
                 pos += 3 * count
             if pos >= size:
@@ -262,8 +275,7 @@ def gif_palette_entries(path: str | Path) -> tuple[list[tuple[int, int, int]], i
         break  # 未知块：放弃
     if global_table and len(set(global_table)) >= 2:
         return global_table, transparent
-    if len(local_union) > 256:
-        raise ValueError("调色板颜色数大于 256，不支持")
+    # 并集不设上限（docstring）：返回完整条目，调用方自行决定展示/截断。
     return local_union, transparent
 
 
@@ -284,7 +296,11 @@ def probe_gif(path: str | Path) -> dict[str, Any]:
         durations = parsed["durations_ms"]
         frame_count = parsed["frame_count"]
         constant = len(set(durations)) <= 1
-        # 颜色板条目数与调色板查看节点同源（退化全局表回退局部表并集），保证一致。
+        # 颜色板口径（ADR-0123）：非退化全局表 → 全局表色数；否则 → 每帧
+        # 局部表并集（gifski 式每帧独立色表，并集常超 256——GIF 只约束单帧
+        # ≤256 色）。与调色板查看节点同源（gif_palette_entries），保证一致。
+        gct = parsed.get("global_table") or []
+        scope = "全局表" if len(set(gct)) >= 2 else "每帧色表并集"
         try:
             entries, _transparent = gif_palette_entries(path)
             palette_size = len(entries)
@@ -298,7 +314,7 @@ def probe_gif(path: str | Path) -> dict[str, Any]:
             "总时长": f"{sum(durations)} ms",
             "帧时间是否恒定": "是" if constant else "否",
             "帧时间": _format_frame_times(durations),
-            "颜色板颜色数": f"{palette_size} 色" if palette_size else "无颜色板",
+            "颜色板颜色数": f"{palette_size} 色（{scope}）" if palette_size else "无颜色板",
             "循环次数": parsed["loop"] if parsed["loop"] is not None else "未指定",
         }
     with Image.open(path) as image:

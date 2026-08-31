@@ -289,7 +289,9 @@ def analysis_palette(progress, manifest: MediaManifest | None=None, sequence: Se
             _progress(progress, (index + 1) / total, "统计调色板")
     elif manifest is not None and manifest.kind is MediaKind.ANIMATED_IMAGE:
         # GIF：读颜色表条目（与 probe_gif 的「颜色板颜色数」同源的结构解析，
-        # 条目数天然一致；GIF 色表 ≤256，无需超限检查）。
+        # 条目数天然一致；ADR-0123 起并集不设上限——GIF 每帧 ≤256 色但帧间
+        # 并集可超 256，gifski 式每帧独立色表正是如此；色块图按固定 16×16
+        # 只显示前 256 格，元数据「颜色数」如实显示并集总数）。
         colors, transparent_index = gif_palette_entries(manifest.sources[0])
         return list(colors), transparent_index is not None
     elif manifest is not None and manifest.kind is MediaKind.VIDEO:
@@ -317,7 +319,9 @@ def palette_swatch(workspace, colors: list[tuple[int, int, int]], has_transparen
     cell, gap = 12, 1
     columns = rows = 16
     capacity = columns * rows
-    entries: list[tuple[int, int, int] | None] = list(colors)
+    # 显式截断前 256 格：并集超限（gifski 式每帧色表）时只显示前 capacity
+    # 个条目，不依赖 ImageDraw 对越界矩形的裁剪行为（ADR-0123）。
+    entries: list[tuple[int, int, int] | None] = list(colors)[:capacity]
     if has_transparency and len(entries) < capacity:
         entries.append(None)  # None = 透明（棋盘格）
     width = columns * cell + (columns - 1) * gap
