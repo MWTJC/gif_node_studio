@@ -668,6 +668,38 @@ def squeeze_aspect_sequence(workspace, progress, artifact: SequenceArtifact, fac
     paths = _parallel_pil_export(progress, total, output, "纵横比挤压", process)
     return SequenceArtifact(paths, target_w, target_h, artifact.has_alpha, str(output))
 
+def scale_percent_sequence(workspace, progress, artifact: SequenceArtifact, percent: int = 100, resample: str = 'lanczos'):
+    """百分比缩放（序列 → 序列）：按用户百分比等比缩放每一帧（宽高同比例）。
+
+    - ``percent``（1..1000 整数百分数）：100 = 原尺寸不变；< 100 缩小、
+      > 100 放大。目标宽高 = ``round(原尺寸 × percent / 100)``，最小 1px；
+    - ``resample``（机器键）：nearest / bilinear / bicubic / lanczos
+      （``options.RESAMPLE``，与「序列相加」「分辨率统一」同一来源）；
+    - Alpha 随 RGBA 整体重采样保留（几何变换逐像素正确搬运）。
+
+    帧数不变；输出尺寸 = 目标宽高。重采样与输出物化走并行 PIL 导出。
+    """
+    percent = int(percent)
+    if not 1 <= percent <= 1000:
+        raise ValueError(f"缩放百分比必须在 1–1000（当前 {percent}）")
+    if resample not in RESAMPLE.key_set:
+        raise ValueError(f"未知缩放算法：{resample}")
+    resampler = RESAMPLE.value_for_key(resample)
+    output = _job_dir(workspace, "scale")
+    total = len(artifact.frames)
+    target_w = max(1, round(artifact.width * percent / 100.0))
+    target_h = max(1, round(artifact.height * percent / 100.0))
+
+    def process(index: int) -> Image.Image:
+        with Image.open(artifact.frames[index]) as image:
+            rgba = image.convert("RGBA")
+        if rgba.size != (target_w, target_h):
+            rgba = rgba.resize((target_w, target_h), resampler)
+        return rgba
+
+    paths = _parallel_pil_export(progress, total, output, "百分比缩放", process)
+    return SequenceArtifact(paths, target_w, target_h, artifact.has_alpha, str(output))
+
 def static_hold_sequence(workspace, progress, artifact: SequenceArtifact, *, threshold: int=3, reference: str='prev', neighbors: int=4):
     """帧差静止保持（序列 → 序列）：消除录屏/视频编码在静止区域的时域噪声。
 

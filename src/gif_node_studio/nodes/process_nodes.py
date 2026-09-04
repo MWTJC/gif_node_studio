@@ -341,6 +341,70 @@ class SuperKeyNode(SequenceNode):
 
 
 
+class ColorKeyNode(SequenceNode):
+    """颜色键：按用户选取的背景色抠像，容差/羽化双滑条（PR 颜色键式）。
+
+    处理：backend.color_key_tolerance_sequence(key_color, tolerance, feather)
+    参数：key_color（ColorParam 色块按钮）、tolerance（FloatParam 容差 %）、
+          feather（FloatParam 羽化 %）
+    组件：帧滑条（PanelSpec.scrub_frames）
+
+    与「超级键」的滤色逻辑区别：键控半径由**容差**决定（50% ≡ 归一化距离
+    0.25，与超级键默认中心一致），**羽化**自容差边界向外过渡——容差内的
+    像素完全键出，不会因羽化而在中心出现半透明（超级键为固定中心 +
+    边缘处理强弱单滑条）。距离度量与超级键同一（RGB 欧氏距离归一化）。
+    """
+
+    NODE_NAME = "颜色键"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "color_key", self.NODE_NAME, NodeCategory.PROCESS,
+                # 与「超级键」同款双层图标（色块底 + 键出色圆点），
+                # 形式与超级键类似（图标一致，靠标题区分）。
+                icon=qta.icon(
+                    "fa6s.square-full", "mdi.opacity",
+                    options=[
+                        {"color": f"{NodeCategory.PROCESS.color}"},
+                        {"color": "#00FF00", "scale_factor": 0.8},
+                    ],
+                ),
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    # 背景色由 QColorDialog 选取（ColorParam 色块按钮控件）；
+                    # 默认绿幕色（与「超级键」一致）。
+                    ColorParam("key_color", "背景色", default="#00ff00"),
+                    FloatParam("tolerance", "容差 %", default=50.0, minimum=0, maximum=100),
+                    FloatParam("feather", "羽化 %", default=50.0, minimum=0, maximum=100),
+                ),
+                panel=PanelSpec(scrub_frames=True),
+            ),
+            help=(
+                "输入图片序列\n"
+                "颜色键：选取背景色，把颜色与它相近的像素抠成透明\n"
+                "容差 %：越大抠得越多（0 = 只抠完全相同的颜色）\n"
+                "羽化 %：越大边缘越虚\n"
+                "输出图片序列"
+            ),
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        # '#rrggbb' → (r, g, b) 三元组（hex 字符串为预设持久化格式）。
+        hex_color = str(params["key_color"])
+        key_color = tuple(int(hex_color[index:index + 2], 16) for index in (1, 3, 5))
+        return backend.color_key_tolerance_sequence(
+            cls.sequence(inputs),
+            key_color=key_color,
+            tolerance=float(params["tolerance"]),
+            feather=float(params["feather"]),
+        )
+
+
+
+
 class RotateNode(SequenceNode):
     """旋转：输入序列 → 输出序列，按角度旋转每帧，空隙用全透明像素填充。
 

@@ -353,6 +353,55 @@ class ResolutionAlignNode(SequenceNode):
 
 
 
+class PercentScaleNode(SequenceNode):
+    """百分比缩放：输入序列 → 输出序列，按用户百分比等比缩放每一帧。
+
+    处理：backend.scale_percent_sequence(percent, resample)
+    参数：percent（IntParam 缩放百分比 %，1..1000，默认 100 = 原尺寸）、
+          resample（ChoiceParam 缩放算法，与「分辨率统一」同一来源）
+    组件：帧滑条（PanelSpec.scrub_frames）
+
+    形式与「分辨率统一」类似（缩放算法下拉一致），但只有**一个序列输入**——
+    目标尺寸由本节点自己的百分比决定（新宽高 = round(原尺寸 × percent / 100)），
+    不需要第二路基准序列；帧数不变。
+    """
+
+    NODE_NAME = "百分比缩放"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "percent_scale", self.NODE_NAME, NodeCategory.SEQUENCE,
+                icon=category_icon(NodeCategory.SEQUENCE, "mdi.resize"),
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    IntParam("percent", "缩放百分比 %", default=100, minimum=1, maximum=1000),
+                    # 与「序列相加」「分辨率统一」同一缩放算法来源（单一源头 options.py）。
+                    ChoiceParam("resample", "缩放算法", options=RESAMPLE),
+                ),
+                panel=PanelSpec(scrub_frames=True),
+            ),
+            help=(
+                "输入图片序列\n"
+                "百分比缩放：按设置的百分比等比缩放画面（宽高同比例）\n"
+                "缩放百分比 %：100 = 不变，小于 100 缩小，大于 100 放大\n"
+                "缩放算法：画面的重采样方式（放大像素画建议选最近邻）\n"
+                "输出图片序列"
+            ),
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.scale_percent_sequence(
+            cls.sequence(inputs),
+            percent=int(params["percent"]),
+            resample=RESAMPLE.key_of(params["resample"]),
+        )
+
+
+
+
 class LengthAlignNode(SequenceNode):
     """序列长度统一：输入序列A/序列B，按 A 的长度统一 B 的帧数（延长方式可选）。
 

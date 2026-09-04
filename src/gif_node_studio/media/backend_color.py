@@ -109,6 +109,55 @@ def color_key_sequence(workspace, progress, artifact: SequenceArtifact, key_colo
     paths = _parallel_pil_export(progress, total, output, "超级键", process)
     return SequenceArtifact(paths, artifact.width, artifact.height, True, str(output))
 
+def color_key_tolerance_sequence(workspace, progress, artifact: SequenceArtifact, key_color: tuple[int, int, int], tolerance: float = 50.0, feather: float = 50.0):
+    """颜色键（容差式抠像，序列 → 序列）：按用户选取的背景色键出，容差/羽化由用户控制。
+
+    与「超级键」（``color_key_sequence``，固定中心阈值 0.25 + 边缘处理强弱）的
+    滤色逻辑区别：键控半径由用户**容差**直接决定，羽化带自容差边界**向外**过渡
+    （容差内像素完全键出，不会因羽化而在中心出现半透明）：
+    - ``key_color``：RGB 三元组（如 (0, 255, 0) 绿幕）；
+    - ``tolerance``（0..100 百分数）：键出半径——归一化距离 ≤ 中心
+      ``center = tolerance% × 0.5`` 的像素**完全透明**（50% ≡ 0.25，与超级键
+      默认中心一致；0% 仅键出与背景色完全相同的像素）；
+    - ``feather``（0..100 百分数）：自容差边界向外柔和过渡带宽度
+      （0% = 硬边二值；100% = 带宽 0.5 归一化距离的大范围羽化），
+      过渡带内距背景色越近越透明。
+
+    距离度量 = RGB 欧氏距离归一化（除以 √3·255 → 0..1），与超级键同一度量。
+    输出 RGB 保持原值；``alpha = 原 alpha × (1 − 键控系数)``（只减不增，
+    原本透明的像素保持透明）。numpy 向量化逐帧计算。
+    """
+    key_r, key_g, key_b = (int(channel) for channel in key_color)
+    tol = max(0.0, min(100.0, float(tolerance)))
+    fea = max(0.0, min(100.0, float(feather)))
+    # 键控中心 = 容差半径（50% ≡ 0.25，与超级键固定中心一致，行为可预期）。
+    center = tol / 100.0 * 0.5
+    # 羽化带：自容差边界向外延伸（100% → 带宽 0.5 归一化距离）。
+    band = fea / 100.0 * 0.5
+    outer = min(1.0, center + band)
+    key = np.array((key_r, key_g, key_b), dtype=np.float32)
+    output = _job_dir(workspace, "color_key")
+    total = len(artifact.frames)
+
+    def process(index: int) -> Image.Image:
+        with Image.open(artifact.frames[index]) as image:
+            rgba = np.asarray(image.convert("RGBA"))  # uint8 (h, w, 4)
+        diff = rgba[..., :3].astype(np.float32) - key
+        distance = np.sqrt((diff * diff).sum(axis=2) / 3.0) / 255.0
+        if band > 0 and outer > center:
+            # 容差内完全键出（factor=1）；容差外到 outer 之间线性衰减到 0（羽化）。
+            factor = np.clip((outer - distance) / (outer - center), 0.0, 1.0)
+        else:
+            # 0% 羽化硬边二值：距离 ≤ 容差全键出，其余全保留。
+            factor = (distance <= center).astype(np.float32)
+        out = rgba.copy()
+        # 只减不增：键控系数 1 = 完全透明、0 = 保留原 alpha。
+        out[..., 3] = np.round(rgba[..., 3] * (1.0 - factor)).astype(np.uint8)
+        return Image.fromarray(out, "RGBA")
+
+    paths = _parallel_pil_export(progress, total, output, "颜色键", process)
+    return SequenceArtifact(paths, artifact.width, artifact.height, True, str(output))
+
 def contrast_sequence(workspace, progress, artifact: SequenceArtifact, amount: float):
     """对比度调整（序列 → 序列）：PIL ImageEnhance.Contrast。
 

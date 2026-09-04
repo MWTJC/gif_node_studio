@@ -127,6 +127,9 @@ class MediaBackend:
     def color_key_sequence(self, artifact: SequenceArtifact, key_color: tuple[int, int, int], edge_strength: float):
         return backend_color.color_key_sequence(self.workspace, self._progress, artifact, key_color, edge_strength)
 
+    def color_key_tolerance_sequence(self, artifact: SequenceArtifact, key_color: tuple[int, int, int], tolerance: float = 50.0, feather: float = 50.0):
+        return backend_color.color_key_tolerance_sequence(self.workspace, self._progress, artifact, key_color, tolerance, feather)
+
     # ===== 区段 3（转发至 backend_sequence，ADR-0120） =====
     def rewind_sequence(self, artifact: SequenceArtifact):
         return backend_sequence.rewind_sequence(self.workspace, self._progress, artifact)
@@ -139,6 +142,9 @@ class MediaBackend:
 
     def align_resolution(self, a: SequenceArtifact, b: SequenceArtifact, *, resample: str='lanczos', strategy: str='fit'):
         return backend_sequence.align_resolution(self.workspace, self._progress, a, b, resample=resample, strategy=strategy)
+
+    def scale_percent_sequence(self, artifact: SequenceArtifact, *, percent: int = 100, resample: str = 'lanczos'):
+        return backend_sequence.scale_percent_sequence(self.workspace, self._progress, artifact, percent=percent, resample=resample)
 
     def overlay_sequences(self, a: SequenceArtifact, b: SequenceArtifact, *, resample: str='lanczos', strategy: str='fit'):
         return backend_sequence.overlay_sequences(self.workspace, self._progress, a, b, resample=resample, strategy=strategy)
