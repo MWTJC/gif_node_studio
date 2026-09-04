@@ -15,7 +15,11 @@
   * 自动保存间隔（``autosave/interval_min``，分钟，0=关闭，默认 10 分钟
     开启）：方案有未保存更改时按此间隔把当前方案自动保存到设置文件旁的
     ``autosave.json``；程序正常退出清理该文件，异常退出残留 → 下次启动
-    弹窗提示恢复（见关键 ADR-0131）。
+    弹窗提示恢复（见关键 ADR-0131）；
+  * 文件对话框起始目录记忆（``dialog/export_dir`` / ``dialog/import_dir``）：
+    导出保存框记住上次导出目录、输入/打开文件行记住上次导入目录，
+    下次对话框直接落到记忆目录（不记忆则回落程序当前目录）。与连线样式/
+    背景网格同类——**不在设置界面显示**，仅存取（见关键 ADR-0133）。
 - ``SettingsDialog``：固定尺寸对话框，QTabWidget 切换「设置」/「关于」页；
   「关于」页为 QScrollArea（内容超高时纵向滚动），头部应用图标 + 名称 +
   版本，后端小节带各自图标（``img_resource.qrc`` 编译资源）；
@@ -330,6 +334,40 @@ class SettingsManager:
         """自动保存文件路径：与设置文件同目录（隔离到设置/测试注入的目录）。"""
         return self.path.parent / "autosave.json"
 
+    # --- 文件对话框起始目录记忆（导出保存框/导入打开框；设置界面不可见，
+    # 与连线样式/背景网格同类——工具栏切换式自动保存，见 ADR-0133） ---
+
+    def last_export_dir(self) -> str:
+        """上次导出保存目录；未记忆或目录已失效返回 ''（对话框回落默认位置）。"""
+        return self._remembered_dir("dialog/export_dir")
+
+    def set_last_export_dir(self, value: str) -> None:
+        """记录上次导出目录；无效值（空/不存在）不落盘。"""
+        self._store_dir("dialog/export_dir", value)
+
+    def last_import_dir(self) -> str:
+        """上次导入/打开文件所在目录；未记忆或目录已失效返回 ''。"""
+        return self._remembered_dir("dialog/import_dir")
+
+    def set_last_import_dir(self, value: str) -> None:
+        """记录上次导入目录；无效值（空/不存在）不落盘。"""
+        self._store_dir("dialog/import_dir", value)
+
+    def _remembered_dir(self, key: str) -> str:
+        value = self.get(key, "")
+        if value and Path(str(value)).is_dir():
+            return str(value)
+        return ""
+
+    def _store_dir(self, key: str, value: str) -> None:
+        raw = str(value or "").strip()
+        if raw:
+            path = Path(raw).expanduser()
+            if not path.is_dir():
+                return  # 只记忆仍然存在的目录（移动介质拔除/删除后自动失效）
+            raw = str(path)
+        self.set(key, raw)
+
     # --- 重置 ---
 
     def reset(self) -> None:
@@ -344,6 +382,10 @@ class SettingsManager:
         self.set_cache_limit_mb(self.DEFAULT_CACHE_LIMIT_MB)
         # 自动保存：默认 10 分钟开启。
         self.set_autosave_interval_min(self.DEFAULT_AUTOSAVE_INTERVAL_MIN)
+        # 文件对话框目录记忆：重置后回到无记忆状态（'' → 对话框回落当前目录）。
+        for key in ("dialog/export_dir", "dialog/import_dir"):
+            self._settings.remove(key)
+        self._settings.sync()
 
 
 # ---------------------------------------------------------------------------

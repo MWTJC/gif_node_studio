@@ -981,6 +981,8 @@ class MainWindow(QtWidgets.QMainWindow):
         node.panel.export_requested.connect(lambda n=node: self.export_node(n))
         # 注入透明背景色（1:1 查看节点「透明背景」勾选后使用；其余节点无该参数则无效果）。
         node.panel.set_preview_bg_color(self._alpha_bg_color())
+        # 注入设置管理器：文件选择行（FilePathWidget）读/写「上次导入目录」记忆。
+        node.panel.settings = self.settings
 
 
     def _on_selected(self, node):
@@ -1810,6 +1812,21 @@ class MainWindow(QtWidgets.QMainWindow):
         # 固定缓存文件/目录名由节点类声明（CACHE_FILENAME），唯一源头在节点。
         return self.backend.for_node(node.id).workspace / type(node).CACHE_FILENAME
 
+    # --- 导出保存框起始目录记忆（ADR-0133）：导出按钮当前无路径参数，
+    # QFileDialog 默认落在程序当前目录；记住上次导出目录后每次从用户最后
+    # 保存处开始（设置键 dialog/export_dir，界面不可见） ---
+
+    def _export_dialog_default(self, default_name: str) -> str:
+        """导出保存框默认位置：上次导出目录 + 默认文件名；无记忆/目录已失效
+        回落纯文件名（对话框落在程序当前目录，等同旧行为）。"""
+        last = self.settings.last_export_dir()
+        return str(Path(last) / default_name) if last else default_name
+
+    def _remember_export_dir(self, path: str) -> None:
+        """用户选定导出目标后记忆其所在目录（取消/空路径不记）。"""
+        if path:
+            self.settings.set_last_export_dir(str(Path(path).parent))
+
 
     def preview_path_for_node(self, node):
         # 接管组件（TakeoverParam，ADR-0109）：按面板声明的数据源需求分发，
@@ -1902,9 +1919,12 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.worker.busy:
             self.statusBar().showMessage("已有任务运行中")
             return
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(None, "导出 GIF", "output.gif", "GIF (*.gif)")
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            None, "导出 GIF", self._export_dialog_default("output.gif"), "GIF (*.gif)"
+        )
         if not path:
             return
+        self._remember_export_dir(path)
         preview = self.preview_export_path(node)
         if node.dirty or not preview.exists():
             logger.info("导出跳过（GIF，节点 {}）：缓存未生成", node.definition.title)
@@ -1937,9 +1957,12 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.worker.busy:
             self.statusBar().showMessage("已有任务运行中")
             return
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(None, title, default_name, file_filter)
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            None, title, self._export_dialog_default(default_name), file_filter
+        )
         if not path:
             return
+        self._remember_export_dir(path)
         preview = self.preview_export_path(node)
         if node.dirty or not preview.exists():
             logger.info("导出跳过（{}，节点 {}）：缓存未生成", title, node.definition.title)
@@ -1971,9 +1994,12 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.worker.busy:
             self.statusBar().showMessage("已有任务运行中")
             return
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(None, "导出 ICO", "output.ico", "图标 (*.ico)")
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            None, "导出 ICO", self._export_dialog_default("output.ico"), "图标 (*.ico)"
+        )
         if not path:
             return
+        self._remember_export_dir(path)
         preview = self.preview_export_path(node)
         if node.dirty or not preview.exists():
             logger.info("导出跳过（ICO，节点 {}）：缓存未生成", node.definition.title)
@@ -1994,10 +2020,13 @@ class MainWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage("已有任务运行中")
             return
         path, _ = QtWidgets.QFileDialog.getSaveFileName(
-            None, "导出 PNG 序列", f"{PNG_EXPORT_DEFAULT_PREFIX}.png", "PNG (*.png)"
+            None, "导出 PNG 序列",
+            self._export_dialog_default(f"{PNG_EXPORT_DEFAULT_PREFIX}.png"),
+            "PNG (*.png)",
         )
         if not path:
             return
+        self._remember_export_dir(path)
         target = Path(path)
         prefix = target.name
         if prefix.lower().endswith(".png"):

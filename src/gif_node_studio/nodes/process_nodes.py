@@ -9,7 +9,7 @@ import math
 from PIL import Image
 import qtawesome as qta
 from ..core.domain import CropSpec, SequenceArtifact
-from ..core.options import COLOR_REDUCE_ALGORITHM, CROP_ASPECT, DITHER, FLIP_DIRECTION, QUANTIZE_COLORSPACE, QUANTIZE_DITHER, RESAMPLE
+from ..core.options import COLOR_REDUCE_ALGORITHM, CROP_ASPECT, DITHER, FLIP_DIRECTION, HUE_SAT_TARGET, QUANTIZE_COLORSPACE, QUANTIZE_DITHER, RESAMPLE
 from ..media.palettes import POSTERIZE_LEVELS, ordered_dither_map_names
 from .crop_overlay import make_crop_panel
 from .definitions import (
@@ -95,35 +95,84 @@ class SaturationNode(SequenceNode):
 
 
 
-class HueNode(SequenceNode):
-    """色相调整。
+def _hex_hue_degrees(hex_color: str) -> float:
+    """'#rrggbb' → 色相（0..360 度；RGB→HSV 的 H，自定义(取色器)中心）。"""
+    from colorsys import rgb_to_hsv
 
-    处理：backend.adjust_color(hue=amount)
-    参数：amount（FloatParam 滑条+数值框，-180..180）
+    r, g, b = (int(hex_color[index:index + 2], 16) for index in (1, 3, 5))
+    return float(rgb_to_hsv(r / 255, g / 255, b / 255)[0] * 360.0)
+
+
+class HueSaturationNode(SequenceNode):
+    """色相/饱和度：PS「色相/饱和度」对话框复刻（取代已删除的「色相调整」）。
+
+    处理：backend.hue_sat_range_sequence(center_hue, hue_delta, sat_delta,
+          light_delta, range_half, feather_deg)
+    参数：target（ChoiceParam 色域下拉，唯一源头 options.HUE_SAT_TARGET）、
+          target_color（ColorParam 色块，仅色域=自定义(取色器) 时决定中心色相）、
+          hue_delta/sat_delta/light_delta（FloatParam 滑条+数值框）、
+          range_half/feather（FloatParam 滑条+数值框，仅非「全图」生效）
     组件：帧滑条（PanelSpec.scrub_frames）
+
+    与「色相调整」关系（ADR-0134）：色相调整 = 全图色相旋转（PIL HSV point，
+    adjust_color 的 hue 分支）与新节点「全图」作用域完全重合，已删除；旧存档
+    hue 节点加载时自动迁移为本节点（色域=全图、色相=原值，见 ui/session.py
+    节点类型迁移映射）。「亮度调整/饱和度调整」保留（PIL ImageEnhance 公式，
+    与新节点 PS 式明度/饱和度不同）。
     """
 
-    NODE_NAME = "色相调整"
+    NODE_NAME = "色相/饱和度"
 
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
-                "hue", self.NODE_NAME, NodeCategory.PROCESS,
-                icon=category_icon(NodeCategory.PROCESS, ),
+                "hue_sat", self.NODE_NAME, NodeCategory.PROCESS,
+                icon=category_icon(NodeCategory.PROCESS, "mdi6.palette-swatch"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
-                params=(FloatParam("amount", "色相 °", default=0.0, minimum=-180, maximum=180),),
+                params=(
+                    ChoiceParam("target", "色域", options=HUE_SAT_TARGET),
+                    ColorParam("target_color", "目标颜色", default="#ff0000"),
+                    FloatParam("hue_delta", "色相 °", default=0.0, minimum=-180, maximum=180),
+                    FloatParam("sat_delta", "饱和度 %", default=0.0, minimum=-100, maximum=100),
+                    FloatParam("light_delta", "明度 %", default=0.0, minimum=-100, maximum=100),
+                    # 范围/过渡只对选区（非全图）有意义：全图时置灰。
+                    FloatParam("range_half", "范围半宽 °", default=15.0, minimum=0, maximum=180,
+                               enabled_when=("target", HUE_SAT_TARGET.labels[1:])),
+                    FloatParam("feather", "过渡半宽 °", default=30.0, minimum=0, maximum=180,
+                               enabled_when=("target", HUE_SAT_TARGET.labels[1:])),
+                ),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n"
-                "色相 °：在色相环上整体偏移画面颜色（0 = 不变）\n"
+                "按 PS「色相/饱和度」调整画面颜色（可只作用于目标色附近，也可全图）：\n"
+                "色域：作用范围\n"
+                "目标颜色：仅色域=自定义(取色器)时生效\n"
+                "色相 °/饱和度 %/明度 %：调整量（0 = 不变）\n"
+                "范围半宽 °/过渡半宽 °：色域内全量生效、向外柔和衰减的宽度\n"
                 "输出图片序列（Alpha 保留）"
             ),
         )
 
     @classmethod
     def execute(cls, inputs, params, backend):
-        return backend.adjust_color(cls.sequence(inputs), hue=float(params["amount"]))
+        mode = HUE_SAT_TARGET.key_of(str(params["target"]))
+        if mode == "master":
+            center_hue = None  # 全图：蒙版恒 1（PS Master）
+        elif mode == "custom":
+            center_hue = _hex_hue_degrees(str(params["target_color"]))
+        else:
+            center_hue = float(HUE_SAT_TARGET.value_for_key(mode))
+        return backend.hue_sat_range_sequence(
+            cls.sequence(inputs),
+            center_hue=center_hue,
+            hue_delta=float(params["hue_delta"]),
+            sat_delta=float(params["sat_delta"]),
+            light_delta=float(params["light_delta"]),
+            range_half=float(params["range_half"]),
+            feather_deg=float(params["feather"]),
+        )
 
 
 

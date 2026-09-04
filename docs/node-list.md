@@ -17,7 +17,7 @@
 | `format` | `FormatNode` | 格式化 | 清单→序列 | 分辨率%；产物为图片序列（不含帧率信息）；帧滑动预览 |
 | `brightness` | `BrightnessNode` | 画面处理 | 序列→序列 | 亮度 |
 | `saturation` | `SaturationNode` | 画面处理 | 序列→序列 | 饱和度 |
-| `hue` | `HueNode` | 画面处理 | 序列→序列 | 色相 |
+| `hue_sat` | `HueSaturationNode` | 画面处理 | 序列→序列 | 色相/饱和度（PS「色相/饱和度」对话框复刻，ADR-0134；取代已删除的「色相调整」）：色域下拉（全图 / 自定义(取色器) / 红/黄/绿/青/蓝/洋红 六预设，唯一源头 options.HUE_SAT_TARGET）决定作用范围——全图=PS Master，预设=固定中心 0/60/120/180/240/300°，自定义=以「目标颜色」色块（取色器）取到的颜色为中心；色相 °（-180..180）/饱和度 %/明度 %（PS 式向黑白混合）三调整滑块；范围半宽 °/过渡半宽 ° 控制中心色域全量带与向外柔和衰减（默认 15°/30° = PS 红布局）；灰度像素不受色相/饱和度影响；旧存档 hue 节点经 session 自动迁移（amount → hue_delta，全图语义）；Alpha 保留；帧滑条预览 |
 | `color_balance` | `ColorBalanceNode` | 画面处理 | 序列→序列 | RGB 通道缩放 |
 | `binarize` | `BinarizeNode` | 画面处理 | 序列→序列 | 二值化：阈值滑条 0–255，转灰度后按阈值输出纯黑/纯白（Alpha 保留）；帧滑条预览 |
 | `grayscale` | `GrayscaleNode` | 画面处理 | 序列→序列 | 灰度化（R==G==B，Alpha 保留）；帧滑条预览 |

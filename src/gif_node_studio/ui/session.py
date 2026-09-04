@@ -3,6 +3,8 @@
 - ``save_session_clean`` —— 保存时剥离 color/border_color/text_color；
 - ``sanitize_session_data`` —— 加载前按当前节点定义清洗 custom（丢弃失效
   参数键、choice 回退默认值、未知类型记录），返回 ``SessionLoadReport``；
+- 节点类型迁移 —— 已删除节点的旧存档 type_ 自动改写为新节点并翻译参数
+  （ADR-0134 色相调整 → 色相/饱和度，见 ``_DEPRECATED_NODE_MIGRATIONS``）；
 - 端口改名兼容 —— 加载前把已改名输入端口的旧连线名改写到新名
   （NodeGraphQt 按端口名反序列化连线，见 ``_PORT_RENAME_MAP``）。
 """
@@ -87,6 +89,49 @@ _PORT_RENAME_MAP: dict[str, dict[str, str]] = {
     "anime_gif.SequenceOverlayNode": {"序列B": "叠加物"},
 }
 
+# 节点类型迁移映射（type_ → (新 type_, custom 参数改名表)）：删除的节点类型在
+# 加载时自动改写为新节点，避免旧存档节点被静默丢弃（ADR-0134：色相调整 →
+# 色相/饱和度——全图语义等价，旧参数 amount → hue_delta，其余参数用新节点
+# 默认值：色域=全图、饱和/明度=0）。
+_DEPRECATED_NODE_MIGRATIONS: dict[str, tuple[str, dict[str, str]]] = {
+    "anime_gif.HueNode": ("anime_gif.HueSaturationNode", {"amount": "hue_delta"}),
+}
+
+
+def _rename_params(container: dict, renames: dict[str, str]) -> None:
+    """就地改写参数名（旧名 → 新名）；旧名不存在则不动。"""
+    for old_name, new_name in renames.items():
+        if old_name in container:
+            container[new_name] = container.pop(old_name)
+
+
+def _migrate_deprecated_node_types(data: dict) -> None:
+    """把已删除节点的旧存档 type_ 改写为新节点类型（ADR-0134）。
+
+    在 ``sanitize_session_data`` 的逐节点清洗**之前**执行：改写后旧存档按
+    新节点的参数定义清洗（choice 回退/未知键丢弃/面板同步），存档文件本身
+    不改写。参数翻译覆盖顶层 custom 与旧存档遗留的 ``node_parameters``
+    内嵌字典两处。
+    """
+    nodes = data.get("nodes")
+    if not isinstance(nodes, dict):
+        return
+    for node_data in nodes.values():
+        if not isinstance(node_data, dict):
+            continue
+        identifier = node_data.get("type_")
+        migration = _DEPRECATED_NODE_MIGRATIONS.get(identifier) if isinstance(identifier, str) else None
+        if migration is None:
+            continue
+        new_type, renames = migration
+        node_data["type_"] = new_type
+        custom = node_data.get("custom")
+        if isinstance(custom, dict):
+            _rename_params(custom, renames)
+            nested = custom.get("node_parameters")
+            if isinstance(nested, dict):
+                _rename_params(nested, renames)
+
 
 def _node_compat_info(identifier: str, factory) -> tuple[frozenset[str], NodeDefinition | None] | None:
     """返回 ``(allowed_custom_keys, definition)``，未注册类型返回 None。
@@ -129,6 +174,10 @@ def sanitize_session_data(data: dict, factory) -> SessionLoadReport:
       加载后提示用户。
     """
     report = SessionLoadReport()
+
+    # 已删除节点的旧存档先改写为新节点类型（ADR-0134：色相调整 → 色相/饱和度），
+    # 之后的清洗按新节点定义进行——旧存档零丢失且不产生 unknown_types 噪音。
+    _migrate_deprecated_node_types(data)
 
     def _coerce_choices(container: dict, definition: NodeDefinition, title: str, reported: set[str]) -> None:
         for param in definition.params:

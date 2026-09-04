@@ -106,8 +106,19 @@ class MediaBackend:
         return backend_format._drain_save_futures(futures)
 
     # ===== 区段 2（转发至 backend_color，ADR-0120） =====
-    def adjust_color(self, artifact: SequenceArtifact, brightness: float=0, saturation: float=0, hue: float=0):
-        return backend_color.adjust_color(self.workspace, self._progress, artifact, brightness, saturation, hue)
+    def adjust_color(self, artifact: SequenceArtifact, brightness: float=0, saturation: float=0):
+        return backend_color.adjust_color(self.workspace, self._progress, artifact, brightness, saturation)
+
+    def hue_sat_range_sequence(self, artifact: SequenceArtifact, *, center_hue: float | None = None,
+                               hue_delta: float = 0.0, sat_delta: float = 0.0,
+                               light_delta: float = 0.0, range_half: float = 15.0,
+                               feather_deg: float = 30.0):
+        """PS 色相/饱和度（选区/全图，序列 → 序列）转发（ADR-0134）。"""
+        return backend_color.hue_sat_range_sequence(
+            self.workspace, self._progress, artifact,
+            center_hue=center_hue, hue_delta=hue_delta, sat_delta=sat_delta,
+            light_delta=light_delta, range_half=range_half, feather_deg=feather_deg,
+        )
 
     def binarize_sequence(self, artifact: SequenceArtifact, threshold: int):
         return backend_color.binarize_sequence(self.workspace, self._progress, artifact, threshold)
