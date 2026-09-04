@@ -75,7 +75,7 @@ class 某Node(SequenceNode):   # 族基类只提供 require_input/sequence 校�
 ```
 
 - 分类模块：输入 `input_nodes` / 预格式化+格式化 `manifest_nodes` /
-  序列处理 `sequence_nodes` / 一般处理 `process_nodes` / 动效 `motion_nodes` /
+  序列处理 `sequence_nodes` / 画面处理（原一般处理）`process_nodes` / 动效 `motion_nodes` /
   通道 `channel_nodes` / 输出 `export_nodes` / 分析 `analysis_nodes`。
 - 端口类型 `PortType.MANIFEST`（橙色清单）/ `SEQUENCE`（蓝色序列）；多输入 /
   多输出端口 `PortDefinition(..., show_name=True)`；端口类型不符的连线会被

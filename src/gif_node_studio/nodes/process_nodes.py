@@ -1,4 +1,6 @@
-"""一般处理节点：颜色调整/二值化/灰度/反相/超级键/旋转/纵横比挤压/量化。"""
+"""画面处理节点（原「一般处理」）：逐帧处理画面内容——颜色调整/二值化/灰度/反相/
+键控/旋转/纵横比挤压/翻转/裁剪/缩放/颜色量化。与「序列处理」的分界：每个输出帧
+仅由对应输入帧决定（帧数不变、无跨帧关系）。"""
 
 from __future__ import annotations
 
@@ -7,7 +9,7 @@ import math
 from PIL import Image
 import qtawesome as qta
 from ..core.domain import CropSpec, SequenceArtifact
-from ..core.options import COLOR_REDUCE_ALGORITHM, CROP_ASPECT, DITHER, FLIP_DIRECTION, QUANTIZE_COLORSPACE, QUANTIZE_DITHER
+from ..core.options import COLOR_REDUCE_ALGORITHM, CROP_ASPECT, DITHER, FLIP_DIRECTION, QUANTIZE_COLORSPACE, QUANTIZE_DITHER, RESAMPLE
 from ..media.palettes import POSTERIZE_LEVELS, ordered_dither_map_names
 from .crop_overlay import make_crop_panel
 from .definitions import (
@@ -44,9 +46,13 @@ class BrightnessNode(SequenceNode):
                 icon=category_icon(NodeCategory.PROCESS, "mdi.brightness-6"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
-                params=(FloatParam("amount", "亮度", default=0.0, minimum=-100, maximum=100),),
+                params=(FloatParam("amount", "亮度 %", default=0.0, minimum=-100, maximum=100),),
             ),
-            help="输入图片序列\n调整亮度。\n输出图片序列",
+            help=(
+                "输入图片序列\n"
+                "亮度 %：0 = 不变，负值变暗、正值变亮\n"
+                "输出图片序列（Alpha 保留）"
+            ),
         )
 
     @classmethod
@@ -73,9 +79,13 @@ class SaturationNode(SequenceNode):
                 icon=category_icon(NodeCategory.PROCESS, "ri.contrast-2-fill"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
-                params=(FloatParam("amount", "饱和度", default=0.0, minimum=-100, maximum=200),),
+                params=(FloatParam("amount", "饱和度 %", default=0.0, minimum=-100, maximum=200),),
             ),
-            help="输入图片序列\n调整饱和度。\n输出图片序列",
+            help=(
+                "输入图片序列\n"
+                "饱和度 %：0 = 不变，负值褪色、正值更鲜艳\n"
+                "输出图片序列（Alpha 保留）"
+            ),
         )
 
     @classmethod
@@ -102,9 +112,13 @@ class HueNode(SequenceNode):
                 icon=category_icon(NodeCategory.PROCESS, ),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
-                params=(FloatParam("amount", "色相", default=0.0, minimum=-180, maximum=180),),
+                params=(FloatParam("amount", "色相 °", default=0.0, minimum=-180, maximum=180),),
             ),
-            help="输入图片序列\n旋转色相。\n输出图片序列",
+            help=(
+                "输入图片序列\n"
+                "色相 °：在色相环上整体偏移画面颜色（0 = 不变）\n"
+                "输出图片序列（Alpha 保留）"
+            ),
         )
 
     @classmethod
@@ -137,7 +151,11 @@ class ColorBalanceNode(SequenceNode):
                     FloatParam("blue", "蓝", default=0.0, minimum=-100, maximum=100),
                 ),
             ),
-            help="输入图片序列\n分别缩放红、绿、蓝通道，不处理 Alpha。\n输出图片序列",
+            help=(
+                "输入图片序列\n"
+                "分别增减红、绿、蓝通道强度（每个 0 = 不变，负值减弱、正值增强）\n"
+                "输出图片序列（Alpha 保留）"
+            ),
         )
 
     @classmethod
@@ -183,8 +201,8 @@ class BinarizeNode(SequenceNode):
             ),
             help=(
                 "输入图片序列\n"
-                "转灰度后按阈值二值化。\n"
-                "输出图片序列"
+                "转灰度后按阈值二值化：像素值大于等于阈值转白、小于阈值转黑\n"
+                "输出图片序列（只保留黑/白两色，Alpha 保留）"
             ),
         )
 
@@ -214,7 +232,11 @@ class GrayscaleNode(SequenceNode):
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 panel=PanelSpec(scrub_frames=True),
             ),
-            help="输入图片序列\n转灰度（R==G==B），Alpha 保留。\n输出图片序列",
+            help=(
+                "输入图片序列\n"
+                "把每帧转为灰度，丢弃颜色信息\n"
+                "输出图片序列（Alpha 保留）"
+            ),
         )
 
     @classmethod
@@ -241,10 +263,14 @@ class ContrastNode(SequenceNode):
                 icon=category_icon(NodeCategory.PROCESS, "ri.contrast-2-line"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
-                params=(FloatParam("amount", "对比度", default=0.0, minimum=-100, maximum=100),),
+                params=(FloatParam("amount", "对比度 %", default=0.0, minimum=-100, maximum=100),),
                 panel=PanelSpec(scrub_frames=True),
             ),
-            help="输入图片序列\n调整对比度（正值增强、负值减弱），Alpha 保留。\n输出图片序列",
+            help=(
+                "输入图片序列\n"
+                "对比度 %：0 = 不变，负值减弱、正值增强\n"
+                "输出图片序列（Alpha 保留）"
+            ),
         )
 
     @classmethod
@@ -275,8 +301,8 @@ class InvertNode(SequenceNode):
             ),
             help=(
                 "输入图片序列\n"
-                "把每帧颜色反相，Alpha 保留。\n"
-                "输出图片序列"
+                "把每帧颜色反相（黑变白、红变青）\n"
+                "输出图片序列（Alpha 保留）"
             ),
         )
 
@@ -321,9 +347,10 @@ class SuperKeyNode(SequenceNode):
             ),
             help=(
                 "输入图片序列\n"
-                "按选定的背景色抠像（颜色键/超级键）：颜色接近背景色的像素变为透明；\n"
-                "边缘处理强弱：0% 硬边二值抠像，100% 大范围柔和过渡（羽化边缘）。\n"
-                "输出图片序列"
+                "选取背景色，把颜色与它相近的像素抠成透明（超级键式）：\n"
+                "背景色：要抠成透明的颜色（点击色块选取）\n"
+                "边缘处理强弱 %：0% 硬边抠像，100% 大范围柔和过渡\n"
+                "输出图片序列（Alpha 只减不增）"
             ),
         )
 
@@ -363,13 +390,7 @@ class ColorKeyNode(SequenceNode):
                 "color_key", self.NODE_NAME, NodeCategory.PROCESS,
                 # 与「超级键」同款双层图标（色块底 + 键出色圆点），
                 # 形式与超级键类似（图标一致，靠标题区分）。
-                icon=qta.icon(
-                    "fa6s.square-full", "mdi.opacity",
-                    options=[
-                        {"color": f"{NodeCategory.PROCESS.color}"},
-                        {"color": "#00FF00", "scale_factor": 0.8},
-                    ],
-                ),
+                icon=category_icon(NodeCategory.PROCESS, "mdi.opacity"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -429,14 +450,16 @@ class RotateNode(SequenceNode):
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
-                    FloatParam("angle", "角度", default=0.0, minimum=-180.0, maximum=180.0),
+                    FloatParam("angle", "角度 °", default=0.0, minimum=-180.0, maximum=180.0),
                     BoolParam("inscribe", "内接最大矩形裁剪", default=False),
                 ),
                 panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n"
-                "按角度旋转每帧（正角度逆时针）\n"
+                "按角度旋转每帧，旋转空隙用透明像素填充：\n"
+                "角度 °：逆时针为正（0 = 不变）\n"
+                "内接最大矩形裁剪：勾选后把旋转结果裁成内容完整的最小矩形（画布更小、无空隙）\n"
                 "输出图片序列"
             ),
         )
@@ -549,8 +572,8 @@ class AspectRatioNode(SequenceNode):
             ),
             help=(
                 "输入图片序列\n"
-                "按因子非等比缩放帧宽（高度不变）控制纵横比：\n"
-                "1.0 = 不变；小于 1 横向压扁（更窄），大于 1 横向拉宽（更扁）。\n"
+                "非等比缩放帧宽（高度不变）控制纵横比：\n"
+                "挤压程度：1.0 = 不变，小于 1 横向压扁，大于 1 横向拉宽\n"
                 "输出图片序列"
             ),
         )
@@ -559,6 +582,54 @@ class AspectRatioNode(SequenceNode):
     def execute(cls, inputs, params, backend):
         return backend.squeeze_aspect_sequence(
             cls.sequence(inputs), factor=float(params["factor"])
+        )
+
+
+
+class PercentScaleNode(SequenceNode):
+    """百分比缩放：输入序列 → 输出序列，按用户百分比等比缩放每一帧。
+
+    处理：backend.scale_percent_sequence(percent, resample)
+    参数：percent（IntParam 缩放百分比 %，1..1000，默认 100 = 原尺寸）、
+          resample（ChoiceParam 缩放算法，与「分辨率统一」同一来源）
+    组件：帧滑条（PanelSpec.scrub_frames）
+
+    画面处理（原序列处理分类，随分类重划迁入）：单序列输入、逐帧等比缩放、
+    帧数不变——目标尺寸由本节点自己的百分比决定（新宽高 =
+    round(原尺寸 × percent / 100)），不需要第二路基准序列。
+    """
+
+    NODE_NAME = "百分比缩放"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "percent_scale", self.NODE_NAME, NodeCategory.PROCESS,
+                icon=category_icon(NodeCategory.PROCESS, "mdi.resize"),
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    IntParam("percent", "缩放百分比 %", default=100, minimum=1, maximum=1000),
+                    # 与「序列相加」「分辨率统一」同一缩放算法来源（单一源头 options.py）。
+                    ChoiceParam("resample", "缩放算法", options=RESAMPLE),
+                ),
+                panel=PanelSpec(scrub_frames=True),
+            ),
+            help=(
+                "输入图片序列\n"
+                "按设置的百分比等比缩放画面（宽高同比例）：\n"
+                "缩放百分比 %：100 = 不变，小于 100 缩小，大于 100 放大\n"
+                "缩放算法：放大/缩小时的画面重采样方式\n"
+                "输出图片序列（帧数不变）"
+            ),
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.scale_percent_sequence(
+            cls.sequence(inputs),
+            percent=int(params["percent"]),
+            resample=RESAMPLE.key_of(params["resample"]),
         )
 
 
@@ -588,11 +659,8 @@ class FlipNode(SequenceNode):
             ),
             help=(
                 "输入图片序列\n"
-                "按所选方向翻转每一帧：\n"
-                "水平 = 左右镜像（ImageOps.mirror）\n"
-                "垂直 = 上下翻转（ImageOps.flip）\n"
-                "Alpha 随像素正确翻转；输出尺寸不变\n"
-                "输出图片序列"
+                "按所选方向翻转每一帧（水平 = 左右镜像，垂直 = 上下翻转）\n"
+                "输出图片序列（尺寸不变，Alpha 随像素翻转）"
             ),
         )
 
@@ -649,8 +717,9 @@ class SequenceCropNode(SequenceNode):
             ),
             help=(
                 "输入图片序列\n"
-                "鼠标拖动裁剪画面\n"
-                "输出图片序列"
+                "在原始像素预览上拖拽红色裁剪线，裁剪每一帧：\n"
+                "纵横比：锁定裁剪框比例（可选自由或常用比例）\n"
+                "输出图片序列（输出尺寸 = 裁剪框）"
             ),
         )
 
@@ -696,19 +765,10 @@ class DitherNode(SequenceNode):
                 panel=PanelSpec(scrub_frames=True),
             ),
             help=(
-                "已过时：本节点按 PS「存储为 Web 所用格式」语义设计，"
-                "与 ImageMagick 原生特性差距较大（固定色板/取色方式为手写补丁），"
-                "不建议新工作流使用；请改用「颜色量化」节点"
-                "（IM 原生 -quantize/-colors/-treedepth/-dither/-ordered-dither/-posterize）。"
-                "\n（以下为旧说明，仅存档参考）\n"
-                "输入图片序列\n降低颜色深度并仿色（仿ps但效果欠佳）"
-                "可感知=octree 量化（sRGB）；\n"
-                "随样性=Lab 感知空间量化；\n"
-                "受限(Web)=216 色 web-safe 固定色板；\n"
-                "灰度/黑白=先转灰度再量化（黑白固定 2 色）；\n"
-                "Windows/Mac OS=映射系统色板 PNG\n"
-                "只作用于 RGB，保留 Alpha。\n"
-                "输出图片序列。"
+                "输入图片序列\n"
+                "已过时：请改用「颜色量化（IM）」节点（本节点按旧 PS 语义实现、效果欠佳）\n"
+                "降低颜色深度并仿色（只作用于颜色，Alpha 保留）\n"
+                "输出图片序列"
             ),
         )
 
@@ -774,16 +834,14 @@ class ColorQuantizeNode(SequenceNode):
             ),
             help=(
                 "输入图片序列\n"
-                "按 ImageMagick 原生特性降低颜色数（共享调色板）：\n"
-                "量化色彩空间=-quantize 分桶空间（sRGB 默认；灰度=先转灰度再量化；"
-                "透明=把 Alpha 纳入量化）；\n"
-                "颜色数=-colors（2–256，整条序列共享一个调色板）；\n"
-                "树深度=-treedepth（0=自动）；\n"
-                "仿色=-dither（扩散/无仿色/Riemersma）；\n"
-                "有序仿色=-ordered-dither 预处理（阈值图+均匀色阶，勾选后仿色置灰）；\n"
-                "海报化色阶=-posterize 每通道均匀色阶（0=关闭）。\n"
-                "Alpha：透明空间纳入量化；其余空间保留原 Alpha 精确不变。\n"
-                "输出图片序列。"
+                "把整条序列的颜色统一降到一张调色板（GIF 减色前处理）：\n"
+                "量化色彩空间：颜色比较与分桶使用的色彩空间\n"
+                "颜色数：调色板最大颜色数（2–256）\n"
+                "树深度：0 = 自动\n"
+                "仿色：降低颜色数时的像素抖动方式\n"
+                "有序仿色：勾选后改用阈值图做图案仿色（仿色选项同时置灰）\n"
+                "海报化色阶(0=关)：每通道再均匀分级，0 = 关闭\n"
+                "输出图片序列（Alpha 保留）"
             ),
         )
 
