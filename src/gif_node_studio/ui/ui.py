@@ -200,6 +200,27 @@ def _feed_sequence_frames(panel, result) -> None:
 
 
 
+def _resolve_port_preview(data, output_port) -> Any:
+    """多输出上游的预览取值：按**实际连接的上游输出端口名**解析（与执行
+    ``_execute_step`` 同源——``produced + port_name → MultiOutput.ports[port_name]``）。
+
+    修复（ADR-0128）：胶片条/裁剪框接管的「上游源图」此前取 ``MultiOutput``
+    「首个通道」，导致链式剃刀（连段B仍显示段A）、RGBA 通道分离链（连 G 仍
+    显示 R）的预览与实际执行喂给 ``execute`` 的输入不一致——本函数让预览
+    取数镜像执行取数，两个取数路径不再分叉。
+
+    - 非 ``MultiOutput``（单输出节点）：原样返回；
+    - ``MultiOutput`` 且端口名已知：返回 ``ports[port_name]``（分支缺失返回
+      ``None``——预览宁可不显示，也不显示错误分支）；
+    - 端口名为空（理论不发生）：返回 ``None``。
+    """
+    if isinstance(data, MultiOutput):
+        name = output_port.name() if output_port is not None else ""
+        return data.ports.get(name) if name else None
+    return data
+
+
+
 class MainWindow(QtWidgets.QMainWindow):
     # 自动模式全局执行限频：每秒最多 3 次（防止拖动参数时频繁重算）。
     AUTO_MIN_INTERVAL = 1.0 / 3.0
@@ -1792,15 +1813,19 @@ class MainWindow(QtWidgets.QMainWindow):
     def _upstream_first_frame_path(self, node):
         """裁剪框类接管的源图：上游输出（未应用本节点裁剪）的首帧路径。
 
-        链式裁剪时上游也是裁剪节点，其输出序列首帧已是「被上游裁过」的图，
-        与链式语义一致（本节点的红框画在上游结果上）。上游输出可能是：
+        多输出上游（序列剃刀/RGBA 通道分离）按**实际连接的输出端口名**取
+        对应分支的首帧（与执行 ``_execute_step`` 同源，ADR-0128）；链式
+        裁剪时上游输出序列首帧已是「被上游处理过」的图，与链式语义一致
+        （本节点的红框画在上游结果上）。上游输出可能是：
         - 序列产物（``SequenceArtifact``）→ 取首帧（新序列级裁剪的常规上游）；
         - 清单（``MediaManifest``）→ 取携带的预览图（旧存档/清单级上游兜底）。
         """
         for input_port in node.input_ports():
             for output_port in input_port.connected_ports():
                 upstream = output_port.node()
-                data = upstream.preview_output or upstream.output_data
+                data = _resolve_port_preview(
+                    upstream.preview_output or upstream.output_data, output_port
+                )
                 if isinstance(data, SequenceArtifact) and data.frames:
                     return Path(data.frames[0])
                 if isinstance(data, MediaManifest) and data.preview:
@@ -1810,20 +1835,19 @@ class MainWindow(QtWidgets.QMainWindow):
     def _upstream_sequence_frames(self, node):
         """胶片条类接管的源序列：上游输出序列产物（未应用本节点切割）。
 
-        链式剃刀时上游也是剃刀节点，其输出为多输出（段A/段B），取首个可显示
-        序列（与预览优先级一致）；上游为清单（未格式化）时无帧可显示，返回
-        None（胶片条清空显示「无预览」）。
+        多输出上游按**实际连接的输出端口名**取值——序列剃刀链：连「段A」
+        喂段A、连「段B」喂段B；RGBA 通道分离链同理（与执行喂给 ``execute``
+        的输入一致，ADR-0128；修复「链式剃刀预览固定显示段A」）；上游为
+        清单（未格式化）时无帧可显示，返回 None（胶片条清空显示「无预览」）。
         """
         for input_port in node.input_ports():
             for output_port in input_port.connected_ports():
                 upstream = output_port.node()
-                data = upstream.preview_output or upstream.output_data
+                data = _resolve_port_preview(
+                    upstream.preview_output or upstream.output_data, output_port
+                )
                 if isinstance(data, SequenceArtifact) and data.frames:
                     return data
-                if isinstance(data, MultiOutput):
-                    first = next(iter(data.ports.values()), None)
-                    if isinstance(first, SequenceArtifact) and first.frames:
-                        return first
                 if isinstance(data, MediaManifest) and data.preview:
                     return None  # 未格式化：无帧可显示（不取清单预览单帧）
         return None
