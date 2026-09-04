@@ -29,7 +29,7 @@ class ChannelSplitNode(SequenceNode):
             definition=NodeDefinition(
                 "channel_split", self.NODE_NAME, NodeCategory.CHANNEL,
                 # icon=category_icon(NodeCategory.CHANNEL),
-                icon=qta.icon(  # 手动规定icon
+                icon=qta.icon(  # 手动规定icon 手动icon
                     "fa6s.square-full", "mdi.call-split","mdi.square", "mdi.square", "mdi.square",
                     rotated=90,
                     options=[

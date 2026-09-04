@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 
 from PIL import Image
-
+import qtawesome as qta
 from ..core.domain import CropSpec, SequenceArtifact
 from ..core.options import COLOR_REDUCE_ALGORITHM, CROP_ASPECT, DITHER, FLIP_DIRECTION, QUANTIZE_COLORSPACE, QUANTIZE_DITHER
 from ..media.palettes import POSTERIZE_LEVELS, ordered_dither_map_names
@@ -301,7 +301,14 @@ class SuperKeyNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "super_key", self.NODE_NAME, NodeCategory.PROCESS,
-                icon=category_icon(NodeCategory.PROCESS, "mdi.opacity"),  # mdi6.square-opacity
+                # icon=category_icon(NodeCategory.PROCESS, "mdi.opacity"),  # mdi6.square-opacity
+                icon=qta.icon(  # 手动规定icon 手动icon 自定义icon
+                    "fa6s.square-full", "mdi.opacity",
+                    options=[
+                        {"color": f"{NodeCategory.PROCESS.color}"},
+                        {"color": "#00FF00", "scale_factor": 0.8},
+                    ],
+                ),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
