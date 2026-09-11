@@ -5,7 +5,19 @@ from __future__ import annotations
 from typing import Any
 
 from ..core.domain import MultiOutput, SequenceArtifact
-from ..core.options import FREEZE_END, LENGTH_ALIGN_METHOD, RESAMPLE, SCALE_STRATEGY, STATIC_HOLD_REFERENCE
+from ..core.options import (
+    EDGE_SMOOTH_ALGORITHM,
+    FREEZE_END,
+    LENGTH_ALIGN_METHOD,
+    MEDIAN_FILTER_ALGORITHM,
+    MEDIAN_SIZE,
+    MORPH_MODE,
+    PIXEL_UPSCALE_FACTOR,
+    PIXEL_UPSCALE_FILTER,
+    RESAMPLE,
+    SCALE_STRATEGY,
+    STATIC_HOLD_REFERENCE,
+)
 from .definitions import (
     ChoiceParam,
     IntParam,
@@ -399,6 +411,197 @@ class LengthAlignNode(SequenceNode):
             a,
             b,
             method=LENGTH_ALIGN_METHOD.key_of(params["method"]),
+        )
+
+
+
+
+class EdgeSmoothNode(SequenceNode):
+    """保边平滑：去噪的同时不糊边（源侧振铃白边/软边清理）。
+
+    处理：backend.edge_smooth_sequence(radius=..., algorithm=...)
+    参数：radius（IntParam 滑条+数值框，1..6，默认 2）、algorithm（ChoiceParam 下拉）
+    组件：帧滑条（PanelSpec.scrub_frames）
+
+    面向「录屏转出的 GIF」：源侧振铃白边/编码软边在颜色域调参救不回来，
+    必须先做空间域清理。实测 Kuwahara（默认）是唯一「去噪 + 边缘变锐」双赢的
+    算子；双边滤波在本类素材上去噪弱且成倍增加唯一色数（见 ADR-0136）。
+    """
+
+    NODE_NAME = "保边平滑"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "edge_smooth", self.NODE_NAME, NodeCategory.SEQUENCE,
+                icon=category_icon(NodeCategory.SEQUENCE, "mdi.blur"),
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    # 选项唯一源头：options.EDGE_SMOOTH_ALGORITHM
+                    ChoiceParam("algorithm", "算法", options=EDGE_SMOOTH_ALGORITHM),
+                    IntParam("radius", "半径", default=2, minimum=1, maximum=6),
+                ),
+                panel=PanelSpec(scrub_frames=True),
+            ),
+            help=(
+                "输入图片序列\n"
+                "清理录屏/转码带来的杂色与白边，同时不把边缘糊掉（建议放在量化之前）：\n"
+                "算法：保边平滑方式（去噪与保边的取舍）\n"
+                "半径：越大清理越强（1–6，默认 2）\n"
+                "输出图片序列"
+            ),
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.edge_smooth_sequence(
+            cls.sequence(inputs),
+            radius=int(params["radius"]),
+            algorithm=EDGE_SMOOTH_ALGORITHM.key_of(params["algorithm"]),
+        )
+
+
+
+
+class MedianFilterNode(SequenceNode):
+    """中值去斑：用邻域中值替换像素，抹掉孤立杂点/抖动斑点。
+
+    处理：backend.median_filter_sequence(size=..., algorithm=...)
+    参数：algorithm（ChoiceParam 下拉）、size（ChoiceParam 下拉，3×3/5×5/7×7）
+    组件：帧滑条（PanelSpec.scrub_frames）
+
+    窗口做成下拉而非 3–7 数值滑条：中值窗口必须为奇数，滑条会放出 4×4/6×6
+    这类非法取值。去斑（Despeckle）自带斑点判定、不取窗口（见 ADR-0137）。
+    """
+
+    NODE_NAME = "中值去斑"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "median_filter", self.NODE_NAME, NodeCategory.SEQUENCE,
+                icon=category_icon(NodeCategory.SEQUENCE, "mdi.grain"),
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    # 选项唯一源头：options.MEDIAN_FILTER_ALGORITHM / MEDIAN_SIZE
+                    ChoiceParam("algorithm", "算法", options=MEDIAN_FILTER_ALGORITHM),
+                    ChoiceParam("size", "窗口大小", options=MEDIAN_SIZE),
+                ),
+                panel=PanelSpec(scrub_frames=True),
+            ),
+            help=(
+                "输入图片序列\n"
+                "用邻域中值替换像素，抹掉孤立杂点与抖动斑点（杂色重的素材再接颜色量化）：\n"
+                "算法：中值滤波按窗口取中值 / 去斑自动判定斑点\n"
+                "窗口大小：越大越干净、越容易糊掉细节（仅中值滤波生效）\n"
+                "输出图片序列"
+            ),
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.median_filter_sequence(
+            cls.sequence(inputs),
+            size=MEDIAN_SIZE.value_of(params["size"]),
+            algorithm=MEDIAN_FILTER_ALGORITHM.key_of(params["algorithm"]),
+        )
+
+
+
+
+class MorphCleanNode(SequenceNode):
+    """形态学清理：按结构元对亮/暗细节做开闭运算（去亮边/去暗边）。
+
+    处理：backend.morphology_sequence(mode=..., radius=...)
+    参数：mode（ChoiceParam 下拉）、radius（IntParam 滑条+数值框，1..3，默认 1）
+    组件：帧滑条（PanelSpec.scrub_frames）
+
+    ⚠️ 方向是本节点最容易用错的一处：只开最能去掉亮边（白边，实测过冲 →≈0），
+    只闭会**反向加重**白边（6.38 → 8.93 级）；默认「先开后闭」最均衡
+    （过冲 1.72 且平坦区噪声最低）——见 ADR-0138。
+    """
+
+    NODE_NAME = "形态学清理"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "morph_clean", self.NODE_NAME, NodeCategory.SEQUENCE,
+                icon=category_icon(NodeCategory.SEQUENCE, "mdi.vector-square"),
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    # 选项唯一源头：options.MORPH_MODE
+                    ChoiceParam("mode", "方向", options=MORPH_MODE),
+                    IntParam("radius", "半径", default=1, minimum=1, maximum=3),
+                ),
+                panel=PanelSpec(scrub_frames=True),
+            ),
+            help=(
+                "输入图片序列\n"
+                "按结构元清理亮边/暗边（色块交界处的白边、细碎亮暗点）：\n"
+                "方向：先开后闭最均衡；只开最能压掉亮边（白边）；只闭会加重亮边\n"
+                "半径：越大清理越强（1–3，默认 1）\n"
+                "输出图片序列"
+            ),
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.morphology_sequence(
+            cls.sequence(inputs),
+            mode=MORPH_MODE.key_of(params["mode"]),
+            radius=int(params["radius"]),
+        )
+
+
+
+
+class PixelUpscaleNode(SequenceNode):
+    """像素放大：整数倍放大每一帧（不修复伪影，只放大）。
+
+    处理：backend.pixel_upscale_sequence(factor=..., filter=...)
+    参数：factor（ChoiceParam 下拉，2×/3×/4×）、filter（ChoiceParam 下拉）
+    组件：帧滑条（PanelSpec.scrub_frames）
+
+    三种滤镜都是纯空间 1:1 滤波器，走 PyAV 进程内 av.filter.Graph（零新依赖，
+    同「GIF 合成(FFmpeg)」先例）；Alpha 用最近邻整数倍块复制，不参与插值。
+    epx 只支持 2×/3×（4× 触发 libavfilter 内部溢出）——见 ADR-0139。
+    """
+
+    NODE_NAME = "像素放大"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "pixel_upscale", self.NODE_NAME, NodeCategory.SEQUENCE,
+                icon=category_icon(NodeCategory.SEQUENCE, "mdi.magnify-plus-outline"),
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    # 选项唯一源头：options.PIXEL_UPSCALE_FACTOR / PIXEL_UPSCALE_FILTER
+                    ChoiceParam("factor", "放大倍数", options=PIXEL_UPSCALE_FACTOR),
+                    ChoiceParam("filter", "放大滤镜", options=PIXEL_UPSCALE_FILTER),
+                ),
+                panel=PanelSpec(scrub_frames=True),
+            ),
+            help=(
+                "输入图片序列\n"
+                "把每一帧按整数倍放大（输出尺寸 = 原尺寸 × 倍数；只放大，不修伪影）：\n"
+                "放大倍数：输出尺寸是原尺寸的几倍（2× / 3× / 4×）\n"
+                "放大滤镜：放大方式（平滑插值 / 像素风 / 最近邻精确复制，epx 只支持 2× 与 3×）\n"
+                "输出图片序列（分辨率已放大）"
+            ),
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.pixel_upscale_sequence(
+            cls.sequence(inputs),
+            factor=PIXEL_UPSCALE_FACTOR.value_of(params["factor"]),
+            filter=PIXEL_UPSCALE_FILTER.key_of(params["filter"]),
         )
 
 

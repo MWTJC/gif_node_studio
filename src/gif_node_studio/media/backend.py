@@ -202,6 +202,19 @@ class MediaBackend:
     def gradient_sequence(self, width: int, height: int, frames: int, start_color: str, end_color: str, angle: float=0.0):
         return backend_sequence.gradient_sequence(self.workspace, self._progress, width, height, frames, start_color, end_color, angle)
 
+    # 空间域清理（ADR-0136–ADR-0139）：保边平滑 / 中值去斑 / 形态学清理 / 像素放大。
+    def edge_smooth_sequence(self, artifact: SequenceArtifact, *, radius: int=2, algorithm: str='kuwahara'):
+        return backend_sequence.edge_smooth_sequence(self.workspace, self.imagemagick, self._progress, artifact, radius=radius, algorithm=algorithm)
+
+    def median_filter_sequence(self, artifact: SequenceArtifact, *, size: int=3, algorithm: str='median'):
+        return backend_sequence.median_filter_sequence(self.workspace, self.imagemagick, self._progress, artifact, size=size, algorithm=algorithm)
+
+    def morphology_sequence(self, artifact: SequenceArtifact, *, mode: str='lulu', radius: int=1):
+        return backend_sequence.morphology_sequence(self.workspace, self.imagemagick, self._progress, artifact, mode=mode, radius=radius)
+
+    def pixel_upscale_sequence(self, artifact: SequenceArtifact, *, factor: int=2, filter: str='xbr'):
+        return backend_sequence.pixel_upscale_sequence(self.workspace, self._progress, artifact, factor=factor, filter=filter)
+
     # ===== 区段 4（转发至 backend_export，ADR-0120） =====
     def icon_compose(self, inputs: list[SequenceArtifact], auto_grade: bool=True):
         return backend_export.icon_compose(self.workspace, self._progress, inputs, auto_grade)
