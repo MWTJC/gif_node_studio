@@ -262,6 +262,9 @@ class MediaBackend:
     def analysis_ico_montage(self, manifest: MediaManifest | None=None):
         return backend_analysis.analysis_ico_montage(self.workspace, manifest)
 
+    def artifact_metrics(self, manifest: MediaManifest | None=None, sequence: SequenceArtifact | None=None, *, samples: int=8, heatmap: bool=False):
+        return backend_analysis.artifact_metrics(self.workspace, self.imagemagick, self._progress, manifest, sequence, samples=samples, heatmap=heatmap)
+
     # ===== 区段 7（转发至 backend_cache，ADR-0120） =====
     def clear_workspace(self):
         return backend_cache.clear_workspace(self.workspace, self._cache_ledger)

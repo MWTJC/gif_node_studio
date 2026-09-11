@@ -14,7 +14,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from .analysis_nodes import GifAnalysisNode, IcoAnalysisNode, PaletteViewNode, ResolutionViewNode
+from .analysis_nodes import (
+    ArtifactMetricsNode,
+    GifAnalysisNode,
+    IcoAnalysisNode,
+    PaletteViewNode,
+    ResolutionViewNode,
+)
 from .channel_nodes import AlphaMergeNode, AlphaSplitNode, ChannelMergeNode, ChannelSplitNode
 from .definitions import NodeDefinition
 from .export_nodes import (
@@ -125,6 +131,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     ResolutionViewNode,
     GifAnalysisNode,
     IcoAnalysisNode,
+    ArtifactMetricsNode,
 )
 
 # 派生缓存：声明只存在于实例上（GBT43504/TestModule 式 super().__init__ 注入），
