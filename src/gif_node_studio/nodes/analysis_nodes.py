@@ -17,6 +17,7 @@ from .definitions import (
     PortType,
 )
 from .icon_resource import category_icon
+from .metadata_spec import ANALYSIS_META
 from .node_base import StudioNode
 from .parameter_panel import ParameterPanel
 
@@ -32,6 +33,9 @@ class PaletteViewNode(StudioNode):
     """
 
     NODE_NAME = "GIF 调色板查看"
+
+    # 分析节点：基础字段=预览文件信息，指标运行时追加（ADR-0142）。
+    METADATA_SPEC = ANALYSIS_META
 
     def __init__(self):
         super().__init__(
@@ -78,6 +82,9 @@ class ResolutionViewNode(StudioNode):
     """
 
     NODE_NAME = "图片1:1分辨率查看"
+
+    # 分析节点：基础字段=预览文件信息，指标运行时追加（ADR-0142）。
+    METADATA_SPEC = ANALYSIS_META
 
     def __init__(self):
         super().__init__(
@@ -149,6 +156,9 @@ class GifAnalysisNode(StudioNode):
 
     NODE_NAME = "GIF 优化分析"
 
+    # 分析节点：基础字段=预览文件信息，指标运行时追加（ADR-0142）。
+    METADATA_SPEC = ANALYSIS_META
+
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
@@ -201,7 +211,12 @@ class IcoAnalysisNode(StudioNode):
     """
 
     NODE_NAME = "ICO 分辨率查看"
+
+    # 分析节点：基础字段=预览文件信息，指标运行时追加（ADR-0142）。
+    METADATA_SPEC = ANALYSIS_META
+
     str_ico_center = -0.12
+
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
@@ -250,6 +265,9 @@ class ArtifactMetricsNode(StudioNode):
     """
 
     NODE_NAME = "伪影诊断"
+
+    # 分析节点：基础字段=预览文件信息，指标运行时追加（ADR-0142）。
+    METADATA_SPEC = ANALYSIS_META
 
     def __init__(self):
         super().__init__(

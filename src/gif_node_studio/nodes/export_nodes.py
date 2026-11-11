@@ -20,7 +20,7 @@ from ..core.options import (
     GIFSKI_FAST_MODE,
 )
 from ..media.backend_cache import _remove_path
-from ..media.media_info import format_bytes
+from ..media.media_info import format_bytes, gif_export_summary, image_dimensions
 from .definitions import (
     BoolParam,
     ChoiceParam,
@@ -35,6 +35,7 @@ from .definitions import (
     PortType,
 )
 from .icon_resource import category_icon
+from .metadata_spec import EXPORT_FILE_META, FILE_LIST_META, GIF_EXPORT_META, MetaField, MetadataSpec
 from .node_base import StudioNode
 from .parameter_panel import ParameterPanel
 from .sequence_nodes import SequenceNode
@@ -53,6 +54,9 @@ class IconComposeNode(SequenceNode):
     """
 
     NODE_NAME = "ICO 合成"
+
+    # 导出终端：实测尺寸 / 文件大小（ADR-0143）。
+    METADATA_SPEC = EXPORT_FILE_META
 
     # 输出类节点框架契约（ui.py 按类属性派生导出按钮分派与固定缓存保留）：
     EXPORT_KIND = "ico"                 # 导出类型（ui.export_node 按此分派）
@@ -115,9 +119,13 @@ class IconComposeNode(SequenceNode):
         manifest = MediaManifest(MediaKind.STATIC_SEQUENCE, tuple(artifact.frames))
         # 输出类节点元数据契约：仅关键信息（可读文件大小）——由本节点的
         # describe_output 覆写直接透出，不再逐端口展开。
+        # 元数据：实测输出尺寸（ICO 容器最大档）+ 可读文件大小（ADR-0143）。
         return MultiOutput(
             {"序列图片": artifact, "格式化清单": manifest},
-            metadata={"文件大小": format_bytes(ico_path.stat().st_size)},
+            metadata={
+                "尺寸": f"{artifact.width} × {artifact.height}",
+                "文件大小": format_bytes(ico_path.stat().st_size),
+            },
         )
 
 
@@ -134,6 +142,9 @@ class GifExportNode(SequenceNode):
     """
 
     NODE_NAME = "GIF 合成"
+
+    # GIF 导出终端：实测尺寸 / 帧速 / 文件大小（ADR-0143）。
+    METADATA_SPEC = GIF_EXPORT_META
 
     # 导出终端节点的框架契约（ui.py 按类属性派生导出按钮分派与固定缓存保留，
     # 不再平行维护 kind 字符串集合/缓存文件名常量）：
@@ -197,7 +208,7 @@ class GifExportNode(SequenceNode):
         # describe_output 覆写直接透出。
         return MultiOutput(
             {"序列图片": artifact, "格式化清单": manifest},
-            metadata={"文件大小": format_bytes(path.stat().st_size)},
+            metadata={**gif_export_summary(path), "文件大小": format_bytes(path.stat().st_size)},
         )
 
 
@@ -219,6 +230,9 @@ class GifExportFfmpegNode(SequenceNode):
     """
 
     NODE_NAME = "GIF 合成（FFmpeg）"
+
+    # GIF 导出终端：实测尺寸 / 帧速 / 文件大小（ADR-0143）。
+    METADATA_SPEC = GIF_EXPORT_META
 
     # 导出终端节点的框架契约（与 GIF 合成/GIF 优化节点一致）：
     # ui.py 按 EXPORT_KIND="gif" 分派导出，固定缓存 preview.gif。
@@ -294,7 +308,7 @@ class GifExportFfmpegNode(SequenceNode):
         # describe_output 覆写直接透出。
         return MultiOutput(
             {"序列图片": artifact, "格式化清单": manifest},
-            metadata={"文件大小": format_bytes(path.stat().st_size)},
+            metadata={**gif_export_summary(path), "文件大小": format_bytes(path.stat().st_size)},
         )
 
 
@@ -318,6 +332,9 @@ class GifExportGifskiNode(SequenceNode):
     """
 
     NODE_NAME = "GIF 合成（gifski）"
+
+    # GIF 导出终端：实测尺寸 / 帧速 / 文件大小（ADR-0143）。
+    METADATA_SPEC = GIF_EXPORT_META
 
     # 导出终端节点的框架契约（与 GIF 合成/GIF 优化节点一致）：
     # ui.py 按 EXPORT_KIND="gif" 分派导出，固定缓存 preview.gif。
@@ -401,7 +418,7 @@ class GifExportGifskiNode(SequenceNode):
         manifest = MediaManifest(MediaKind.ANIMATED_IMAGE, (str(path),))
         return MultiOutput(
             {"序列图片": artifact, "格式化清单": manifest},
-            metadata={"文件大小": format_bytes(path.stat().st_size)},
+            metadata={**gif_export_summary(path), "文件大小": format_bytes(path.stat().st_size)},
         )
 
 
@@ -423,6 +440,11 @@ class GifOptimizeNode(StudioNode):
     """
 
     NODE_NAME = "GIF 优化（gifsicle）"
+
+    # GIF 优化元数据恒为三项：优化前/后大小 + 压缩率（ADR-0142）。
+    METADATA_SPEC = MetadataSpec((
+        MetaField("优化前大小"), MetaField("优化后大小"), MetaField("压缩率"),
+    ))
 
     # 导出终端节点的框架契约：与 GIF 合成节点一致——固定缓存 preview.gif，
     # 导出按钮把优化后的 GIF 复制到用户路径（ui.py 按 EXPORT_KIND 分派）。
@@ -536,6 +558,9 @@ class PngExportNode(SequenceNode):
 
     NODE_NAME = "格式化 PNG 输出"
 
+    # PNG 序列导出不覆写 describe_output：返回文件元组，元数据为两项（ADR-0142）。
+    METADATA_SPEC = FILE_LIST_META
+
     # 导出终端节点的框架契约（与 GifExportNode 一致，ui.py 据此分派导出）。
     EXPORT_KIND = "png"                  # 导出类型（ui.export_node 按此分派）
     CACHE_FILENAME = "preview_frames"    # 运行写入本节点工作区的固定缓存目录
@@ -583,6 +608,9 @@ class WebpExportNode(SequenceNode):
     """
 
     NODE_NAME = "WebP 动画导出"
+
+    # 导出终端：基础字段「尺寸 / 文件大小」，透明序列无损时追加「编码」（ADR-0143）。
+    METADATA_SPEC = EXPORT_FILE_META
 
     # 导出终端节点的框架契约（与其它输出节点一致）：
     # ui.py 按 EXPORT_KIND="webp" 分派导出，固定缓存 preview.webp。
@@ -643,7 +671,10 @@ class WebpExportNode(SequenceNode):
         # 不输出格式化清单端口）。输出类节点元数据契约：仅关键信息（可读
         # 文件大小）。序列含透明时后端强制无损（Pillow 有损路径丢 alpha），
         # 元数据如实报告编码模式。
-        metadata: dict[str, Any] = {"文件大小": format_bytes(cache.stat().st_size)}
+        metadata: dict[str, Any] = {
+            "尺寸": image_dimensions(cache),
+            "文件大小": format_bytes(cache.stat().st_size),
+        }
         if artifact.has_alpha and not bool(params["lossless"]):
             metadata["编码"] = "无损（序列含透明）"
         return MultiOutput({"序列图片": artifact}, metadata=metadata)
@@ -664,6 +695,9 @@ class ApngExportNode(SequenceNode):
     """
 
     NODE_NAME = "APNG 导出"
+
+    # 导出终端：实测尺寸 / 文件大小（ADR-0143）。
+    METADATA_SPEC = EXPORT_FILE_META
 
     # 导出终端节点的框架契约：ui.py 按 EXPORT_KIND="apng" 分派导出。
     EXPORT_KIND = "apng"
@@ -716,5 +750,5 @@ class ApngExportNode(SequenceNode):
         # 不输出格式化清单端口）。输出类节点元数据契约：仅关键信息（可读文件大小）。
         return MultiOutput(
             {"序列图片": artifact},
-            metadata={"文件大小": format_bytes(cache.stat().st_size)},
+            metadata={"尺寸": image_dimensions(cache), "文件大小": format_bytes(cache.stat().st_size)},
         )

@@ -30,13 +30,17 @@ from .definitions import (
     TrimRangeParam,
 )
 from .icon_resource import category_icon
+from .metadata_spec import SEQUENCE_META, MetadataSpec, MetaField
 from .node_base import StudioNode
 from .parameter_panel import ParameterPanel
 from .razor_strip import make_razor_panel
 from .trim_strip import make_trim_panel
 
 class SequenceNode(StudioNode):
-    """序列族基类：只拥有共享的输入校验。"""
+    """序列族基类：只拥有共享的输入校验与输出元数据基础字段声明。"""
+
+    # 序列产物元数据恒为「帧数 / 尺寸 / 包含透明通道」（ADR-0142）。
+    METADATA_SPEC = SEQUENCE_META
 
     @classmethod
     def sequence(cls, inputs: list[Any]) -> SequenceArtifact:
@@ -268,6 +272,12 @@ class SequenceRazorNode(SequenceNode):
     """
 
     NODE_NAME = "序列剃刀"
+
+    # 多输出：默认摘要按端口名逐通道展开，故基础字段 = 段A/段B × (帧数/尺寸)（ADR-0142）。
+    METADATA_SPEC = MetadataSpec((
+        MetaField("段A 帧数"), MetaField("段A 尺寸"),
+        MetaField("段B 帧数"), MetaField("段B 尺寸"),
+    ))
 
     def __init__(self):
         super().__init__(

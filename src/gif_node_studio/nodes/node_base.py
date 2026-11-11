@@ -18,6 +18,7 @@ from ..media.backend import MediaBackend
 from ..media.media_info import default_describe_output
 from .definitions import NodeDefinition, PortType
 from .icon_resource import category_color
+from .metadata_spec import MetadataSpec
 from .parameter_panel import ParameterPanel
 from .status_badge import StatusBadge
 
@@ -337,6 +338,10 @@ class StudioNode(BaseNode, ABC):
         PortType.MANIFEST: parse_hex(PORT_ANCHORS["manifest"]),
         PortType.SEQUENCE: parse_hex(PORT_ANCHORS["sequence"]),
     }
+    # 输出元数据「基础字段清单」声明（ADR-0142）：输出元数据面板空态骨架的
+    # 唯一源头。默认空声明 → 回落通用占位文案；族基类按输出值类型挂默认，
+    # 输出形态不一致或仅关键信息的节点覆写本类属性（不改 describe_output 行为）。
+    METADATA_SPEC: ClassVar[MetadataSpec] = MetadataSpec()
 
     def __init__(self, definition: NodeDefinition, *, help: str = ""):
         super().__init__(qgraphics_item=StudioNodeItem)

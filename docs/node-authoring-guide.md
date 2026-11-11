@@ -87,6 +87,10 @@ class 某Node(SequenceNode):   # 族基类只提供 require_input/sequence 校�
 - 参数标签尽量带上单位风格（「容差 %」「羽化 %」「缩放百分比 %」）。
 - 类 docstring 必须按三行自述（node-conventions.md「docstring 自述约定」）：
   处理 / 参数 / 组件，复杂语义补在后方。
+- 输出元数据基础字段（ADR-0142）：族基类已给默认（`SequenceNode` /
+  `ManifestNode`），**只有**产物形态与族默认不一致（如清单→序列）或仅展示关键信息时
+  才覆写 `METADATA_SPEC`（`nodes/metadata_spec.py`）；漏声明会被
+  `tests/test_metadata_spec_contract.py` 拦下。
 
 ### help 文案：面向使用者，别背文档（本次用户强制约定）
 
