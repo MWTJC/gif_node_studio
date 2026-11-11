@@ -1,0 +1,407 @@
+"""预览出帧上限（ADR-0146）：丢帧保时长 + 设置项 + 状态栏绘制计数。
+
+覆盖：
+- ``planned_steps``：按原生延迟累积推进——整轮时长不变、参数封顶、上限高于
+  原生帧速时每拍只前进一帧；
+- ``SettingsManager``：默认关闭 + 30 fps、10–240 钳制、重置、``preview_fps_cap()``；
+- ``ApngPreviewPlayer.set_fps_limit``：限 30 时**出帧密度降到 30，但帧号推进
+  速度保持原生**（时间尺度正确的丢帧）；
+- 面板 QMovie 首帧保底：上限低于原生帧速 → 电影不 start（静态首帧）；上限高于
+  原生帧速（含 5% 容差）→ 照常播放；
+- ``FpsMeter``：画布刷新 / 预览框绘制 / 换帧三路计数，读取后清零；
+- ``PreviewRenderClock``（ADR-0147）：单一帧钟同时驱动多个播放器，速率取
+  各注册播放器限帧值的最小值，注销到空自动停表。
+"""
+
+from __future__ import annotations
+
+import os
+import time
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+from PIL import Image
+from PySide6 import QtCore, QtGui, QtWidgets
+
+from gif_node_studio.nodes.preview_widgets import (
+    ApngPreviewPlayer,
+    CheckerPreviewLabel,
+    planned_steps,
+)
+from gif_node_studio.nodes.preview_clock import PreviewRenderClock, render_clock
+from gif_node_studio.nodes.registry import node_class_by_kind
+from gif_node_studio.ui.fps_meter import (
+    FpsMeter,
+    note_frame,
+    note_paint,
+    note_viewport_paint,
+    take_counts,
+)
+from gif_node_studio.ui.settings_manager import (
+    DEFAULT_PREVIEW_FPS,
+    PREVIEW_FPS_MAX,
+    PREVIEW_FPS_MIN,
+    SettingsManager,
+)
+
+
+@pytest.fixture(scope="module")
+def qt_app():
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+def _spin(ms: int) -> None:
+    """跑事件循环 ms 毫秒（播放器靠 QTimer 出帧）。"""
+    loop = QtCore.QEventLoop()
+    QtCore.QTimer.singleShot(ms, loop.quit)
+    loop.exec()
+
+
+def _rgb_gif(path, count: int = 30, size=(48, 32), duration: int = 20):
+    """生成**非透明** GIF（走 QMovie 路径）：每帧一块色块右移。"""
+    frames = []
+    for index in range(count):
+        image = Image.new("RGB", size, (20, 20, 20))
+        for x in range(index, index + 8):
+            for y in range(8, 24):
+                image.putpixel((x % size[0], y), (200, 40 + index * 5 % 200, 30))
+        frames.append(image)
+    # optimize=False：PIL 不做差量优化 → 不带透明索引（只有这类 GIF 走 QMovie 路径）
+    frames[0].save(path, save_all=True, append_images=frames[1:], duration=duration,
+                   loop=0, optimize=False)
+    return path
+
+
+def _fast_apng(path, count: int = 30, size=(48, 32), duration: int = 16):
+    frames = []
+    for index in range(count):
+        image = Image.new("RGBA", size, (0, 0, 0, 0))
+        for x in range(index * 1, index * 1 + 6):
+            for y in range(8, 24):
+                image.putpixel((x % size[0], y), (200, 40, 30, 255))
+        frames.append(image)
+    frames[0].save(path, save_all=True, append_images=frames[1:], format="PNG",
+                   duration=duration, loop=0)
+    return path
+
+
+def _make_panel(kind: str):
+    node = node_class_by_kind(kind)()
+    panel = node.create_panel()
+    panel.resize(300, 460)
+    panel.show()
+    return node, panel
+
+
+# ---------------------------------------------------------------------------
+# planned_steps：丢帧保时长
+# ---------------------------------------------------------------------------
+
+
+def test_planned_steps_keeps_cycle_duration():
+    """限 30fps 播 60 帧 @16ms（原生 960ms/轮）：拍数由墙钟决定，与原生时长一致。"""
+    durations = [16] * 60
+    accum, index, advanced, ticks = 0.0, 0, 0, 0
+    while advanced < 60:
+        steps, accum = planned_steps(durations, index, 1000.0 / 30.0, accum)
+        index += steps
+        advanced += steps
+        ticks += 1
+        assert ticks < 200, "一轮应在有限拍数内走完"
+    # 960ms ÷ 33.3ms ≈ 29 拍；丢掉的帧不占拍数，总时长因此不变
+    assert 24 <= ticks <= 34, f"一轮应约 29 拍（实际 {ticks}）"
+
+
+def test_planned_steps_drops_frames_proportionally():
+    """限 10fps 播 60ms/帧素材（原生 16.7fps）：每拍前进 1~2 帧并滚动余量。"""
+    durations = [60] * 10
+    accum, index, steps_list = 0.0, 0, []
+    for _ in range(6):
+        steps, accum = planned_steps(durations, index, 100.0, accum)
+        index += steps
+        steps_list.append(steps)
+    assert steps_list == [1, 2, 2, 1, 2, 2], f"应交替 1/2 帧（实际 {steps_list}）"
+    # 6 拍共 600ms 墙钟 → 应推进 10 帧（600/60），与原生时长一致
+    assert index == 10
+
+
+def test_planned_steps_no_drop_when_cap_above_native():
+    """上限低于原生帧速时才有丢帧：周期 100ms > 帧长 60ms → 每拍只前进一帧。"""
+    assert planned_steps([60] * 10, 0, 100.0, 0.0)[0] == 1
+    assert planned_steps([16] * 10, 0, 100.0, 0.0)[0] == 6  # 100ms 内落下 6 帧
+
+
+def test_planned_steps_capped_at_one_cycle():
+    """周期远长于整轮：每拍最多前进一轮（不出现无界推进）。"""
+    steps, accum = planned_steps([10] * 5, 0, 1000.0, 0.0)
+    assert steps == 5
+    assert accum >= 950.0, "扣掉整轮 50ms 后余量应保留"
+
+
+def test_planned_steps_empty_durations():
+    assert planned_steps([], 0, 100.0, 0.0) == (0, 0.0)
+
+
+# ---------------------------------------------------------------------------
+# 设置项
+# ---------------------------------------------------------------------------
+
+
+def _settings(tmp_path) -> SettingsManager:
+    return SettingsManager(str(tmp_path / "settings.ini"))
+
+
+def test_settings_preview_fps_defaults_off(tmp_path):
+    settings = _settings(tmp_path)
+    assert settings.preview_fps_enabled() is False
+    assert settings.preview_fps_limit() == DEFAULT_PREVIEW_FPS == 30
+    assert settings.preview_fps_cap() is None, "关闭时上限应为 None（调用方跳过限帧）"
+
+
+def test_settings_preview_fps_roundtrip_and_clamp(tmp_path):
+    settings = _settings(tmp_path)
+    settings.set_preview_fps_enabled(True)
+    settings.set_preview_fps_limit(60)
+    assert settings.preview_fps_cap() == 60
+    settings.set_preview_fps_limit(5)
+    assert settings.preview_fps_limit() == PREVIEW_FPS_MIN == 10
+    settings.set_preview_fps_limit(999)
+    assert settings.preview_fps_limit() == PREVIEW_FPS_MAX == 240
+    # 重新打开同一文件应保持（QSettings 持久化）
+    reopened = _settings(tmp_path)
+    assert reopened.preview_fps_enabled() is True
+    assert reopened.preview_fps_limit() == PREVIEW_FPS_MAX
+
+
+def test_settings_reset_restores_preview_fps(tmp_path):
+    settings = _settings(tmp_path)
+    settings.set_preview_fps_enabled(True)
+    settings.set_preview_fps_limit(120)
+    settings.reset()
+    assert settings.preview_fps_enabled() is False
+    assert settings.preview_fps_limit() == DEFAULT_PREVIEW_FPS
+    assert settings.preview_fps_cap() is None
+
+
+# ---------------------------------------------------------------------------
+# 播放器：丢弃帧但保持时间尺度
+# ---------------------------------------------------------------------------
+
+
+def test_apng_player_fps_limit_drops_frames_keeps_timeline(qt_app, tmp_path):
+    """限 30fps：出帧密度 ≈30/秒，但帧号按原生 16ms 推进（≈62 帧/秒）。"""
+    path = _fast_apng(tmp_path / "fast.apng", count=60, duration=16)
+    stamps = []
+    player = ApngPreviewPlayer()
+    player.set_fps_limit(30)
+    assert player.start(str(path), lambda raw, w, h: stamps.append(time.perf_counter())) is True
+    _spin(1000)
+    player.stop()
+
+    delivered = len(stamps) - 1  # 首帧由 start 立即回调
+    assert 22 <= delivered <= 36, f"限 30fps 时出帧密度应 ≈30/秒（实际 {delivered}）"
+    # 时间尺度：60 帧 × 16ms = 960ms 一轮，1s 内原生应走完一轮；若被"放慢"
+    # （clamp 语义）则只推进 ≈30 帧、走不完一轮。循环计数是这里唯一可观测的
+    # 时间尺度证据（_index 会回卷）。
+    assert player._repeats >= 1, (
+        f"1s 内应走完一轮（原生 960ms）；实际循环 {player._repeats} 次、"
+        f"末帧号 {player._index}"
+    )
+
+
+def test_apng_player_without_limit_plays_native_rate(qt_app, tmp_path):
+    path = _fast_apng(tmp_path / "native.apng", count=60, duration=16)
+    seen = []
+    player = ApngPreviewPlayer()
+    assert player.start(str(path), lambda raw, w, h: seen.append(1)) is True
+    _spin(1000)
+    player.stop()
+    assert len(seen) >= 40, f"未限帧时应接近原生 62fps（实际 {len(seen)}）"
+
+
+def test_apng_player_limit_switchable_while_playing(qt_app, tmp_path):
+    """播放中改上限：立即按新排程出帧（无需重建播放器）。"""
+    path = _fast_apng(tmp_path / "switch.apng", count=120, duration=16)
+    seen = []
+    player = ApngPreviewPlayer()
+    assert player.start(str(path), lambda raw, w, h: seen.append(1)) is True
+    _spin(300)
+    before = len(seen)
+    player.set_fps_limit(10)
+    _spin(700)
+    player.stop()
+    after = len(seen) - before
+    assert after <= 12, f"限 10fps 后 0.7s 应只出 ≈7 帧（实际 {after}）"
+
+
+# ---------------------------------------------------------------------------
+# 面板 QMovie 路径的首帧保底
+# ---------------------------------------------------------------------------
+
+
+def test_panel_freezes_qmovie_when_cap_below_native(qt_app, tmp_path):
+    """原生 50fps 的 GIF + 上限 10 → 只显示首帧（电影不 start、零换帧）。"""
+    path = _rgb_gif(tmp_path / "fast.gif", count=30, duration=20)
+    _, panel = _make_panel("gif_export")
+    panel.set_preview_fps_limit(10)
+    panel.show_preview(str(path))
+    movie = getattr(panel, "_movie", None)
+    assert movie is not None and movie.isValid()
+    assert panel._movie_static_capped is True
+    frames = []
+    movie.frameChanged.connect(lambda number: frames.append(number))
+    _spin(300)
+    panel.release_preview()
+    assert frames == [], "首帧保底不应继续换帧"
+    assert panel._movie_static_capped is False, "释放预览应复位保底标记"
+
+
+def test_panel_plays_qmovie_when_cap_above_native(qt_app, tmp_path):
+    """上限（60fps）高于原生（50fps）→ 命中不了上限，照常播放。"""
+    path = _rgb_gif(tmp_path / "slow.gif", count=30, duration=20)
+    _, panel = _make_panel("gif_export")
+    panel.set_preview_fps_limit(60)
+    panel.show_preview(str(path))
+    movie = getattr(panel, "_movie", None)
+    assert movie is not None and movie.isValid()
+    assert panel._movie_static_capped is False
+    frames = []
+    movie.frameChanged.connect(lambda number: frames.append(number))
+    _spin(300)
+    panel.release_preview()
+    assert len(frames) >= 5, f"应逐帧推进（实际 {len(frames)}）"
+
+
+def test_panel_limit_change_rebuilds_preview(qt_app, tmp_path):
+    """播放中改上限：按保存的预览路径重建，首帧保底随之切换。"""
+    path = _rgb_gif(tmp_path / "rebuild.gif", count=30, duration=20)
+    _, panel = _make_panel("gif_export")
+    panel.set_preview_fps_limit(60)
+    panel.show_preview(str(path))
+    assert panel._movie_static_capped is False
+    panel.set_preview_fps_limit(10)          # 上限低于原生 50fps → 重建为首帧
+    assert panel._movie_static_capped is True
+    assert panel._preview_path == str(path)
+    panel.release_preview()
+
+
+# ---------------------------------------------------------------------------
+# 状态栏绘制计数
+# ---------------------------------------------------------------------------
+
+
+def test_fps_meter_counts_and_resets(qt_app):
+    take_counts()
+    note_viewport_paint()
+    note_paint(3)
+    note_frame(2)
+    assert take_counts() == (1, 3, 2), "画布刷新 / 预览框绘制 / 换帧分别计数"
+    assert take_counts() == (0, 0, 0), "读取后清零"
+
+    meter = FpsMeter()
+    seen = []
+    meter.updated.connect(lambda viewport, paints, frames: seen.append((viewport, paints, frames)))
+    note_viewport_paint()
+    note_paint(9)
+    meter._poll()
+    assert seen == [(1, 9, 0)]
+
+
+def test_viewport_paint_coalesces_per_event_loop_pass(qt_app):
+    """同一轮事件循环内的多次重绘 = 一次界面刷新（真实场景一次换帧会触发两次局部重绘）。"""
+    take_counts()
+    note_viewport_paint()
+    note_viewport_paint()
+    note_viewport_paint()
+    assert take_counts()[0] == 1, "同一批应合并为一次刷新"
+    _spin(50)  # 下一轮事件循环 = 新批次
+    note_viewport_paint()
+    assert take_counts()[0] == 1
+
+
+def test_preview_label_paint_is_counted(qt_app):
+    """CheckerPreviewLabel 的每次自绘都进计数（状态栏口径的唯一来源）。"""
+    take_counts()
+    label = CheckerPreviewLabel("无预览")
+    label.resize(64, 64)
+    pixmap = QtGui.QPixmap(8, 8)
+    pixmap.fill(QtGui.QColor(10, 20, 30))
+    label.set_content(pixmap)
+    label.grab()  # 触发一次同步自绘
+    _viewport, paints, _frames = take_counts()
+    assert paints >= 1, "预览框绘制应被计数"
+
+
+# ---------------------------------------------------------------------------
+# 统一帧钟（ADR-0147）：一拍推进全部在播预览
+# ---------------------------------------------------------------------------
+
+
+class _FakeTarget:
+    def __init__(self):
+        self.calls = 0
+        self.periods = []
+
+    def advance(self, period_ms):
+        self.calls += 1
+        self.periods.append(period_ms)
+
+
+def test_render_clock_drives_all_targets_in_one_tick(qt_app):
+    """一拍 === 一次 tick：多个目标在同一次 timeout 里被推进（视口因此只合成一次）。"""
+    clock = PreviewRenderClock()
+    first, second = _FakeTarget(), _FakeTarget()
+    clock.register(first, 30)
+    clock.register(second, 30)
+    assert clock.rate() == 30
+    clock._tick()
+    assert first.calls == second.calls == 1, "同拍应推进全部目标"
+    assert first.periods == second.periods == [clock.period_ms()]
+
+
+def test_render_clock_rate_follows_minimum_limit(qt_app):
+    clock = PreviewRenderClock()
+    first, second = _FakeTarget(), _FakeTarget()
+    clock.register(first, 60)
+    clock.register(second, 24)
+    assert clock.rate() == 24, "速率取注册者中最小限帧值"
+    clock.unregister(second)
+    assert clock.rate() == 60
+    clock.unregister(first)
+    assert clock.rate() is None, "无在播预览时停表"
+    assert not clock._timer.isActive()
+
+
+def test_render_clock_survives_dead_target(qt_app):
+    """目标已销毁（节点删除）时注销自己，不影响其它在播预览。"""
+    clock = PreviewRenderClock()
+    alive = _FakeTarget()
+
+    class Dead:
+        def advance(self, period_ms):
+            raise RuntimeError("Internal C++ object already deleted")
+
+    clock.register(Dead(), 30)
+    clock.register(alive, 30)
+    clock._tick()
+    assert alive.calls == 1
+    assert len(clock._limits) == 1, "死目标应被摘除"
+
+
+def test_players_share_clock_when_capped(qt_app, tmp_path):
+    """两个限帧播放器注册到同一帧钟：帧钟只在有在播限帧预览时运行。"""
+    clock = render_clock()
+    path = _fast_apng(tmp_path / "shared.apng", count=120, duration=16)
+    first, second = ApngPreviewPlayer(), ApngPreviewPlayer()
+    first.set_fps_limit(30)
+    second.set_fps_limit(30)
+    assert first.start(str(path), lambda *a: None) is True
+    assert second.start(str(path), lambda *a: None) is True
+    assert clock.rate() == 30
+    assert len(clock._limits) == 2
+    _spin(300)
+    first.stop()
+    second.stop()
+    assert len(clock._limits) == 0, "停止播放应注销"
+    assert clock.rate() is None

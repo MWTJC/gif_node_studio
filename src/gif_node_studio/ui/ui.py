@@ -43,9 +43,11 @@ from ..nodes.backdrop import (
 )
 from ..nodes.definitions import NodeCategory, PortType
 from ..nodes.node_base import StudioNode
+from ..nodes.preview_clock import render_clock
 from ..nodes.registry import NODE_CLASSES, node_class_by_kind, node_definitions, node_help_by_kind
 from ..runner.async_worker import AsyncExecutionWorker, TimedResult
 from .actions import ACTIONS, GRAPH_MENU, MENUBAR, NODE_MENU, PRESETS_SUBMENU, SEP, TOOLBAR
+from .fps_meter import FpsMeter, note_viewport_paint
 from .session import SessionLoadReport, sanitize_session_data, save_session_clean
 from .settings_manager import SettingsDialog, SettingsManager, apply_grid_mode, apply_pipe_style
 from .theme import apply_graph_theme, recolor_all_pipes
@@ -322,6 +324,22 @@ class MainWindow(QtWidgets.QMainWindow):
         _pump_startup_events()
         self.statusBar().addPermanentWidget(self._unstable_warning)  # 此步耗时较长
         _pump_startup_events()
+        # 预览刷新读数（ADR-0146/ADR-0147）：常驻状态栏最左，每秒刷新一次。
+        # 口径 = **画布刷新率**（视口 Paint 次数，游戏式 FPS）：Qt 只合并同一轮
+        # 事件循环内的 update()，所以必须配合统一帧钟，读数才等于设定值、与
+        # 预览个数无关（实测 8 个预览：各自定时器 57.5 次/秒 → 统一帧钟 30.5）。
+        self._playback_paused = False
+        self._fps_label = QtWidgets.QLabel("渲染 0 fps")
+        self._fps_label.setStyleSheet("color:#9aa3af;")
+        # 定宽（等宽数字位）：避免每秒数字变化让状态栏反复重排。
+        self._fps_label.setMinimumWidth(
+            self._fps_label.fontMetrics().horizontalAdvance("渲染 999 fps（已暂停）")
+        )
+        self._fps_label.setToolTip("画布每秒刷新次数（界面合成；鼠标悬停查看预览框绘制与换帧明细）")
+        self.statusBar().insertPermanentWidget(0, self._fps_label)
+        self._fps_meter = FpsMeter(self)
+        self._fps_meter.updated.connect(self._on_fps_tick)
+        self._fps_meter.start()
         self.unstable_detected.connect(self._on_unstable_detected)
         add_faulthandler_observer(self.unstable_detected.emit)
         # GUI 心跳：5 秒一次；faulthandler 转储时据此判断主线程是否已卡死
@@ -397,6 +415,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.graph.register_node(EditableBackdropNode, alias="Backdrop")
         self.graph.register_nodes(NODE_CLASSES)
         self.setCentralWidget(self.graph.widget)
+        # 画布刷新计数（ADR-0147）：状态栏「渲染 fps」的主口径 = 视口 Paint 次数。
+        # 用事件过滤器而非子类化 viewport（NodeGraphQt 持有该控件）。
+        self._viewport = self.graph.viewer().viewport()
+        self._viewport.installEventFilter(self)
         self.help = HelpWidget()
         help_dock = QtWidgets.QDockWidget("用法说明/元数据", self)
         help_dock.setFeatures(QtWidgets.QDockWidget.DockWidgetFeature.NoDockWidgetFeatures)
@@ -497,6 +519,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self.graph.undo_stack().indexChanged.disconnect(self._update_undo_redo_actions)
         except (RuntimeError, TypeError):
             pass
+        # 收尾：停统一帧钟与状态栏读数（ADR-0147），避免定时器在销毁期出拍。
+        self._fps_meter.stop()
+        render_clock().stop()
         super().closeEvent(event)
 
     def changeEvent(self, event):
@@ -518,8 +543,16 @@ class MainWindow(QtWidgets.QMainWindow):
         return super().event(event)
 
     def eventFilter(self, obj, event):
-        """全局空格键绑定：切换「自动」开关。焦点在数值/文本输入组件时放行给输入框
-        （避免打断键入）；菜单/下拉等弹出层或模态对话框打开时同样放行。"""
+        """全局事件过滤：①状态栏读数的画布刷新计数；②全局空格键「自动」开关。
+
+        ① ``_viewport`` 的 Paint 事件 = 界面每秒合成次数（ADR-0147 状态栏主口径），
+        只做一次整数自增，必须在事件处理最前面（后面有按键逻辑）。
+        ② 空格键：焦点在数值/文本输入组件时放行给输入框（避免打断键入）；
+        菜单/下拉等弹出层或模态对话框打开时同样放行。
+        """
+        if event.type() == QtCore.QEvent.Type.Paint and obj is getattr(self, "_viewport", None):
+            note_viewport_paint()
+            return False
         if event.type() == QtCore.QEvent.Type.ShortcutOverride:
             # 全局快捷键（右键菜单动作：Ctrl+C/X/V、Ctrl+A、D/F/L/H 等）在
             # 文本/数值输入组件聚焦时被拦截：接受 override 让按键落到输入框，
@@ -1011,6 +1044,8 @@ class MainWindow(QtWidgets.QMainWindow):
         node.panel.set_preview_bg_color(self._alpha_bg_color())
         # 注入设置管理器：文件选择行（FilePathWidget）读/写「上次导入目录」记忆。
         node.panel.settings = self.settings
+        # 注入预览出帧上限（ADR-0146；关闭时为 None = 不限）。
+        node.panel.set_preview_fps_limit(self.settings.preview_fps_cap())
 
 
     def _on_selected(self, node):
@@ -1224,6 +1259,8 @@ class MainWindow(QtWidgets.QMainWindow):
         dialog.reset_requested.connect(self._apply_view_settings)
         # 透明背景色变更 → 应用到所有 1:1 查看节点面板（刷新预览框背景）。
         dialog.alpha_bg_changed.connect(self._apply_alpha_bg_color)
+        # 预览出帧上限变更 → 即时下发到所有面板（ADR-0146）。
+        dialog.preview_fps_changed.connect(lambda _cap: self._apply_preview_fps_limit())
         dialog.exec()
         # 自动保存间隔可能在对话框内被修改/重置：按新设置重启定时器。
         self._apply_autosave_settings()
@@ -1431,6 +1468,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _set_playback_paused(self, paused: bool, *, freeze_view: bool = False) -> None:
         """暂停/恢复所有节点的预览动画播放；freeze_view 时同时冻结/解冻画布重绘。"""
+        self._playback_paused = bool(paused)  # 状态栏读数据此标注「已暂停」
         for node in self.graph.all_nodes():
             if not isinstance(node, StudioNode):
                 continue
@@ -1456,6 +1494,32 @@ class MainWindow(QtWidgets.QMainWindow):
         """
         self._unstable_warning.show()
         self.statusBar().showMessage("检测到软件不稳定，请立即保存节点方案！")
+
+    # --- 预览刷新读数（状态栏，ADR-0146） ---
+
+    def _on_fps_tick(self, viewport: int, paints: int, frames: int) -> None:
+        """每秒一次：状态栏显示「渲染 fps」= 画布刷新次数（游戏式口径）。
+
+        预览框绘制/换帧只进 tooltip：三者关系 = 渲染次数 × 每拍合并的预览数。
+        例如限帧 30、3 个预览在播时典型读数「渲染 30 / 预览框绘制 90 / 换帧 90」。
+        """
+        suffix = "（已暂停）" if self._playback_paused else ""
+        self._fps_label.setText(f"渲染 {viewport} fps{suffix}")
+        self._fps_label.setToolTip(
+            f"画布刷新 {viewport} 次/秒（界面合成次数）\n"
+            f"预览框绘制 {paints} 次/秒；播放换帧 {frames} 次/秒"
+        )
+
+    def _apply_preview_fps_limit(self) -> None:
+        """把设置里的预览出帧上限下发到所有节点面板（ADR-0146，即时生效）。"""
+        cap = self.settings.preview_fps_cap()
+        for node in self.graph.all_nodes():
+            if not isinstance(node, StudioNode):
+                continue
+            try:
+                node.panel.set_preview_fps_limit(cap)
+            except RuntimeError:
+                continue
 
     # --- 执行进度（左侧节点库底部共用进度条） ---
 
