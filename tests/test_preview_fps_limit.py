@@ -405,3 +405,36 @@ def test_players_share_clock_when_capped(qt_app, tmp_path):
     second.stop()
     assert len(clock._limits) == 0, "停止播放应注销"
     assert clock.rate() is None
+
+
+# ---------------------------------------------------------------------------
+# 播放路径分流判据（Wand 自定义播放器 vs QMovie）
+# ---------------------------------------------------------------------------
+
+
+def test_gif_routing_respects_frame_and_memory_budget(qt_app):
+    """带透明索引的 GIF：帧数与 RGBA 估算内存都在预算内 → 走可丢帧的 Wand 播放器。"""
+    _, panel = _make_panel("gif_export")
+    frames = panel.GIF_PREVIEW_MAX_FRAMES
+    budget = panel.GIF_PREVIEW_MEMORY_BUDGET
+
+    # 预算内：120 帧 × 200×200 = 19MB（远低于预算）
+    inside = {
+        "transparent_index": 1, "frame_count": 120, "width": 200, "height": 200,
+        "durations_ms": [40] * 120, "loop": 0,
+    }
+    assert 120 * 200 * 200 * 4 < budget
+    assert panel._should_use_custom_gif_player(inside) is True
+    # 帧数上限：尺寸小到内存不是瓶颈，只剩帧数判定
+    assert panel._should_use_custom_gif_player(
+        dict(inside, frame_count=frames + 1, width=10, height=10)
+    ) is False
+    # 内存上限：挑一个帧数不超、但 RGBA 估算超预算的尺寸
+    side = int((budget / 4 / 64) ** 0.5) + 8  # 64 帧 × side² × 4 > budget
+    heavy = {"transparent_index": 1, "frame_count": 64, "width": side, "height": side,
+             "durations_ms": [40] * 64, "loop": 0}
+    assert 64 * side * side * 4 > budget
+    assert panel._should_use_custom_gif_player(heavy) is False
+    # 无透明索引 → 一律 QMovie（0 帧/坏数据也不崩）
+    assert panel._should_use_custom_gif_player(dict(inside, transparent_index=None)) is False
+    assert panel._should_use_custom_gif_player(None) is False

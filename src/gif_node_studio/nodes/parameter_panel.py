@@ -38,6 +38,9 @@ class ParameterPanel(QtWidgets.QWidget):
     # 自定义 GIF 播放器（GifPreviewPlayer）的适用范围：带透明索引的小尺寸 GIF。
     # 估算 RGBA 内存 = 帧数 × 宽 × 高 × 4，超过预算或帧数过多时回退 QMovie
     # 流式播放（big.gif 1185 帧 956×488 估算 ≈2.2GB，coalesce ≈8.7s，不可接受）。
+    # ADR-0147 复核：**不要为了"提速"调高**——Wand 每帧要 C 级导出全 RGBA
+    # （320×240 0.83ms、956×488 8.5ms），而 QMovie 直接给 QPixmap（0.30ms）；
+    # 调高只会让更大素材从快路径落到慢路径，仅换来透明度正确的覆盖面对齐。
     GIF_PREVIEW_MEMORY_BUDGET = 64 * 1024 * 1024
     GIF_PREVIEW_MAX_FRAMES = 512
     RUN_BUTTON_ICON = "fa6s.play"          # 节点「运行」键图标（空闲：播放）
