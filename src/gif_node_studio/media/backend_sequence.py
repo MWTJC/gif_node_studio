@@ -7,6 +7,8 @@ from __future__ import annotations
 from ..core.domain import CropSpec
 from ..core.domain import SequenceArtifact
 from ..core.options import EDGE_SMOOTH_ALGORITHM
+from ..core.options import HALFTONE_ANGLE
+from ..core.options import HALFTONE_SHAPE
 from ..core.options import MEDIAN_FILTER_ALGORITHM
 from ..core.options import MEDIAN_SIZE
 from ..core.options import MORPH_MODE
@@ -420,6 +422,114 @@ def gradient_sequence(workspace, progress, width: int, height: int, frames: int,
 
     paths = _parallel_pil_export(progress, frames, output, "生成渐变序列", process)
     return SequenceArtifact(paths, width, height, False, str(output))
+
+def _halftone_solid_blend(coverage, area_radius, full_radius: float, knee: float):
+    """把「单点面积口径」的点尺寸在墨量高位线性补正到铺满整格的 ``full_radius``。
+
+    点大到互相重叠后，单点面积口径会低估实际墨量（重叠部分被重复计入）；而调幅网点
+    接近实底时本就该连成一片——不补正的话 ``C = 1``（纯黑输入）会留下规律白针孔，
+    丝印/铜层这类「实底必须实底」的图稿直接受影响。``knee`` = 单点尺寸到达半格的墨量，
+    其后按线性补到满格半径（``C = 1`` 时正好铺满）。
+    """
+    blend = np.clip((coverage - knee) / (1.0 - knee), 0.0, 1.0)
+    return area_radius + (full_radius - area_radius) * blend
+
+def halftone_sequence(workspace, progress, artifact: SequenceArtifact, *, cell: int=8, shape: str='circle', angle: int=0):
+    """半调网点（序列 → 序列）：把明暗转成网点格子，输出只有纯黑/纯白。
+
+    模拟印刷/丝印的调幅网点：画面切成 ``cell`` × ``cell`` 的网点格子，每格取**格心
+    亮度** ``L``，画一个**覆盖面积 = 墨量 × 格面积**的点（墨量 ``C = 1 − L``——暗 →
+    点大、亮 → 点小、纯白 → 无点；这正是印刷网点的墨量语义）：
+
+    - ``circle``（默认）：``r = cell × √(C/π)``，格心距离 ≤ r 的像素为黑；
+    - ``square``：半边长 ``cell × √C / 2``（切比雪夫距离）；
+    - ``diamond``：``|du| + |dv| ≤ cell × √(C/2)``（曼哈顿距离）。
+
+    三种形状面积口径相同——整幅黑度 ≈ 原图平均墨量，只差轮廓；点互相重叠后单点面积
+    口径会低估墨量，故接近实底时向「铺满整格」线性补正（``_halftone_solid_blend``），
+    保证纯黑输入不留规律白针孔（方格天然密铺、无需补正）。
+
+    ``angle``（0/15/30/45/75°）只旋转网点格子（45° 是印刷黑版经典网角），不改分辨率
+    与网点间距。光栅化直接按**输出像素**做距离判定：输出即二值、无抗锯齿、不插值造
+    新色；墨量不足 1 个像素的点自然消失（要避免这种低于工艺极限的极浅小点，先接
+    「色阶」把两端吸白/吸黑）。
+
+    网点间距以**像素**计，换算物理尺寸：间距(mm) = 像素 ÷ 该图 px/mm，其中
+    ``px/mm = 图宽像素 ÷ 板宽 mm``（例：60 mm 宽出 2400 px → 40 px/mm，8 px ≈
+    0.2 mm；板厂最小可分辨细节通常 0.15–0.25 mm，据此挑间距）。
+
+    Alpha 原样保留（网点只按 RGB 亮度判定，透明像素的 RGB 照常参与）；帧数、尺寸不变。
+    """
+    cell = int(cell)
+    if not 2 <= cell <= 512:
+        raise ValueError(f"半调网点：网点间距必须是 2–512 像素（当前 {cell}）")
+    if shape not in HALFTONE_SHAPE.key_set:
+        raise ValueError(f"半调网点：未知网点形状 {shape!r}（可选：{sorted(HALFTONE_SHAPE.key_set)}）")
+    angle = int(angle)
+    allowed_angles = tuple(option.value for option in HALFTONE_ANGLE.options)
+    if angle not in allowed_angles:
+        allowed_text = "、".join(str(value) for value in allowed_angles)
+        raise ValueError(f"半调网点：网点角度必须是 {allowed_text} 度之一（当前 {angle}）")
+
+    theta = math.radians(angle)
+    cos_t, sin_t = math.cos(theta), math.sin(theta)
+    output = _job_dir(workspace, "halftone")
+    total = len(artifact.frames)
+    # 行分块推进：旋转坐标与距离场是逐像素临时数组，整帧一次算在 4K 素材上要几百 MB
+    # （并行导出 8 worker 更甚）；分块后临时内存与画幅无关，结果与整帧计算逐像素相同。
+    block_rows = 128
+
+    def screen_frame(index: int) -> Image.Image:
+        with Image.open(artifact.frames[index]) as image:
+            rgba = np.asarray(image.convert("RGBA"))
+            gray = np.asarray(image.convert("L"), dtype=np.float32) / 255.0
+        height, width = gray.shape
+        # 像素中心坐标（+0.5）：偶数格子的格心正好落在两像素之间，点因此左右对称。
+        xs = np.arange(width, dtype=np.float32) + 0.5 - width / 2.0
+        ink = np.empty((height, width), dtype=bool)
+        for y0 in range(0, height, block_rows):
+            y1 = min(height, y0 + block_rows)
+            ys = (np.arange(y0, y1, dtype=np.float32) + 0.5 - height / 2.0)[:, None]
+            u = xs[None, :] * cos_t + ys * sin_t
+            v = -xs[None, :] * sin_t + ys * cos_t
+            cell_u = np.floor(u / cell)
+            cell_v = np.floor(v / cell)
+            center_u = (cell_u + 0.5) * cell
+            center_v = (cell_v + 0.5) * cell
+            du = u - center_u
+            dv = v - center_v
+            # 格心旋回图像坐标取亮度（格心可能落在本块之外，照读整幅 gray）。
+            center_x = center_u * cos_t - center_v * sin_t + width / 2.0
+            center_y = center_u * sin_t + center_v * cos_t + height / 2.0
+            light = gray[
+                np.clip(np.floor(center_y).astype(np.int32), 0, height - 1),
+                np.clip(np.floor(center_x).astype(np.int32), 0, width - 1),
+            ]
+            coverage = 1.0 - light  # 墨量：暗 → 点大
+            if shape == "circle":
+                radius = _halftone_solid_blend(
+                    coverage, cell * np.sqrt(coverage / math.pi),
+                    cell * math.sqrt(0.5), math.pi / 4,
+                )
+                ink[y0:y1] = np.hypot(du, dv) <= radius
+            elif shape == "square":
+                # 方格天然密铺：边长按面积口径取，C = 1 时正好铺满整格，无需实底补正。
+                half = cell * np.sqrt(coverage) / 2.0
+                ink[y0:y1] = np.maximum(np.abs(du), np.abs(dv)) <= half
+            else:  # diamond：|du| + |dv| ≤ d
+                reach = _halftone_solid_blend(
+                    coverage, cell * np.sqrt(coverage / 2.0), cell, 0.5,
+                )
+                ink[y0:y1] = np.abs(du) + np.abs(dv) <= reach
+        ink_value = np.where(ink, np.uint8(0), np.uint8(255))
+        out = rgba.copy()
+        out[..., 0] = ink_value
+        out[..., 1] = ink_value
+        out[..., 2] = ink_value
+        return Image.fromarray(out, "RGBA")
+
+    paths = _parallel_pil_export(progress, total, output, "半调网点", screen_frame)
+    return SequenceArtifact(paths, artifact.width, artifact.height, artifact.has_alpha, str(output))
 
 def merge_alpha(workspace, progress, rgb: SequenceArtifact | None, alpha: SequenceArtifact | None):
     """A通道合并（RGB 序列 + alpha 灰度序列 → RGBA 序列，与 split_alpha 互逆）。

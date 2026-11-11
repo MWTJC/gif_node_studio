@@ -550,3 +550,31 @@ PIXEL_UPSCALE_FILTER = ChoiceGroup(
     ),
     default="xbr(平滑放大)",
 )
+
+# 半调网点节点：网点形状（集群网点屏幕的轮廓形状，键供后端分支）。
+# 面积口径统一——三种形状都按「点的覆盖面积 = 该单元格的墨量占比」求半径/半边长，
+# 只有轮廓不同：圆形最柔和，方形/菱形更接近印刷网屏的几何感。
+HALFTONE_SHAPE = ChoiceGroup(
+    "shape",
+    (
+        ChoiceOption("圆形", "circle"),
+        ChoiceOption("方形", "square"),
+        ChoiceOption("菱形", "diamond"),
+    ),
+    default="圆形",
+)
+
+# 半调网点节点：网点角度（网点格子的旋转角，°）。
+# 0° = 点阵正对像素网格（最可预期，也是本项目默认）；45° 是印刷黑版经典网角
+# （斜向点阵最不容易看出行列结构）。角度只旋转网点格子，不改分辨率与网点间距。
+HALFTONE_ANGLE = ChoiceGroup(
+    "angle",
+    (
+        ChoiceOption("0°", "0", 0),
+        ChoiceOption("15°", "15", 15),
+        ChoiceOption("30°", "30", 30),
+        ChoiceOption("45°", "45", 45),
+        ChoiceOption("75°", "75", 75),
+    ),
+    default="0°",
+)

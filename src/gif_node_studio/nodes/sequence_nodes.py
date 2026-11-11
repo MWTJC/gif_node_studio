@@ -8,6 +8,8 @@ from ..core.domain import MultiOutput, SequenceArtifact
 from ..core.options import (
     EDGE_SMOOTH_ALGORITHM,
     FREEZE_END,
+    HALFTONE_ANGLE,
+    HALFTONE_SHAPE,
     LENGTH_ALIGN_METHOD,
     MEDIAN_FILTER_ALGORITHM,
     MEDIAN_SIZE,
@@ -612,6 +614,57 @@ class PixelUpscaleNode(SequenceNode):
             cls.sequence(inputs),
             factor=PIXEL_UPSCALE_FACTOR.value_of(params["factor"]),
             filter=PIXEL_UPSCALE_FILTER.key_of(params["filter"]),
+        )
+
+
+
+
+class HalftoneNode(SequenceNode):
+    """半调网点：把每帧明暗转成网格网点（暗处点大、亮处点小），输出只有纯黑/纯白。
+
+    处理：backend.halftone_sequence(cell=..., shape=..., angle=...)
+    参数：cell（IntParam 滑条+数值框，2..64，默认 8）、shape（ChoiceParam 下拉）、angle（ChoiceParam 下拉）
+    组件：帧滑条（PanelSpec.scrub_frames）
+
+    输出是**二值**图（网点=黑）——二值/无抗锯齿正是丝印、阻焊开窗、铜层这类
+    「有图形 = 有该层」图稿需要的形态。点的覆盖面积按该格墨量占比求（圆/方/菱形
+    只差轮廓），故整幅黑度 ≈ 原图平均明暗；不足 1 像素的极浅点会自然消失——要避免
+    这种低于工艺极限的小点，先接「色阶」把两端吸白/吸黑。网点间距以像素计，换算
+    物理尺寸：间距(mm) = 像素 ÷ 该图 px/mm（px/mm = 图宽像素 ÷ 板宽 mm）。
+    """
+
+    NODE_NAME = "半调网点"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "halftone", self.NODE_NAME, NodeCategory.SEQUENCE,
+                icon=category_icon(NodeCategory.SEQUENCE, "mdi.dots-hexagon"),
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    IntParam("cell", "网点间距(px)", default=8, minimum=2, maximum=64),
+                    ChoiceParam("shape", "网点形状", options=HALFTONE_SHAPE),
+                    ChoiceParam("angle", "网点角度", options=HALFTONE_ANGLE),
+                ),
+                panel=PanelSpec(scrub_frames=True),
+            ),
+            help=(
+                "输入图片序列\n"
+                "网点间距：网点格子的大小（越大点越粗、能表现的层次越少）\n"
+                "网点形状：圆点最柔和，方点/菱形更硬朗\n"
+                "网点角度：网点格子的旋转角（45° 最不容易看出行列结构）\n"
+                "输出图片序列（只有纯黑/纯白，Alpha 保留）"
+            ),
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.halftone_sequence(
+            cls.sequence(inputs),
+            cell=int(params["cell"]),
+            shape=HALFTONE_SHAPE.key_of(params["shape"]),
+            angle=int(HALFTONE_ANGLE.value_of(params["angle"])),
         )
 
 
