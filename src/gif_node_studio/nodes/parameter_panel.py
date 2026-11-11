@@ -41,12 +41,6 @@ class ParameterPanel(QtWidgets.QWidget):
     GIF_PREVIEW_MAX_FRAMES = 512
     RUN_BUTTON_ICON = "fa6s.play"          # 节点「运行」键图标（空闲：播放）
     STOP_BUTTON_ICON = "fa6s.stop" # 节点「运行」键图标（运行中：可中断）
-    STATUS_STYLE = {
-        "dirty": ("待运行", "#ffbd59", (125, 82, 24)),
-        "running": ("运行", "#62b4ff", (38, 88, 133)),
-        "clean": ("完成", "#68df91", (31, 108, 62)),
-        "error": ("错误", "#ff6868", (135, 38, 45)),
-    }
 
     def __init__(self, definition: NodeDefinition, parent=None):
         """面板完全由节点声明驱动（ADR-0109），不再接收构造标志：
@@ -131,10 +125,9 @@ class ParameterPanel(QtWidgets.QWidget):
         self.set_run_button_state(False)
         self.export_button = QtWidgets.QPushButton("导出…", self)
         self.export_button.setVisible(export_enabled)
-        self.status = QtWidgets.QToolButton()
+        # 状态不再用文字按钮：改由节点右上角角标表达（status_badge.py）。
         actions = QtWidgets.QHBoxLayout()
         actions.addWidget(self.run_button)
-        actions.addWidget(self.status)
         form.addRow(self.export_button)
         form.addRow(actions)
         form.addRow(self.node_info)
@@ -332,11 +325,8 @@ class ParameterPanel(QtWidgets.QWidget):
                 self.preview.set_bg_color(None)
 
     def set_status(self, state: str, detail: str = "") -> None:
-        text, color, _ = self.STATUS_STYLE[state]
-        self.status.setText(text + (f" {detail}" if detail else ""))
-        self.status.setStyleSheet(f"background:{color};color:ADR-0111;font-weight:bold")
-        # 运行键外观跟随节点状态：运行中变为红色停止图标（可中断），
-        # 空闲恢复播放图标。图标本身由 qtawesome 提供，不再使用 Qt 内置箭头。
+        # 状态文字/角标由节点侧处理（StudioNode.set_status → 角标）；
+        # 面板只负责运行键外观：运行中变红停止图标（可中断），空闲恢复播放。
         self.set_run_button_state(state == "running")
 
     def set_run_button_state(self, running: bool) -> None:
