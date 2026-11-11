@@ -175,17 +175,45 @@ def _ancestors(node):
 
 
 
+_IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"})
+
+
+def _frame_path_list(result) -> list[str] | None:
+    """把「帧文件列表」形态的结果归一为路径列表；否则返回 ``None``。
+
+    只为「产物是帧文件目录」的导出节点服务（``png_export``：``backend.export_pngs``
+    返回写入的文件元组，ADR-0144）：同一份列表既用来显示首帧、也用来填帧滑条。
+    判定刻意从严——元素必须全是 ``str``/``PathLike`` 且后缀是图片格式；其它元组/
+    列表结果（元数据、路径列表之外的东西）一律 ``None``，保持原来的「清空滑条」
+    行为，避免「串台」回归（见 ``_feed_sequence_frames`` 的历史说明）。
+    """
+    if not isinstance(result, (list, tuple)) or not result:
+        return None
+    paths: list[str] = []
+    for item in result:
+        if not isinstance(item, (str, os.PathLike)):
+            return None
+        if Path(item).suffix.lower() not in _IMAGE_SUFFIXES:
+            return None
+        paths.append(str(item))
+    return paths
+
+
 def _feed_sequence_frames(panel, result) -> None:
     """把可逐帧查看的帧路径喂给面板滑条。
 
     - ``SequenceArtifact`` → 全部帧；
     - ``AnalysisResult`` 携带 ``frames``（图片1:1分辨率查看的序列输入）→ 全部帧；
     - ``MultiOutput``（RGBA 通道分离）→ 首个通道的帧（红通道）；
+    - **帧文件列表**（``png_export`` 的文件元组，见 ``_frame_path_list``）→ 全部帧；
     - 其余结果（1:1 查看节点的 GIF/视频清单项等）→ **清空滑条帧状态**，
       否则旧序列帧残留导致「串台」：先预览序列、再浏览清单项时，
       拖动滑条会混入上一轮的帧（历史回归点，见 docs/testing.md「历史验证清单」）。
     """
-    if isinstance(result, SequenceArtifact):
+    frame_paths = _frame_path_list(result)
+    if frame_paths is not None:
+        panel.set_sequence_frames(frame_paths)
+    elif isinstance(result, SequenceArtifact):
         panel.set_sequence_frames(result.frames)
     elif isinstance(result, AnalysisResult) and result.frames:
         panel.set_sequence_frames(list(result.frames))
@@ -1694,7 +1722,9 @@ class MainWindow(QtWidgets.QMainWindow):
             else describe_output(result, current)
         )
         current.dirty = False
-        if getattr(type(current), "EXPORT_KIND", None) == "gif":
+        # 产物自身可播放的导出节点（GIF / GIF 优化 / WebP / APNG）由节点声明
+        # PREVIEW_PRODUCT，预览框播放**真实产物**而不是上游首帧（ADR-0144）。
+        if getattr(type(current), "PREVIEW_PRODUCT", False):
             current.preview_output = self.preview_export_path(current)
         current.set_status("clean")
         current.panel.show_preview(self.preview_path_for_node(current))
@@ -1865,6 +1895,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 return Path(output.sources[0])
             if output.preview: return Path(output.preview)
             if output.sources: return Path(output.sources[0])
+        paths = _frame_path_list(output)
+        if paths is not None:
+            # 帧文件列表形态的结果（PNG 导出产物）：预览取首个存在的帧。
+            for candidate in paths:
+                if Path(candidate).exists():
+                    return Path(candidate)
+            return None
         if isinstance(output, Path) and output.suffix.lower() == ".gif" and output.exists(): return output
         return None
 

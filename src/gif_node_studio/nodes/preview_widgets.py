@@ -1,4 +1,8 @@
-"""预览控件：Wand 解码的 GIF 逐帧播放器 + 棋盘格透明背景预览标签。"""
+"""预览控件：逐帧播放器（GIF 走 Wand、APNG 走 Pillow）+ 棋盘格透明背景预览标签。
+
+两个播放器的契约相同（`start/pause/resume/stop` + `on_frame(raw, w, h)`），
+面板侧共用同一条显示通路；差别只在解码来源与时间信息来源（ADR-0144）。
+"""
 
 from __future__ import annotations
 
@@ -106,6 +110,115 @@ class GifPreviewPlayer(QtCore.QObject):
             self._wand = None
 
 
+
+
+class ApngPreviewPlayer(QtCore.QObject):
+    """Pillow 解码的 APNG 逐帧播放器（Qt 读 PNG 只解首帧，不认 acTL 动画块）。
+
+    与 ``GifPreviewPlayer`` 同契约（``start`` / ``pause`` / ``resume`` / ``stop``，每帧
+    回调 ``on_frame(raw_rgba, w, h)``），面板侧复用同一条 ``_on_gif_frame`` 显示通路
+    （透明区域与序列预览一致）。差别在解码与时间信息：APNG 没有 GIF 那样可扫的块结构，
+    Qt 的 QMovie 实测 ``imageCount=1`` / ``supportsAnimation=False``（ADR-0144），因此
+    用 Pillow 逐帧 ``seek``——帧数、每帧 duration、循环次数全部由 Pillow 给出，不需要
+    自写 APNG 块解析。
+
+    开播时一次性解码全部帧并**立即关闭文件**（Windows 下不长期占缓存文件锁，重跑/清缓存
+    可以替换它），内存与帧数上限沿用 GIF 预览同口径；超限或解码失败返回 ``False``，
+    调用方回退静态首帧。
+    """
+
+    def __init__(self, parent=None, *, max_frames: int = 512, memory_budget: int = 64 * 1024 * 1024):
+        super().__init__(parent)
+        self._timer = QtCore.QTimer(self)
+        self._timer.timeout.connect(self._next)
+        self._max_frames = int(max_frames)
+        self._memory_budget = int(memory_budget)
+        self._frames: list[bytes] = []
+        self._width = 0
+        self._height = 0
+        self._durations: list[int] = []
+        self._loop = 1          # 0 = 无限，正数 = 循环次数
+        self._index = 0
+        self._repeats = 0
+        self._on_frame = None
+
+    def start(self, path: str, on_frame) -> bool:
+        """解码 APNG 全部帧；成功后立即回调 ``on_frame(raw_rgba, w, h)`` 显示首帧并启动定时器。"""
+        try:
+            from PIL import Image
+
+            with Image.open(path) as image:
+                count = int(getattr(image, "n_frames", 1))
+                if count <= 1 or count > self._max_frames:
+                    return False
+                image.seek(0)
+                width, height = image.size
+                if count * width * height * 4 > self._memory_budget:
+                    return False
+                frames: list[bytes] = []
+                durations: list[int] = []
+                for index in range(count):
+                    image.seek(index)
+                    frames.append(image.convert("RGBA").tobytes())
+                    durations.append(int(image.info.get("duration") or 0))
+                loop = image.info.get("loop", 0)
+        except Exception:
+            self.stop()
+            return False
+        self._frames = frames
+        self._width = width
+        self._height = height
+        self._durations = durations
+        # Pillow 语义：loop=0 无限、None 未声明（播放一次）、正数 = 循环次数。
+        self._loop = 0 if loop == 0 else int(loop or 1)
+        self._index = 0
+        self._repeats = 0
+        self._on_frame = on_frame
+        self._show(0)
+        self._schedule()
+        return True
+
+    def _show(self, index: int) -> None:
+        if not (0 <= index < len(self._frames)):
+            self._timer.stop()
+            return
+        if self._on_frame is not None:
+            self._on_frame(self._frames[index], self._width, self._height)
+
+    def _delay_ms(self) -> int:
+        if not self._durations:
+            return 100
+        value = self._durations[min(self._index, len(self._durations) - 1)]
+        return max(10, value) if value else 100
+
+    def _schedule(self) -> None:
+        self._timer.start(self._delay_ms())
+
+    def _next(self) -> None:
+        self._index += 1
+        if self._index >= len(self._frames):
+            self._repeats += 1
+            if self._loop and self._repeats >= self._loop:
+                self._timer.stop()
+                return
+            self._index = 0
+        self._show(self._index)
+        self._schedule()
+
+    def pause(self) -> None:
+        """暂停播放：停止帧定时器（当前帧保持显示）。"""
+        self._timer.stop()
+
+    def resume(self) -> None:
+        """恢复播放：按当前帧延迟重新启动帧定时器。"""
+        if self._frames:
+            self._schedule()
+
+    def stop(self) -> None:
+        self._timer.stop()
+        self._frames = []
+        self._durations = []
+        self._on_frame = None
 
 
 class CheckerPreviewLabel(QtWidgets.QLabel):

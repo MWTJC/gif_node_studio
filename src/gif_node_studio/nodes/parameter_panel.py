@@ -20,7 +20,7 @@ from .definitions import (
     ParamDefinition,
     TakeoverParam,
 )
-from .preview_widgets import CheckerPreviewLabel, GifPreviewPlayer
+from .preview_widgets import ApngPreviewPlayer, CheckerPreviewLabel, GifPreviewPlayer
 from .widgets import ColorPickerWidget, FilePathWidget, SliderSpinBox, StudioComboBox
 
 class ParameterPanel(QtWidgets.QWidget):
@@ -392,9 +392,23 @@ class ParameterPanel(QtWidgets.QWidget):
                 if param.data_source == "first_frame":
                     self._takeover_widgets[param.name].set_image(path)
             return
-        if str(path).lower().endswith(".gif"):
-            # 带透明的 GIF 走自定义播放器（透明区域与序列预览一致）；其余回退 QMovie。
-            info = gif_playback_info(str(path))
+        lower = str(path).lower()
+        if lower.endswith(".apng"):
+            # APNG 产物：Qt 只解首帧（不支持 acTL 动画）→ Pillow 播放器（ADR-0144
+            # 「路线 a」）；超预算/解码失败时回退下面的静态首帧分支。
+            player = ApngPreviewPlayer(
+                self,
+                max_frames=self.GIF_PREVIEW_MAX_FRAMES,
+                memory_budget=self.GIF_PREVIEW_MEMORY_BUDGET,
+            )
+            if player.start(str(path), self._on_gif_frame):
+                self._apng_player = player
+                return
+            player.deleteLater()
+        if lower.endswith((".gif", ".webp")):
+            # 带透明的 GIF 走自定义播放器（透明区域与序列预览一致）；其余 GIF 与
+            # 动画 WebP（Qt 6 内置 qwebp 插件实测可播、含 alpha，ADR-0144）走 QMovie。
+            info = gif_playback_info(str(path)) if lower.endswith(".gif") else None
             if self._should_use_custom_gif_player(info) and self._start_custom_gif_player(str(path), info):
                 return
             movie = QtGui.QMovie(str(path))
@@ -470,6 +484,11 @@ class ParameterPanel(QtWidgets.QWidget):
             player.stop()
             player.deleteLater()
             self._gif_player = None
+        apng = getattr(self, "_apng_player", None)
+        if apng is not None:
+            apng.stop()
+            apng.deleteLater()
+            self._apng_player = None
         movie = getattr(self, "_movie", None)
         if movie is not None:
             movie.stop()
@@ -511,6 +530,12 @@ class ParameterPanel(QtWidgets.QWidget):
                 player.resume()
             else:
                 player.pause()
+        apng = getattr(self, "_apng_player", None)
+        if apng is not None:
+            if playing:
+                apng.resume()
+            else:
+                apng.pause()
         movie = getattr(self, "_movie", None)
         if movie is not None:
             movie.setPaused(not playing)

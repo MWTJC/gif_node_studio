@@ -47,6 +47,7 @@ class BrightnessNode(SequenceNode):
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(FloatParam("amount", "亮度 %", default=0.0, minimum=-100, maximum=100),),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n"
@@ -80,6 +81,7 @@ class SaturationNode(SequenceNode):
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(FloatParam("amount", "饱和度 %", default=0.0, minimum=-100, maximum=200),),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n"
@@ -199,6 +201,7 @@ class ColorBalanceNode(SequenceNode):
                     FloatParam("green", "绿", default=0.0, minimum=-100, maximum=100),
                     FloatParam("blue", "蓝", default=0.0, minimum=-100, maximum=100),
                 ),
+                panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n"

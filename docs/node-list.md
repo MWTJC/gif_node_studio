@@ -15,10 +15,10 @@
 | `time_trim` | `TimeTrimNode` | 预格式化 | 清单→清单 | 仅视频；起点 % slider + 持续秒数；起点帧预览；同模式合成 |
 | `frame_trim` | `FrameTrimNode` | 预格式化 | 清单→清单 | 起点 % slider + 持续帧数（int）；起点帧预览；同模式合成 |
 | `format` | `FormatNode` | 格式化 | 清单→序列 | 分辨率%；产物为图片序列（不含帧率信息）；帧滑动预览 |
-| `brightness` | `BrightnessNode` | 画面处理 | 序列→序列 | 亮度 |
-| `saturation` | `SaturationNode` | 画面处理 | 序列→序列 | 饱和度 |
+| `brightness` | `BrightnessNode` | 画面处理 | 序列→序列 | 亮度；帧滑条预览 |
+| `saturation` | `SaturationNode` | 画面处理 | 序列→序列 | 饱和度；帧滑条预览 |
 | `hue_sat` | `HueSaturationNode` | 画面处理 | 序列→序列 | 色相/饱和度（PS「色相/饱和度」对话框复刻，ADR-0134；取代已删除的「色相调整」）：色域下拉（全图 / 自定义(取色器) / 红/黄/绿/青/蓝/洋红 六预设，唯一源头 options.HUE_SAT_TARGET）决定作用范围——全图=PS Master，预设=固定中心 0/60/120/180/240/300°，自定义=以「目标颜色」色块（取色器）取到的颜色为中心；色相 °（-180..180）/饱和度 %/明度 %（PS 式向黑白混合）三调整滑块；范围半宽 °/过渡半宽 ° 控制中心色域全量带与向外柔和衰减（默认 15°/30° = PS 红布局）；灰度像素不受色相/饱和度影响；旧存档 hue 节点经 session 自动迁移（amount → hue_delta，全图语义）；Alpha 保留；帧滑条预览 |
-| `color_balance` | `ColorBalanceNode` | 画面处理 | 序列→序列 | RGB 通道缩放 |
+| `color_balance` | `ColorBalanceNode` | 画面处理 | 序列→序列 | RGB 通道缩放；帧滑条预览 |
 | `binarize` | `BinarizeNode` | 画面处理 | 序列→序列 | 二值化：阈值滑条 0–255，转灰度后按阈值输出纯黑/纯白（Alpha 保留）；帧滑条预览 |
 | `grayscale` | `GrayscaleNode` | 画面处理 | 序列→序列 | 灰度化（R==G==B，Alpha 保留）；帧滑条预览 |
 | `contrast` | `ContrastNode` | 画面处理 | 序列→序列 | 对比度调整（-100..100，Alpha 保留）；帧滑条预览 |
@@ -58,9 +58,9 @@
 | `channel_merge` | `ChannelMergeNode` | 通道处理 | 红/绿/蓝/透明度四序列→序列 | RGBA 通道合并（与通道分离互逆）：每路输入取灰度值作为对应通道值，透明度通道未连接按不透明处理（alpha=255）；各通道长度/尺寸不一致、必填通道缺失或为空均报清晰中文错误；帧滑条预览 |
 | `alpha_split` | `AlphaSplitNode` | 通道处理 | 序列→透明度通道序列 | A 通道提取：提取 alpha 通道为灰度序列（灰度值=原 alpha，与 RGBA 分离的透明度通道语义一致），但只物化 1 份缓存（RGBA 分离会同时物化红/绿/蓝/透明度 4 份）；帧滑条预览 |
 | `alpha_merge` | `AlphaMergeNode` | 通道处理 | RGB序列/透明度通道→序列 | A 通道合并（与 A 通道提取 互逆）：RGB 序列保留彩色通道 + 透明度通道灰度值合成 RGBA；透明度通道长度自动对齐（短延长/长截取）、未连接按不透明处理；帧尺寸不一致报清晰中文错误；帧滑条预览 |
-| `png_export` | `PngExportNode` | 输出 | 序列→ | 运行写缓存 preview_frames/；「导出…」弹框保存（默认前缀 sequence_，命名 sequence_0001.png…） |
-| `webp_export` | `WebpExportNode` | 输出 | 序列→序列 | WebP 动画导出（Pillow 内建，零新依赖，ADR-0101）：RGBA 透明保留、体积通常远小于 GIF；质量 0–100/无损编码勾选；⚠️ 序列含透明时自动无损（Pillow WebP 动画有损路径丢 alpha，Pillow #8101 同类）；运行写缓存 preview.webp，「导出…」弹框保存（默认 output.webp）；预览首帧 1:1；输出「序列图片」透传端口 |
-| `apng_export` | `ApngExportNode` | 输出 | 序列→序列 | APNG 导出（Pillow 内建，零新依赖，ADR-0101）：无损格式（PNG 帧 + acTL 动画块）alpha 全保留；运行写缓存 preview.apng，「导出…」弹框保存（默认 output.apng）；预览首帧 1:1；输出「序列图片」透传端口 |
+| `png_export` | `PngExportNode` | 输出 | 序列→ | 运行写缓存 preview_frames/；「导出…」弹框保存（默认前缀 sequence_，命名 sequence_0001.png…）；帧滑条预览（产物帧逐帧查看，ADR-0144） |
+| `webp_export` | `WebpExportNode` | 输出 | 序列→序列 | WebP 动画导出（Pillow 内建，零新依赖，ADR-0101）：RGBA 透明保留、体积通常远小于 GIF；质量 0–100/无损编码勾选；⚠️ 序列含透明时自动无损（Pillow WebP 动画有损路径丢 alpha，Pillow #8101 同类）；运行写缓存 preview.webp，「导出…」弹框保存（默认 output.webp）；**预览框 1:1 播放产物动画**（`PREVIEW_PRODUCT`，Qt 内置 qwebp 插件，ADR-0144）；输出「序列图片」透传端口 |
+| `apng_export` | `ApngExportNode` | 输出 | 序列→序列 | APNG 导出（Pillow 内建，零新依赖，ADR-0101）：无损格式（PNG 帧 + acTL 动画块）alpha 全保留；运行写缓存 preview.apng，「导出…」弹框保存（默认 output.apng）；**预览框 1:1 播放产物动画**（`PREVIEW_PRODUCT`，Qt 不解 APNG 动画 → Pillow 逐帧播放器，ADR-0144）；输出「序列图片」透传端口 |
 | `palette_view` | `PaletteViewNode` | 分析 | 清单/序列→（无输出） | GIF 调色板查看：GIF 输入**逐帧查看每帧生效色表**（帧滑条；帧带局部色表 → 该帧 LCT，否则全局色表——gifski 式每帧独立色表逐帧可查），色块图=固定 16×16（每帧 ≤256 色天然适配）；序列输入整序列像素统计（>256 色报错不支持）；预览框 1:1 |
 | `res1to1_view` | `ResolutionViewNode` | 分析 | 清单/序列→（无输出） | 图片1:1分辨率查看：完全按素材原始尺寸显示（不缩放不裁剪）；序列可滑条逐帧查看，GIF 直接播放动画（透明 GIF 走自定义播放器），框 = 素材像素尺寸；「透明背景」勾选后预览框改用绿幕/品红色或 PS 式棋盘格（设置中可选，默认绿幕）便于观察透明通道 |
 | `gif_analysis_view` | `GifAnalysisNode` | 分析 | 清单→（无输出） | GIF 优化分析：先把源 GIF 复制进**本节点工作区**再解码（分析自有缓存副本，不持有上游节点文件，结果完全自包含）；按文件**实际存储**结构逐帧 1:1 查看（滑条逐帧），直观呈现帧优化（局部帧仅存变化区域，按偏移贴回画布、未存区域透明）与透明优化（帧间未变化像素置透明）的真实形态；「解码方式」下拉：存储帧（默认，按文件实际存储）/ 合成帧（coalesce 完整帧，与普通播放器一致，供对照）；「透明背景」纯显示勾选；元数据含帧优化/透明优化统计（**不含逐帧明细**，逐帧信息由滑条承担）与**帧优化占比**（以最短帧时间为基准：相对等时长全最短帧序列，优化后节省的帧数百分比，如「节省 42.9%（等时长全最短帧 7 帧 → 实际 4 帧）」）与**时长诊断**（总时长/全局帧率/帧时间——平均帧时间换算的实际播放帧速，直接暴露「实际帧速 ≠ 合成参数帧速」的漂移，如 30fps 参数均匀 30ms → 实际 33.333 fps；30/40ms 交替 → 实际 30 fps）；帧优化统计**按文件结构计算**——合成帧模式同样如实报告局部帧数（coalesce 只抹掉显示层）；透明统计按帧自身存储数据计算 |

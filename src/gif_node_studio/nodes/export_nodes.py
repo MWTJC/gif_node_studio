@@ -151,6 +151,9 @@ class GifExportNode(SequenceNode):
     EXPORT_KIND = "gif"                 # 导出类型（ui.export_node 按此分派）
     CACHE_FILENAME = "preview.gif"      # 运行写入本节点工作区的固定缓存文件
 
+    # 产物自身可播放 → 预览框播放真实产物（ADR-0144）
+    PREVIEW_PRODUCT = True
+
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
@@ -238,6 +241,9 @@ class GifExportFfmpegNode(SequenceNode):
     # ui.py 按 EXPORT_KIND="gif" 分派导出，固定缓存 preview.gif。
     EXPORT_KIND = "gif"
     CACHE_FILENAME = "preview.gif"
+
+    # 产物自身可播放 → 预览框播放真实产物（ADR-0144）
+    PREVIEW_PRODUCT = True
 
     def __init__(self):
         super().__init__(
@@ -340,6 +346,9 @@ class GifExportGifskiNode(SequenceNode):
     # ui.py 按 EXPORT_KIND="gif" 分派导出，固定缓存 preview.gif。
     EXPORT_KIND = "gif"
     CACHE_FILENAME = "preview.gif"
+
+    # 产物自身可播放 → 预览框播放真实产物（ADR-0144）
+    PREVIEW_PRODUCT = True
 
     def __init__(self):
         super().__init__(
@@ -450,6 +459,9 @@ class GifOptimizeNode(StudioNode):
     # 导出按钮把优化后的 GIF 复制到用户路径（ui.py 按 EXPORT_KIND 分派）。
     EXPORT_KIND = "gif"
     CACHE_FILENAME = "preview.gif"
+
+    # 产物自身可播放 → 预览框播放真实产物（ADR-0144）
+    PREVIEW_PRODUCT = True
     ico_center = 0.25
     def __init__(self):
         super().__init__(
@@ -553,7 +565,10 @@ class PngExportNode(SequenceNode):
 
     处理：backend.export_pngs（写固定缓存 preview_frames/）
     参数：无
-    组件：导出按钮（PanelSpec.export_enabled）
+    组件：导出按钮 + 帧滑条（PanelSpec.export_enabled, scrub_frames）
+
+    产物是帧目录（不可播放），逐帧查看由帧滑条承担（ADR-0144）：``execute`` 返回
+    写入的文件元组，ui 侧把它当「帧路径列表」喂滑条（见 ``ui._frame_path_list``）。
     """
 
     NODE_NAME = "格式化 PNG 输出"
@@ -571,7 +586,8 @@ class PngExportNode(SequenceNode):
                 "png_export", self.NODE_NAME, NodeCategory.OUTPUT,
                 icon=category_icon(NodeCategory.OUTPUT, "mdi6.file-png-box"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
-                panel=PanelSpec(export_enabled=True),
+                # 产物是帧目录（不可播放）→ 帧滑条逐帧查看（ADR-0144）。
+                panel=PanelSpec(scrub_frames=True, export_enabled=True),
             ),
             help=(
                 "输入图片序列\n"
@@ -600,8 +616,9 @@ class WebpExportNode(SequenceNode):
     处理：backend.export_webp → MultiOutput(序列图片)
     参数：fps/size_percent/quality（IntParam/FloatParam 数值）、
           lossless/transparent_preview（BoolParam 勾选框）
-    组件：导出按钮 + 1:1 预览 + 透明背景显示
-          （PanelSpec.export_enabled, preview_1to1, preview_bg_param）
+    组件：导出按钮 + 1:1 预览（播放产物）+ 透明背景显示
+          （PanelSpec.export_enabled, preview_1to1, preview_bg_param,
+          PREVIEW_PRODUCT；动画 WebP 由 Qt 内置 qwebp 插件播放，ADR-0144）
 
     RGBA 逐帧无损保留 alpha；WebP 动画体积通常远小于 GIF。输出为
     「序列图片」透传端口（供继续处理/预览），固定缓存 preview.webp。
@@ -616,6 +633,9 @@ class WebpExportNode(SequenceNode):
     # ui.py 按 EXPORT_KIND="webp" 分派导出，固定缓存 preview.webp。
     EXPORT_KIND = "webp"
     CACHE_FILENAME = "preview.webp"
+
+    # 产物自身可播放 → 预览框播放真实产物（ADR-0144）
+    PREVIEW_PRODUCT = True
     def __init__(self):
         super().__init__(
             definition=NodeDefinition(
@@ -687,8 +707,9 @@ class ApngExportNode(SequenceNode):
     处理：backend.export_apng → MultiOutput(序列图片)
     参数：fps（FloatParam 滑条+数值框）、size_percent（IntParam 滑条+数值框）、
           transparent_preview（BoolParam 勾选框，纯显示）
-    组件：导出按钮 + 1:1 预览 + 透明背景显示
-          （PanelSpec.export_enabled, preview_1to1, preview_bg_param）
+    组件：导出按钮 + 1:1 预览（播放产物）+ 透明背景显示
+          （PanelSpec.export_enabled, preview_1to1, preview_bg_param,
+          PREVIEW_PRODUCT；Qt 不解 APNG 动画，走 Pillow 播放器，ADR-0144）
 
     无损格式（PNG 帧 + acTL 动画块），alpha 全保留。输出为「序列图片」
     透传端口，固定缓存 preview.apng。
@@ -702,6 +723,9 @@ class ApngExportNode(SequenceNode):
     # 导出终端节点的框架契约：ui.py 按 EXPORT_KIND="apng" 分派导出。
     EXPORT_KIND = "apng"
     CACHE_FILENAME = "preview.apng"
+
+    # 产物自身可播放 → 预览框播放真实产物（ADR-0144）
+    PREVIEW_PRODUCT = True
 
     def __init__(self):
         super().__init__(
