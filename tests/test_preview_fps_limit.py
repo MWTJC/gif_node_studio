@@ -11,6 +11,10 @@
 - ``FpsMeter``：画布刷新 / 预览框绘制 / 换帧三路计数，读取后清零；
 - ``PreviewRenderClock``（ADR-0147）：单一帧钟同时驱动多个播放器，速率取
   各注册播放器限帧值的最小值，注销到空自动停表。
+
+计时类断言一律与本机基准比较（同进程裸 ``QTimer`` 的拍数、帧钟 ``tick_count``），
+不写绝对吞吐、也不写贴着量化速率的 fps 区间：Windows 默认定时器粒度 15.625ms 会把
+16ms 量化成 31.25ms，绝对数字量到的是机器而不是播放器（ADR-0149）。
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ import time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+
 from PIL import Image
 from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -51,11 +56,27 @@ def qt_app():
     return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
 
+pytestmark = pytest.mark.decision("146")
+
+
 def _spin(ms: int) -> None:
     """跑事件循环 ms 毫秒（播放器靠 QTimer 出帧）。"""
     loop = QtCore.QEventLoop()
     QtCore.QTimer.singleShot(ms, loop.quit)
     loop.exec()
+
+
+def _reference_ticks(interval_ms: int, window_ms: int) -> int:
+    """本机在同一事件循环里按 ``interval_ms`` 可达的拍数——计时类断言的基准。"""
+    ticks = []
+    timer = QtCore.QTimer()
+    timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
+    timer.setInterval(interval_ms)
+    timer.timeout.connect(lambda: ticks.append(1))
+    timer.start()
+    _spin(window_ms)
+    timer.stop()
+    return len(ticks)
 
 
 def _rgb_gif(path, count: int = 30, size=(48, 32), duration: int = 20):
@@ -189,50 +210,69 @@ def test_settings_reset_restores_preview_fps(tmp_path):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.decision("146", "147")
 def test_apng_player_fps_limit_drops_frames_keeps_timeline(qt_app, tmp_path):
-    """限 30fps：出帧密度 ≈30/秒，但帧号按原生 16ms 推进（≈62 帧/秒）。"""
+    """限 30fps：每拍最多换一帧（出帧数 = 帧钟拍数），帧号仍按原生 16ms 推进。"""
     path = _fast_apng(tmp_path / "fast.apng", count=60, duration=16)
     stamps = []
     player = ApngPreviewPlayer()
     player.set_fps_limit(30)
+    clock = render_clock()
+    ticks_before = clock.tick_count
     assert player.start(str(path), lambda raw, w, h: stamps.append(time.perf_counter())) is True
     _spin(1000)
+    ticks = clock.tick_count - ticks_before
     player.stop()
 
     delivered = len(stamps) - 1  # 首帧由 start 立即回调
-    assert 22 <= delivered <= 36, f"限 30fps 时出帧密度应 ≈30/秒（实际 {delivered}）"
-    # 时间尺度：60 帧 × 16ms = 960ms 一轮，1s 内原生应走完一轮；若被"放慢"
-    # （clamp 语义）则只推进 ≈30 帧、走不完一轮。循环计数是这里唯一可观测的
-    # 时间尺度证据（_index 会回卷）。
-    assert player._repeats >= 1, (
-        f"1s 内应走完一轮（原生 960ms）；实际循环 {player._repeats} 次、"
-        f"末帧号 {player._index}"
+    assert ticks >= 10, f"限帧时帧钟应持续出拍（实际 {ticks}）"
+    assert abs(delivered - ticks) <= 2, (
+        f"限帧后每拍最多换一帧：出帧 {delivered} 应等于帧钟拍数 {ticks}"
+    )
+    # 时间尺度（丢帧保时长 vs clamp 的直接证据）：每拍 33.3ms 应前进 ≈2.08 帧
+    # （60 帧 × 16ms = 960ms 一轮）。clamp 语义只会每拍前进 1 帧（advanced == ticks），
+    # 与这里差一倍。不依赖实际拍数，因此与机器快慢无关。
+    advanced = player._repeats * 60 + player._index
+    expected = ticks * (1000.0 / 30.0) / 16.0
+    assert abs(advanced - expected) <= 4, (
+        f"每拍应按原生时间前进（推进 {advanced} 帧，拍数 {ticks} → 期望 ≈{expected:.1f}）"
     )
 
 
+@pytest.mark.decision("146", "148")
 def test_apng_player_without_limit_plays_native_rate(qt_app, tmp_path):
+    """未限帧：按素材帧延迟出帧，速率不低于本机裸定时器基准（不写绝对吞吐）。"""
     path = _fast_apng(tmp_path / "native.apng", count=60, duration=16)
+    baseline = _reference_ticks(16, 1000)   # 同进程、同间隔的裸定时器拍数
     seen = []
     player = ApngPreviewPlayer()
     assert player.start(str(path), lambda raw, w, h: seen.append(1)) is True
     _spin(1000)
     player.stop()
-    assert len(seen) >= 40, f"未限帧时应接近原生 62fps（实际 {len(seen)}）"
+    assert len(seen) >= 20, f"播放应持续出帧（实际 {len(seen)}）"
+    assert len(seen) >= 0.9 * baseline, (
+        f"未限帧时不应慢于裸定时器（播放 {len(seen)} vs 基准 {baseline} 拍/秒）"
+    )
 
 
+@pytest.mark.decision("146", "147")
 def test_apng_player_limit_switchable_while_playing(qt_app, tmp_path):
-    """播放中改上限：立即按新排程出帧（无需重建播放器）。"""
+    """播放中改上限：立即按新排程出帧（无需重建播放器），每拍最多一帧。"""
     path = _fast_apng(tmp_path / "switch.apng", count=120, duration=16)
     seen = []
     player = ApngPreviewPlayer()
+    clock = render_clock()
     assert player.start(str(path), lambda raw, w, h: seen.append(1)) is True
     _spin(300)
     before = len(seen)
     player.set_fps_limit(10)
+    ticks_before = clock.tick_count
     _spin(700)
+    ticks = clock.tick_count - ticks_before
     player.stop()
     after = len(seen) - before
-    assert after <= 12, f"限 10fps 后 0.7s 应只出 ≈7 帧（实际 {after}）"
+    assert ticks >= 2, f"限 10fps 后帧钟应持续出拍（实际 {ticks}）"
+    assert after <= ticks + 2, f"限 10fps 后每拍最多一帧（出帧 {after} vs 拍数 {ticks}）"
 
 
 # ---------------------------------------------------------------------------
@@ -291,6 +331,7 @@ def test_panel_limit_change_rebuilds_preview(qt_app, tmp_path):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.decision("147")
 def test_fps_meter_counts_and_resets(qt_app):
     take_counts()
     note_viewport_paint()
@@ -308,6 +349,7 @@ def test_fps_meter_counts_and_resets(qt_app):
     assert seen == [(1, 9, 0)]
 
 
+@pytest.mark.decision("147")
 def test_viewport_paint_coalesces_per_event_loop_pass(qt_app):
     """同一轮事件循环内的多次重绘 = 一次界面刷新（真实场景一次换帧会触发两次局部重绘）。"""
     take_counts()
@@ -348,6 +390,7 @@ class _FakeTarget:
         self.periods.append(period_ms)
 
 
+@pytest.mark.decision("147")
 def test_render_clock_drives_all_targets_in_one_tick(qt_app):
     """一拍 === 一次 tick：多个目标在同一次 timeout 里被推进（视口因此只合成一次）。"""
     clock = PreviewRenderClock()
@@ -360,6 +403,7 @@ def test_render_clock_drives_all_targets_in_one_tick(qt_app):
     assert first.periods == second.periods == [clock.period_ms()]
 
 
+@pytest.mark.decision("147")
 def test_render_clock_rate_follows_minimum_limit(qt_app):
     clock = PreviewRenderClock()
     first, second = _FakeTarget(), _FakeTarget()
@@ -373,6 +417,7 @@ def test_render_clock_rate_follows_minimum_limit(qt_app):
     assert not clock._timer.isActive()
 
 
+@pytest.mark.decision("147")
 def test_render_clock_survives_dead_target(qt_app):
     """目标已销毁（节点删除）时注销自己，不影响其它在播预览。"""
     clock = PreviewRenderClock()
@@ -389,6 +434,7 @@ def test_render_clock_survives_dead_target(qt_app):
     assert len(clock._limits) == 1, "死目标应被摘除"
 
 
+@pytest.mark.decision("147")
 def test_players_share_clock_when_capped(qt_app, tmp_path):
     """两个限帧播放器注册到同一帧钟：帧钟只在有在播限帧预览时运行。"""
     clock = render_clock()
@@ -412,6 +458,7 @@ def test_players_share_clock_when_capped(qt_app, tmp_path):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.decision("144", "145")
 def test_gif_routing_respects_frame_and_memory_budget(qt_app):
     """带透明索引的 GIF：帧数与 RGBA 估算内存都在预算内 → 走可丢帧的 Wand 播放器。"""
     _, panel = _make_panel("gif_export")

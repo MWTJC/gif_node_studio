@@ -16,6 +16,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from types import SimpleNamespace
 
+import pytest
+
 from PIL import Image
 from PySide6 import QtWidgets
 
@@ -57,6 +59,8 @@ from gif_node_studio.nodes.metadata_spec import (
 from gif_node_studio.nodes.node_base import StudioNode
 from gif_node_studio.nodes.registry import NODE_CLASSES
 from gif_node_studio.nodes.sequence_nodes import SequenceNode
+
+pytestmark = pytest.mark.decision("142")
 
 
 def _artifact() -> SequenceArtifact:

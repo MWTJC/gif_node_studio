@@ -143,7 +143,8 @@ class GifPreviewPlayer(QtCore.QObject):
         return max(10, self._durations[min(self._index, len(self._durations) - 1)])
 
     def _schedule_native(self) -> None:
-        self._timer.setTimerType(QtCore.Qt.TimerType.CoarseTimer)
+        # 原生延迟出帧必须 Precise：Coarse 会把 ≥20ms 的延迟量化到系统粒度倍数（ADR-0148）
+        self._timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
         self._timer.start(self._delay_ms())
 
     def _next(self) -> None:
@@ -323,7 +324,8 @@ class ApngPreviewPlayer(QtCore.QObject):
         return max(10, value) if value else 100
 
     def _schedule_native(self) -> None:
-        self._timer.setTimerType(QtCore.Qt.TimerType.CoarseTimer)
+        # 原生延迟出帧必须 Precise：Coarse 会把 ≥20ms 的延迟量化到系统粒度倍数（ADR-0148）
+        self._timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
         self._timer.start(self._delay_ms())
 
     def _next(self) -> None:

@@ -15,7 +15,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 PROJECT = Path(__file__).resolve().parent.parent
+
+pytestmark = pytest.mark.decision("88")
 
 
 def _run_selftest() -> subprocess.CompletedProcess[str]:

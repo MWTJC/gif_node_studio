@@ -20,8 +20,9 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import numpy as np
 import pytest
+
+import numpy as np
 from PIL import Image
 
 from gif_node_studio.core.domain import SequenceArtifact
@@ -30,6 +31,8 @@ from gif_node_studio.nodes.process_nodes import LevelsNode
 from gif_node_studio.nodes.registry import NODE_CLASSES, node_class_by_kind
 
 RAMP_ROW = 1  # 干净 ramp 行（第 0 行第 0 列被半透明像素占用）
+
+pytestmark = pytest.mark.decision("140")
 
 
 def _ramp_artifact(tmp_path, name: str = "ramp.png"):

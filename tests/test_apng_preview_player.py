@@ -21,6 +21,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+
 from PIL import Image
 from PySide6 import QtCore, QtWidgets
 
@@ -28,6 +29,8 @@ from gif_node_studio.core.domain import SequenceArtifact
 from gif_node_studio.media.backend_export import export_apng
 from gif_node_studio.nodes.preview_widgets import ApngPreviewPlayer
 from gif_node_studio.nodes.registry import NODE_CLASSES, node_class_by_kind
+
+pytestmark = pytest.mark.decision("101", "144")
 
 
 @pytest.fixture(scope="module")

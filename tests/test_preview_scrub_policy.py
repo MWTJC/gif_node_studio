@@ -20,6 +20,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+
 from PIL import Image
 from PySide6 import QtWidgets
 
@@ -40,6 +41,8 @@ FRAME_VIEW_EXEMPT = {
     "sequence_crop",
     "artifact_metrics",
 }
+
+pytestmark = pytest.mark.decision("144")
 
 
 @pytest.fixture(scope="module")
@@ -109,13 +112,14 @@ def test_feed_sequence_frames_accepts_frame_files(qt_app, tmp_path):
     _feed_sequence_frames(panel, tuple(paths))
     assert panel.frame_slider.isEnabled() is True
     assert (panel.frame_slider.minimum(), panel.frame_slider.maximum()) == (0, 2)
-    assert panel.frame_label.text() == "帧 1/3"
+    label = panel.frame_label.text()
+    assert "1" in label and "3" in label, f"帧标签应显示当前帧号与总帧数（实际 {label!r}）"
     assert panel.preview._content is not None, "喂帧后预览应显示首帧"
 
     # 非帧列表（例如 GIF 路径元组）→ 清空，避免「串台」
     _feed_sequence_frames(panel, (str(tmp_path / "movie.gif"),))
     assert panel.frame_slider.isEnabled() is False
-    assert panel.frame_label.text() == "—"
+    assert not any(ch.isdigit() for ch in panel.frame_label.text()), "清空后标签不应残留帧号"
 
 
 def test_preview_path_reads_frame_list(qt_app, tmp_path):

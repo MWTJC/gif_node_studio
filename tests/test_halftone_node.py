@@ -18,8 +18,9 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import numpy as np
 import pytest
+
+import numpy as np
 from PIL import Image
 
 from gif_node_studio.core.domain import SequenceArtifact
@@ -28,6 +29,8 @@ from gif_node_studio.nodes.registry import NODE_CLASSES, node_class_by_kind
 from gif_node_studio.nodes.sequence_nodes import HalftoneNode
 
 GRAY_MID = 128  # 亮度 0.50196 → 墨量 0.49804
+
+pytestmark = pytest.mark.decision("141")
 
 
 def _flat_artifact(tmp_path, gray: int = GRAY_MID, size: int = 64, name: str = "flat.png"):

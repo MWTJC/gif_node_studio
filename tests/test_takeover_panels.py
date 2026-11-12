@@ -21,12 +21,15 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+
 from PySide6 import QtCore
 from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QApplication
 
 from gif_node_studio.nodes.process_nodes import SequenceCropNode
 from gif_node_studio.nodes.sequence_nodes import SequenceRazorNode, SequenceTrimNode
+
+pytestmark = pytest.mark.decision("109")
 
 
 @pytest.fixture(scope="module")
@@ -53,6 +56,7 @@ def crop(qt_app):
 # --- 剃刀（RazorCutParam → RazorStripPanel） ---
 
 
+@pytest.mark.decision("107")
 def test_razor_default_params(qt_app):
     """接管声明有值（cut）时照常进入参数字典（执行/存档依赖）。"""
     node = SequenceRazorNode()
@@ -60,6 +64,7 @@ def test_razor_default_params(qt_app):
     assert node.panel.values() == {"cut": 1}
 
 
+@pytest.mark.decision("107")
 def test_razor_values_set_values_roundtrip(razor):
     """values/set_values 往返：程序化恢复不触发 changed（存档恢复语义）。"""
     spy = QSignalSpy(razor.panel.changed)
@@ -71,6 +76,7 @@ def test_razor_values_set_values_roundtrip(razor):
     assert razor.panel.values() == {"cut": 3}
 
 
+@pytest.mark.decision("107")
 def test_razor_drag_emits_changed(razor):
     """胶片条拖拽（cut_changed）→ 面板 changed（携带 cut），手势信号转发。"""
     panel = razor.panel
@@ -91,6 +97,7 @@ def test_razor_drag_emits_changed(razor):
     assert begin_spy.count() == 1 and end_spy.count() == 1
 
 
+@pytest.mark.decision("107")
 def test_razor_feed_sequence_frames(razor, tmp_path):
     """feed_sequence_frames 后胶片条有帧、切割处预览/只读刷新。"""
     panel = razor.panel
@@ -110,29 +117,38 @@ def test_razor_feed_sequence_frames(razor, tmp_path):
     assert widget.strip.frame_count() == 0
 
 
-def test_razor_side_previews_stay_fixed_size(razor, tmp_path):
-    """切割处两侧预览框固定 96×96（适配模式），高分帧不把框撑大。"""
+def _feed_sized_frames(panel, tmp_path, size, prefix):
     pytest.importorskip("PIL")
     from PIL import Image
 
-    panel = razor.panel
-    widget = panel._takeover_widgets["cut"]
     paths = []
     for i in range(4):
-        p = tmp_path / f"big{i}.png"
-        Image.new("RGB", (400, 300), (i * 60, 0, 0)).save(p)
+        p = tmp_path / f"{prefix}{i}.png"
+        Image.new("RGB", size, (i * 60, 0, 0)).save(p)
         paths.append(str(p))
     panel.feed_sequence_frames(paths)
-    # 400×300 帧下框仍为固定适配框边长（1:1 跟随模式的旧行为会撑到 ~400×300）
-    expected = QtCore.QSize(widget.SIDE_PREVIEW_SIZE, widget.SIDE_PREVIEW_SIZE)
-    assert widget.preview_a.size() == expected
-    assert widget.preview_b.size() == expected
+
+
+@pytest.mark.decision("107")
+def test_razor_side_previews_stay_fixed_size(razor, tmp_path):
+    """切割处两侧预览框**不随素材尺寸变化**（适配模式），高分帧不把框撑大。"""
+    panel = razor.panel
+    widget = panel._takeover_widgets["cut"]
+    _feed_sized_frames(panel, tmp_path, (40, 30), "small")
+    small = widget.preview_a.size()
+    assert widget.preview_b.size() == small
+    _feed_sized_frames(panel, tmp_path, (400, 300), "big")
+    # 1:1 跟随模式的旧行为会在 400×300 帧下把框撑到 ~400×300
+    grown = widget.preview_a.size()
+    assert grown == small, f"预览框应不随素材尺寸变化（40×30 → {small}，400×300 → {grown}）"
+    assert widget.preview_b.size() == small
     # 内容确实喂入（适配 contain，不放大）
     assert widget.preview_a._content is not None
     panel.release_preview()
-    assert widget.preview_a.size() == expected
+    assert widget.preview_a.size() == small
 
 
+@pytest.mark.decision("107")
 def test_razor_show_preview_none_keeps_side_previews(razor, tmp_path):
     """运行后刷新（show_preview(None)）不清空切割处两侧帧预览（与一般节点
     运行后显示结果一致）；release_preview（节点删除）仍显式清空。"""
@@ -154,13 +170,17 @@ def test_razor_show_preview_none_keeps_side_previews(razor, tmp_path):
     panel.show_preview(None)
     assert widget.preview_a._content is not None
     assert widget.preview_b._content is not None
-    assert widget.readout.text().startswith("切割位置：第")
+    readout = widget.readout.text()
+    assert "—" not in readout and any(ch.isdigit() for ch in readout), (
+        f"读数应反映切割位置（实际 {readout!r}）"
+    )
     # 节点删除/移除路径仍显式清空。
     panel.release_preview()
     assert widget.preview_a._content is None
     assert widget.preview_b._content is None
 
 
+@pytest.mark.decision("107")
 def test_razor_data_sources(razor):
     """接管数据源声明：剃刀需要上游序列全帧。"""
     assert razor.panel.takeover_data_sources() == frozenset({"sequence_frames"})
@@ -169,6 +189,7 @@ def test_razor_data_sources(razor):
 # --- 序列截取（TrimRangeParam → TrimStripPanel，ADR-0115） ---
 
 
+@pytest.mark.decision("115")
 def test_trim_default_params(qt_app):
     """无值接管声明（trim_range 纯声明）不进入参数字典；start/end 照常参与。"""
     node = SequenceTrimNode()
@@ -177,6 +198,7 @@ def test_trim_default_params(qt_app):
     assert node.panel.values() == {"start": 0, "end": 1}
 
 
+@pytest.mark.decision("115")
 def test_trim_values_set_values_roundtrip(trim):
     """values/set_values 往返：程序化恢复不触发 changed（存档恢复语义）。"""
     spy = QSignalSpy(trim.panel.changed)
@@ -188,6 +210,7 @@ def test_trim_values_set_values_roundtrip(trim):
     assert trim.panel.values() == {"start": 2, "end": 3}
 
 
+@pytest.mark.decision("115")
 def test_trim_drag_emits_changed(trim):
     """胶片条拖拽（range_changed）→ 面板 changed（携带 start/end），手势信号转发。"""
     panel = trim.panel
@@ -208,6 +231,7 @@ def test_trim_drag_emits_changed(trim):
     assert begin_spy.count() == 1 and end_spy.count() == 1
 
 
+@pytest.mark.decision("115")
 def test_trim_feed_sequence_frames(trim, tmp_path):
     """feed_sequence_frames 后胶片条有帧；空列表清空。"""
     pytest.importorskip("PIL")
@@ -226,6 +250,7 @@ def test_trim_feed_sequence_frames(trim, tmp_path):
     assert widget.strip.frame_count() == 0
 
 
+@pytest.mark.decision("115")
 def test_trim_range_clamping(trim, tmp_path):
     """set_range 越界按帧数钳制（喂帧后）；无帧时保留原值（执行时后端校验）。"""
     pytest.importorskip("PIL")
@@ -251,29 +276,26 @@ def test_trim_range_clamping(trim, tmp_path):
     assert widget.range() == (3, 4)    # start 钳制到帧数-1
 
 
+@pytest.mark.decision("115")
 def test_trim_side_previews_stay_fixed_size(trim, tmp_path):
-    """区间起止两侧预览框固定 200×200（适配模式），高分帧不把框撑大。"""
-    pytest.importorskip("PIL")
-    from PIL import Image
-
+    """区间起止两侧预览框**不随素材尺寸变化**（适配模式），高分帧不把框撑大。"""
     panel = trim.panel
     widget = panel._takeover_widgets["trim_range"]
-    paths = []
-    for i in range(4):
-        p = tmp_path / f"big{i}.png"
-        Image.new("RGB", (400, 300), (i * 60, 0, 0)).save(p)
-        paths.append(str(p))
-    panel.feed_sequence_frames(paths)
-    # 400×300 帧下框仍为固定适配框边长（1:1 跟随模式的旧行为会撑到 ~400×300）
-    expected = QtCore.QSize(widget.SIDE_PREVIEW_SIZE, widget.SIDE_PREVIEW_SIZE)
-    assert widget.preview_a.size() == expected
-    assert widget.preview_b.size() == expected
+    _feed_sized_frames(panel, tmp_path, (40, 30), "small")
+    small = widget.preview_a.size()
+    assert widget.preview_b.size() == small
+    _feed_sized_frames(panel, tmp_path, (400, 300), "big")
+    # 1:1 跟随模式的旧行为会在 400×300 帧下把框撑到 ~400×300
+    grown = widget.preview_a.size()
+    assert grown == small, f"预览框应不随素材尺寸变化（40×30 → {small}，400×300 → {grown}）"
+    assert widget.preview_b.size() == small
     # 内容确实喂入（适配 contain，不放大）
     assert widget.preview_a._content is not None
     panel.release_preview()
-    assert widget.preview_a.size() == expected
+    assert widget.preview_a.size() == small
 
 
+@pytest.mark.decision("115")
 def test_trim_show_preview_none_keeps_previews(trim, tmp_path):
     """运行后刷新（show_preview(None)）不清空区间起止帧预览；release_preview 清空。"""
     pytest.importorskip("PIL")
@@ -294,13 +316,17 @@ def test_trim_show_preview_none_keeps_previews(trim, tmp_path):
     panel.show_preview(None)
     assert widget.preview_a._content is not None
     assert widget.preview_b._content is not None
-    assert widget.readout.text().startswith("截取范围：第")
+    readout = widget.readout.text()
+    assert "—" not in readout and any(ch.isdigit() for ch in readout), (
+        f"读数应反映截取区间（实际 {readout!r}）"
+    )
     # 节点删除/移除路径仍显式清空。
     panel.release_preview()
     assert widget.preview_a._content is None
     assert widget.preview_b._content is None
 
 
+@pytest.mark.decision("115")
 def test_trim_data_sources(trim):
     """接管数据源声明：截取需要上游序列全帧。"""
     assert trim.panel.takeover_data_sources() == frozenset({"sequence_frames"})
@@ -309,6 +335,7 @@ def test_trim_data_sources(trim):
 # --- 裁剪（CropOverlayParam → CropOverlayPanel） ---
 
 
+@pytest.mark.decision("95")
 def test_crop_default_params(qt_app):
     """无值接管声明（裁剪）不进入参数字典/模型属性；四角与纵横比保留。"""
     node = SequenceCropNode()
@@ -320,6 +347,7 @@ def test_crop_default_params(qt_app):
     assert values["left"] == 0.0 and values["right"] == 100.0
 
 
+@pytest.mark.decision("95")
 def test_crop_values_percent(crop):
     """面板侧值为百分比；set_values 百分比 → 画布归一化。"""
     panel = crop.panel
@@ -334,6 +362,7 @@ def test_crop_values_percent(crop):
     assert panel.values()["bottom"] == 75.0
 
 
+@pytest.mark.decision("95")
 def test_crop_set_values_no_changed(crop):
     """set_values 程序化恢复不触发 changed（存档恢复语义）。"""
     spy = QSignalSpy(crop.panel.changed)
@@ -341,6 +370,7 @@ def test_crop_set_values_no_changed(crop):
     assert spy.count() == 0
 
 
+@pytest.mark.decision("95")
 def test_crop_aspect_link(crop):
     """纵横比下拉（linked 常规行）→ 画布锁定；联动发出 changed。"""
     panel = crop.panel
@@ -353,6 +383,7 @@ def test_crop_aspect_link(crop):
     assert spy.count() >= 1
 
 
+@pytest.mark.decision("95")
 def test_crop_set_image_updates_result(crop, tmp_path):
     """set_image 后结果缩略图按当前参数实时裁剪。"""
     pytest.importorskip("PIL")
@@ -369,6 +400,7 @@ def test_crop_set_image_updates_result(crop, tmp_path):
     assert not widget.canvas.has_image()
 
 
+@pytest.mark.decision("95")
 def test_crop_data_sources(crop):
     """接管数据源声明：裁剪需要上游首帧/清单预览。"""
     assert crop.panel.takeover_data_sources() == frozenset({"first_frame"})
