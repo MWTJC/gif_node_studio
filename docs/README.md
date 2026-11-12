@@ -70,6 +70,7 @@
 | [复合布局可行性 v2 存档](research/compound-layout-feasibility.md) | 智能布局 v2 的算法语义、实测指标与 ADR-0108 败因；v2 已归档（ADR-0151） |
 | [复合布局实现方案存档](research/compound-layout-implementation-plan.md) | v2 的落地范围、UI 接线与测试契约；v3 设计参照 |
 | [图布局方案评估存档](research/graph-layout-evaluation.md) | 平铺/分层布局方案对比与选型依据（ADR-0108） |
+| [图排版算法全景与 Mermaid 引擎对照存档](research/layout-algorithm-landscape.md) | Sugiyama 家族六步标准件、复合图三范式、Mermaid 各引擎学名；v3 选型输入（ADR-0151） |
 
 ---
 
