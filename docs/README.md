@@ -46,6 +46,7 @@
   - ADR-0121–ADR-0130
   - ADR-0131–ADR-0140
   - ADR-0141–ADR-0150
+  - ADR-0151–ADR-0160
 
 ### 4. 质量与发布
 
@@ -66,6 +67,9 @@
 | [gifsicle/pygifsicle 补全性调研存档](research/gifsicle-evaluation.md) | wand 四领域缺口 vs gifsicle 补全；落地为「GIF 优化」节点 |
 | [GIF 生态补全性调研存档](research/gif-ecosystem-evaluation.md) | IM/gifsicle 之外可引入的库与 CLI 全景；落地为「GIF 合成(FFmpeg)」与 WebP/APNG 导出 |
 | [源侧伪影调查与候选新节点评估存档](research/gif-source-artifacts-and-node-candidates.md) | 录屏转出 GIF 的振铃白边/软边/抖动杂色实测；12 方案复现结论；空间域算子实测与候选新节点清单 |
+| [复合布局可行性 v2 存档](research/compound-layout-feasibility.md) | 智能布局 v2 的算法语义、实测指标与 ADR-0108 败因；v2 已归档（ADR-0151） |
+| [复合布局实现方案存档](research/compound-layout-implementation-plan.md) | v2 的落地范围、UI 接线与测试契约；v3 设计参照 |
+| [图布局方案评估存档](research/graph-layout-evaluation.md) | 平铺/分层布局方案对比与选型依据（ADR-0108） |
 
 ---
 

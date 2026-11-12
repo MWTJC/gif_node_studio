@@ -24,7 +24,7 @@ import pytest
 from gif_node_studio.core.compound_layout import GroupBox, layout_compound
 from gif_node_studio.core.graph_layout import GraphNode, _split_oversized_columns, _squarify_layers
 
-pytestmark = pytest.mark.decision("108")
+pytestmark = pytest.mark.decision("151")  # 智能布局 v2（已归档，v3 另起）
 
 
 def _gn(node_id: str, w: float = 180.0, h: float = 90.0) -> GraphNode:

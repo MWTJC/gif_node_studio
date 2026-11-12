@@ -28,7 +28,7 @@ from gif_node_studio.nodes.export_nodes import IconComposeNode
 from gif_node_studio.nodes.input_nodes import BlankSequenceNode
 from gif_node_studio.ui.hotkeys.hotkey_functions import layout_graph_smart
 
-pytestmark = pytest.mark.decision("108")
+pytestmark = pytest.mark.decision("151")  # 智能布局 v2（已归档，v3 另起）
 
 
 @pytest.fixture(scope="module")
