@@ -32,6 +32,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from gif_node_studio.nodes.preview_widgets import (
     ApngPreviewPlayer,
     CheckerPreviewLabel,
+    next_delay_ms,
     planned_steps,
 )
 from gif_node_studio.nodes.preview_clock import PreviewRenderClock, render_clock
@@ -485,3 +486,67 @@ def test_gif_routing_respects_frame_and_memory_budget(qt_app):
     # 无透明索引 → 一律 QMovie（0 帧/坏数据也不崩）
     assert panel._should_use_custom_gif_player(dict(inside, transparent_index=None)) is False
     assert panel._should_use_custom_gif_player(None) is False
+
+
+# ---------------------------------------------------------------------------
+# 原生出帧的时间轴：累计到期时刻（ADR-0148/ADR-0149）
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.decision("148", "149")
+def test_native_schedule_advances_on_fixed_timeline() -> None:
+    """到期时刻只按帧延迟前进：早到等、迟到立即补拍、落后超过一帧才重同步。"""
+    due, wait = next_delay_ms(1000.0, 1000.0, 16.0)
+    assert (due, wait) == (1016.0, 16)
+
+    # 迟到 5ms（例如定时器粒度/回调开销吃掉了一部分等待）：立即补拍，时刻仍按 16ms 前进
+    due, wait = next_delay_ms(1016.0, 1021.0, 16.0)
+    assert due == 1032.0 and wait == 11
+
+    # 迟到到「已经过了下一拍」：wait 归零，不叠加整帧
+    due, wait = next_delay_ms(1016.0, 1040.0, 16.0)
+    assert due == 1032.0 and wait == 0
+
+    # 落后超过一整帧（卡顿/断点）：重同步为 now + delay，避免长尾追帧空转
+    due, wait = next_delay_ms(1016.0, 2000.0, 16.0)
+    assert due == 2016.0 and wait == 16
+
+
+@pytest.mark.decision("148", "149")
+def test_apng_player_keeps_rate_when_each_tick_costs_most_of_frame(qt_app, tmp_path):
+    """每拍回调耗时 12ms 时仍按 16ms 时间轴出帧（不把回调开销叠加成 28ms）。
+
+    回归：CI 上 ``test_apng_player_without_limit_plays_native_rate`` 实测 33 拍/秒——
+    「回调结束后再 start(帧延迟)」会把 12ms 开销与系统定时器网格叠加成两倍帧长。
+    基准取**同样带 12ms 开销的裸定时器**（ADR-0149 口径：同进程、同间隔、同工作量），
+    所以断言随机器速度平移，量的是调度而不是机器。
+    本机实测：旧写法 37 拍/秒、新写法 63 拍/秒（基准 62）。
+    """
+    path = _fast_apng(tmp_path / "slow_tick.apng", count=60, duration=16)
+
+    def busy_tick(ticks: list[int]) -> None:
+        ticks.append(1)
+        deadline = time.perf_counter() + 0.012
+        while time.perf_counter() < deadline:
+            pass
+
+    baseline_ticks: list[int] = []
+    baseline_timer = QtCore.QTimer()
+    baseline_timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
+    baseline_timer.setInterval(16)
+    baseline_timer.timeout.connect(lambda: busy_tick(baseline_ticks))
+    baseline_timer.start()
+    _spin(1000)
+    baseline_timer.stop()
+
+    seen: list[int] = []
+    player = ApngPreviewPlayer()
+    assert player.start(str(path), lambda raw, w, h: busy_tick(seen)) is True
+    _spin(1000)
+    player.stop()
+
+    assert len(seen) >= 20, f"播放应持续出帧（实际 {len(seen)}）"
+    assert len(seen) >= 0.8 * len(baseline_ticks), (
+        f"带工作量的出帧慢于同等工作的裸定时器（播放 {len(seen)} vs 基准 {len(baseline_ticks)}）"
+    )
+
