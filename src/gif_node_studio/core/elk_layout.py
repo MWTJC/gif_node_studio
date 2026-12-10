@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -320,17 +321,34 @@ async def _run(graph: dict[str, Any], timeout: float) -> dict[str, Any]:
         return await elk.layout(graph)
 
 
+def _new_plain_loop() -> asyncio.AbstractEventLoop:
+    """建一个**非 Qt** 的事件循环（绕开 QtAsyncio 的 event-loop policy）。
+
+    ``QtAsyncio.run`` 会全局安装 ``QAsyncioEventLoopPolicy``，此后
+    ``asyncio.run`` / ``asyncio.new_event_loop`` 造出来的都是 ``QAsyncioEventLoop``；
+    它靠 Qt 事件源驱动，在没有 Qt 事件循环的线程里 ``run_until_complete`` 会立刻
+    返回并抛 ``Event loop stopped before Future completed``（实测日志
+    2026-12-10 20:35）。这里直接实例化系统默认的循环类型，不受 policy 影响。
+    """
+    if sys.platform == "win32":
+        return asyncio.ProactorEventLoop()
+    return asyncio.SelectorEventLoop()
+
+
 def _run_sync(graph: dict[str, Any], timeout: float) -> dict[str, Any]:
-    """同步跑一次布局，兼容「调用线程已有事件循环」的情况。
+    """同步跑一次布局，兼容「调用线程已有事件循环」与 QtAsyncio 的 policy。
 
     本应用的 ``app.py`` 用 ``QtAsyncio.run`` 把 asyncio 循环骑在 Qt 事件循环上，
-    所以热键回调**总是**处在运行中的循环里——直接 ``asyncio.run`` 会抛
-    ``asyncio.run() cannot be called from a running event loop``（实测日志
-    2026-12-10 20:28）。此时把这次布局丢到独立线程里，用自己的循环跑；
-    没有运行中的循环（CLI/测试）就直接 ``asyncio.run``。
+    所以热键回调**总是**处在运行中的循环里——同线程再起一个循环是不可能的，
+    此时把这次布局丢到独立线程里用自己的（非 Qt）循环跑；没有运行中的循环
+    （CLI/测试）就地跑。
     """
     def go() -> dict[str, Any]:
-        return asyncio.run(_run(graph, timeout))
+        loop = _new_plain_loop()
+        try:
+            return loop.run_until_complete(_run(graph, timeout))
+        finally:
+            loop.close()
 
     try:
         asyncio.get_running_loop()
