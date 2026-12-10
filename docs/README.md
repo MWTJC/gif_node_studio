@@ -71,6 +71,8 @@
 | [复合布局实现方案存档](research/compound-layout-implementation-plan.md) | v2 的落地范围、UI 接线与测试契约；v3 设计参照 |
 | [图布局方案评估存档](research/graph-layout-evaluation.md) | 平铺/分层布局方案对比与选型依据（ADR-0108） |
 | [图排版算法全景与 Mermaid 引擎对照存档](research/layout-algorithm-landscape.md) | Sugiyama 家族六步标准件、复合图三范式、Mermaid 各引擎学名；v3 选型输入（ADR-0151） |
+| [智能布局 v3 设计与原型实测（评审稿）](research/smart-layout-v3-design.md) | 路线 A（全局列网格）实测否决、路线 B 实测数据与目检图；v3 线已由 ADR-0152 取代 |
+| [用 py-visactor-elk 替换 compound_layout 的可行性研究](research/elk-migration-feasibility.md) | ELK 移植包保真度实测（与 elkjs 逐坐标一致）、端口序/顶部基准的实现路径与代价、语义代价量化；**ADR-0152 的数字来源**（B 路线经 §12.1 证否） |
 
 ---
 
