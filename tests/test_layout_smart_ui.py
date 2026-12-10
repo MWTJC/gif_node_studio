@@ -31,6 +31,17 @@ from gif_node_studio.ui.hotkeys.hotkey_functions import layout_graph_smart
 pytestmark = pytest.mark.decision("151")  # 智能布局 v2（已归档，v3 另起）
 
 
+@pytest.fixture(autouse=True)
+def _v2_backend(monkeypatch):
+    """本模块锁 v2 后端：它守护的是 v2 的语义契约（ADR-0151）。
+
+    ELK 后端（ADR-0152）有独立的 UI 用例 ``test_layout_elk_ui.py``；默认后端
+    由 ``GIF_NS_LAYOUT`` 选择（elk），这里显式压回 v2 才能继续验证 v2 契约。
+    """
+    monkeypatch.setenv("GIF_NS_LAYOUT", "v2")
+
+
+
 @pytest.fixture(scope="module")
 def qt_app():
     app = QApplication.instance() or QApplication([])
