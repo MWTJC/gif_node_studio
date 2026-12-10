@@ -218,11 +218,9 @@ MENUBAR: list[tuple[str, list]] = [
         "edit.zoom_in", "edit.zoom_out", "edit.reset_zoom",
     ]),
     ("画布(&G)", [
-        ("&背景", ["graph.bg.none", "graph.bg.lines", "graph.bg.dots"]),
-        "bg.toggle", SEP,
+        ("&背景", ["graph.bg.none", "graph.bg.lines", "graph.bg.dots"]), SEP,
         ("&布局", ["graph.layout.h", "graph.layout.v"]), SEP,
         ("连线样式(&S)", ["pipe.curved", "pipe.straight", "pipe.angle"]),
-        "pipe.toggle",
     ]),
     ("节点(&N)", [
         "node.search", SEP,
