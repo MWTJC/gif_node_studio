@@ -14,4 +14,10 @@ from gif_node_studio import main
 # Nuitka: register PyAV's runtime-cimport modules (see _nuitka_av_shim.py).
 from gif_node_studio import _nuitka_av_shim  # noqa: F401
 
-raise SystemExit(main())
+# 入口守卫：``py-visactor-elk`` 用 ``multiprocessing`` 的 spawn 起布局 worker，
+# 子进程会以 ``__mp_main__`` 重新执行本模块的顶层代码——没有守卫就会在子进程里
+# 再启一次 GUI（ADR-0152 的 ELK 布局依赖这一点）。
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+

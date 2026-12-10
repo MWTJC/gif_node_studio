@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from gif_node_studio.core.compound_layout import GroupBox
@@ -125,3 +127,21 @@ def test_deterministic() -> None:
     first, _ = layout_elk(nodes, edges, [], saved)
     second, _ = layout_elk(nodes, edges, [], saved)
     assert first == second
+
+
+def test_layout_elk_inside_running_event_loop() -> None:
+    """调用线程已有 asyncio 循环时（QtAsyncio 常驻）仍能出结果。
+
+    回归：实测日志 2026-12-10 20:28 抛
+    ``asyncio.run() cannot be called from a running event loop``，布局静默回退 v2。
+    热键回调总是处在 ``QtAsyncio.run`` 的循环里，所以这条路径是生产主路径。
+    """
+    nodes = [GraphNode("a", 265.0, 378.0), GraphNode("b", 265.0, 378.0)]
+
+    async def inside_loop():
+        return layout_elk(nodes, [("a", "b")], [], {"a": (0.0, 0.0), "b": (400.0, 0.0)})
+
+    pos, _ = asyncio.run(inside_loop())
+    assert set(pos) == {"a", "b"}, f"运行中的循环里没拿到布局结果：{pos}"
+    assert pos["a"][0] + nodes[0].width <= pos["b"][0], "方向违例（循环内路径）"
+

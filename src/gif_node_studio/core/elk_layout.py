@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from .compound_layout import GroupBox
@@ -319,6 +320,26 @@ async def _run(graph: dict[str, Any], timeout: float) -> dict[str, Any]:
         return await elk.layout(graph)
 
 
+def _run_sync(graph: dict[str, Any], timeout: float) -> dict[str, Any]:
+    """同步跑一次布局，兼容「调用线程已有事件循环」的情况。
+
+    本应用的 ``app.py`` 用 ``QtAsyncio.run`` 把 asyncio 循环骑在 Qt 事件循环上，
+    所以热键回调**总是**处在运行中的循环里——直接 ``asyncio.run`` 会抛
+    ``asyncio.run() cannot be called from a running event loop``（实测日志
+    2026-12-10 20:28）。此时把这次布局丢到独立线程里，用自己的循环跑；
+    没有运行中的循环（CLI/测试）就直接 ``asyncio.run``。
+    """
+    def go() -> dict[str, Any]:
+        return asyncio.run(_run(graph, timeout))
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return go()
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="elk-layout") as pool:
+        return pool.submit(go).result()
+
+
 def layout_elk(
     nodes: list[GraphNode],
     edges: list[tuple[str, str]],
@@ -373,7 +394,7 @@ def layout_elk(
         direction=direction,
         seed=seed,
     )
-    res = asyncio.run(_run(graph, timeout))
+    res = _run_sync(graph, timeout)
     rects_nodes, rects_groups = _flatten(res)
 
     pos: dict[str, tuple[float, float]] = {}
