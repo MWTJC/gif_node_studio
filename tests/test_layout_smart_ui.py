@@ -203,3 +203,64 @@ def test_smart_layout_logo_preset_end_to_end(qt_app):
                 and m.x_pos() + m.view.width <= bx + bw + 1e-6
                 and m.y_pos() + m.view.height <= by + bh + 1e-6
             ), f"{m.name} 逃出背景框 {b.name}"
+
+# ---------------------------------------------------------------------------
+# 回归：背景框删除 / 空背景框布局 / 意外报错弹窗（用户实测 2026-11-12）
+# ---------------------------------------------------------------------------
+
+
+def test_downstream_skips_portless_backdrop(qt_app, graph):
+    """删除背景框：``_downstream`` 不得对无端口节点调 connected_output_nodes。
+
+    实测故障：删除背景框抛 ``AttributeError: 'BackdropNode' object has no
+    attribute 'connected_output_nodes'``（logs/app.log 2026-11-12 13:57），
+    用户表现为「背景框删不掉」。
+    """
+    from gif_node_studio.ui.ui import _ancestors, _downstream
+
+    a = graph.create_node(BlankSequenceNode.type_, name="a", pos=[0, 0])
+    icon = graph.create_node(IconComposeNode.type_, name="ico", pos=[400, 0])
+    a.outputs()["序列图片"].connect_to(icon.inputs()["256"])
+    backdrop = graph.create_node(EditableBackdropNode.type_, name="空框")
+    backdrop.wrap_nodes([a, icon])
+
+    # 背景框本身：不连边 → 遍历结果只有它自己，且不抛异常
+    assert [n.id for n in _downstream(backdrop)] == [backdrop.id]
+    assert [n.id for n in _ancestors(backdrop)] == [backdrop.id]
+    # 普通节点的下游遍历仍然有效（回归保护）
+    assert {n.id for n in _downstream(a)} == {a.id, icon.id}
+    assert [n.id for n in _ancestors(icon)] == [a.id, icon.id]
+
+
+def test_smart_layout_with_empty_backdrop(qt_app, graph):
+    """存在空背景框时智能布局仍然成功，且空框保留尺寸、不吞掉普通节点。
+
+    用户裁定：空背景框的期望行为是「当作一个未连接的节点布置」。
+    """
+    src = graph.create_node(BlankSequenceNode.type_, name="源", pos=[0, 0])
+    icon = graph.create_node(IconComposeNode.type_, name="ICO 合成", pos=[400, 0])
+    src.outputs()["序列图片"].connect_to(icon.inputs()["256"])
+    empty = graph.create_node(EditableBackdropNode.type_, name="空背景框", pos=[0, 700])
+    empty.set_property("width", 360)
+    empty.set_property("height", 240)
+
+    layout_graph_smart(graph)  # 不应抛异常
+
+    assert empty.view.width >= 119 and empty.view.height >= 79, "空背景框应保留自身尺寸"
+    assert src.x_pos() < icon.x_pos(), "普通节点仍按数据流方向排布"
+
+
+def test_guard_action_reports_unexpected_error(qt_app, monkeypatch):
+    """动作兜底：未预期异常 → 记日志 + 调 report_exception（弹窗通道），不抛出。"""
+    from gif_node_studio.ui import error_report
+
+    calls = []
+    monkeypatch.setattr(error_report, "report_exception", lambda exc, **kw: calls.append((exc, kw)) or True)
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("测试用异常")
+
+    guarded = error_report.guard_action(_boom, label="演示动作", key="demo.action")
+    assert guarded() is None, "动作异常应被兜住并返回 None"
+    assert calls and isinstance(calls[0][0], RuntimeError)
+    assert "演示动作" in calls[0][1].get("context", "")

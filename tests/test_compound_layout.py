@@ -406,3 +406,32 @@ def test_logo_preset_compound_scene() -> None:
     for nm in ("分辨率统一 18", "分辨率统一 12", "分辨率统一 13", "分辨率统一 14"):
         cid = next(nid for nid in by if data["nodes"][nid]["name"] == nm)
         assert pos[merge2][0] < pos[cid][0], f"A 通道合并 2 应位于 {nm} 左侧"
+
+def test_empty_group_treated_as_unconnected_node() -> None:
+    """空背景框（无成员）不炸布局，按「未连接节点」参与排布并保留自己的尺寸。
+
+    实测故障：空背景框进入布局时 ``_saved_member_bbox`` 对空成员集求 min →
+    ValueError（logs/app.log 2026-11-12 13:58），用户表现为「有空的背景框就
+    不能自动布局」。期望行为（用户裁定）：把它当作一个未连接的节点布置。
+    """
+    a, b = _gn("a"), _gn("b")
+    nodes = [a, b]
+    edges = [("a", "b")]
+    # 空框必须**不含**任何节点（几何上远离），否则它就不是空框了
+    empty = GroupBox("g_empty", 0.0, 900.0, 420.0, 260.0)
+    saved = {"a": (0.0, 0.0), "b": (400.0, 0.0)}
+
+    pos, rects = _layout(nodes, edges, [empty], saved, anchors={"b"})
+
+    assert set(pos) == {"a", "b"}, "普通节点应全部排布"
+    assert "g_empty" in rects, "空背景框也必须返回矩形"
+    w, h = rects["g_empty"][2], rects["g_empty"][3]
+    assert w >= 119.0 and h >= 79.0, f"空背景框应保留自身尺寸（≥120×80），实际 {w}x{h}"
+    _assert_no_overlap(pos, {n.id: n for n in nodes}, "empty-group")
+    _assert_direction(pos, edges, "empty-group")
+    # 空框与节点不重叠（它被当作一个不连接的 item 单独摆放）
+    gr = _rect_xywh(rects["g_empty"])
+    for nid, (x, y) in pos.items():
+        nr = (x, y, x + nodes[0].width, y + nodes[0].height)
+        overlap = gr[0] < nr[2] and nr[0] < gr[2] and gr[1] < nr[3] and nr[1] < gr[3]
+        assert not overlap, f"空背景框与节点 {nid} 重叠"

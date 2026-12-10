@@ -30,7 +30,13 @@ from PySide6 import QtCore, QtGui, QtWidgets
 import qtawesome as qta
 
 from ..core.domain import AnalysisResult, MediaKind, MediaManifest, MultiOutput, SequenceArtifact
-from ..core.logging_setup import add_faulthandler_observer, heartbeat, logs_dir, setup_logging
+from ..core.logging_setup import (
+    add_faulthandler_observer,
+    heartbeat,
+    logs_dir,
+    set_exception_notifier,
+    setup_logging,
+)
 from ..core.paths import node_presets_dir
 from ..media.backend import MediaBackend
 from ..media.media_info import describe_output, format_bytes
@@ -47,6 +53,7 @@ from ..nodes.preview_clock import render_clock
 from ..nodes.registry import NODE_CLASSES, node_class_by_kind, node_definitions, node_help_by_kind
 from ..runner.async_worker import AsyncExecutionWorker, TimedResult
 from .actions import ACTIONS, GRAPH_MENU, MENUBAR, NODE_MENU, PRESETS_SUBMENU, SEP, TOOLBAR
+from .error_report import guard_action, report_exception
 from .fps_meter import FpsMeter, note_viewport_paint
 from .session import SessionLoadReport, sanitize_session_data, save_session_clean
 from .settings_manager import SettingsDialog, SettingsManager, apply_grid_mode, apply_pipe_style
@@ -151,12 +158,20 @@ def _connection_type_mismatch(input_port, output_port):
 
 
 def _downstream(node):
+    """下游节点（含自身）。背景框等**无端口**节点没有连线，跳过遍历。
+
+    背景框走 ``BackdropNode``，没有 ``connected_output_nodes``——实测删除背景框
+    必抛 AttributeError（logs/app.log 2026-11-12 13:57），用户表现为「背景框删不掉」。
+    """
     result, queue = [], [node]
     while queue:
         current = queue.pop(0)
         if current in result: continue
         result.append(current)
-        for nodes in current.connected_output_nodes().values(): queue.extend(nodes)
+        get_outputs = getattr(current, "connected_output_nodes", None)
+        if get_outputs is None:
+            continue
+        for nodes in get_outputs().values(): queue.extend(nodes)
     return result
 
 
@@ -164,11 +179,13 @@ def _downstream(node):
 
 
 def _ancestors(node):
+    """祖先节点（含自身）；背景框等无端口节点按「无祖先」处理（同 _downstream）。"""
     order, seen = [], set()
     def visit(current):
         if current.id in seen: return
         seen.add(current.id)
-        for nodes in current.connected_input_nodes().values():
+        get_inputs = getattr(current, "connected_input_nodes", None)
+        for nodes in (get_inputs().values() if get_inputs is not None else ()):
             for parent in nodes: visit(parent)
         order.append(current)
     visit(node); return order
@@ -350,6 +367,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._heartbeat_timer.start()
         # 日志初始化（进程内幂等）：节点执行日志写入用户数据目录 logs/app.log。
         setup_logging()
+        # 意外报错的弹窗通道（用户需求：报错必须有提示）：core 只负责记日志，
+        # 弹窗实现放在 UI 层并在此注册；后台线程的异常仍只记日志。
+        set_exception_notifier(lambda exc: report_exception(exc, parent=self))
         self.setWindowTitle("GIF Node Studio")
         # 临时缓存目录：默认用户数据目录下 cache/（打包后为 LOCALAPPDATA），
         # 可在设置中修改（下次启动生效）；workspace 参数（测试注入）优先。
@@ -864,10 +884,18 @@ class MainWindow(QtWidgets.QMainWindow):
 
 
     def _resolve_handler(self, adef):
-        """把 ActionDef.handler 解析为可调用对象（str = MainWindow 方法名）。"""
-        if callable(adef.handler):
-            return adef.handler
-        return getattr(self, adef.handler)
+        """把 ActionDef.handler 解析为可调用对象（str = MainWindow 方法名）。
+
+        返回值统一包一层**动作兜底**：动作抛未预期异常时记日志并弹窗提示
+        （用户需求：报错必须有提示），而不是让异常漏到 ``sys.excepthook``
+        只留下一条日志、界面毫无反应。
+        """
+        handler = adef.handler if callable(adef.handler) else getattr(self, adef.handler)
+        return self._guard_action(adef, handler)
+
+    def _guard_action(self, adef, handler):
+        """动作异常兜底（实现见 ``ui.error_report.guard_action``）。"""
+        return guard_action(handler, label=adef.label, key=adef.key, parent=self)
 
     def _apply_action_icon(self, action, adef) -> None:
         """按动作定义设置 qtawesome 图标（图标名/颜色均在 actions.py 一处定义）。"""

@@ -176,6 +176,10 @@ def install_exception_hooks() -> None:
 
     先写 loguru（含 traceback）再交给默认实现（stderr 打印 / 异常退出），
     进程内幂等：重复调用不重复包装。
+
+    另外调用 ``set_exception_notifier`` 注册的提示回调（UI 层用来弹窗，用户
+    需求：**意外报错必须有弹窗提示**，不能只写日志）。回调只在主线程（
+    ``sys.excepthook``）触发；后台线程的异常只记日志——Qt 控件不能跨线程碰。
     """
     global _exception_hooks_installed
     if _exception_hooks_installed:
@@ -185,6 +189,7 @@ def install_exception_hooks() -> None:
         logger.opt(exception=(exc_type, exc, tb)).critical(
             "未捕获异常（{}）", exc_type.__name__
         )
+        _notify_user(exc)
         return sys.__excepthook__(exc_type, exc, tb)
 
     def _thread_hook(args: threading.ExceptHookArgs) -> None:
@@ -200,6 +205,27 @@ def install_exception_hooks() -> None:
 
 
 _exception_hooks_installed = False
+_exception_notifier: Callable[[BaseException], None] | None = None
+
+
+def set_exception_notifier(notifier: Callable[[BaseException], None] | None) -> None:
+    """注册「未捕获异常」的提示回调（UI 层弹窗实现；core 层不认识 Qt）。
+
+    回调在 ``sys.excepthook`` 内、**记录日志之后**调用；其自身异常被吞掉并
+    记日志，绝不因为弹窗失败再抛一次。
+    """
+    global _exception_notifier
+    _exception_notifier = notifier
+
+
+def _notify_user(exc: BaseException) -> None:
+    notifier = _exception_notifier
+    if notifier is None:
+        return
+    try:
+        notifier(exc)
+    except Exception:
+        logger.exception("异常提示弹窗失败（已记日志）")
 
 
 def setup_logging() -> None:
