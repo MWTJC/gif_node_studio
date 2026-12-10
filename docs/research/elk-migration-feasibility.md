@@ -22,7 +22,7 @@
 
 ## 1. 现状（替换对象的行为契约）
 
-`core/compound_layout.py`（v2，现役）+ `core/compound_layout_v3.py`（原型，未接入）共同承担 8 条语义（模块 docstring 有完整列表），与本次诉求直接相关的有四条：
+`core/compound_layout.py`（v2，现役）+ `core/compound_layout_v3.py`（原型，未接入；已随 ADR-0152 退役删除）共同承担 8 条语义（模块 docstring 有完整列表），与本次诉求直接相关的有四条：
 
 | # | 语义 | 实现位置 | 换 ELK 后的对应物 |
 |---|---|---|---|

@@ -388,7 +388,9 @@ def layout_elk(
         port_offsets: ``{节点 id: {"inputs": [(port_name, y)], "outputs": [...]}}``，
             端口相对节点左上角的 y 偏移与实际定义序。**有端口的节点**才会拿到
             ``FIXED_POS``——这是「顶部基准」的唯一实现路径。
-        direction: ``RIGHT``（默认，水平）或 ``DOWN``（垂直，结果直接可用）。
+        direction: ``RIGHT``（默认，水平）。``DOWN`` 仅作 ELK 透传、**UI 不使用**：
+            本项目节点端口固定左右、竖直形态节点已废弃，DOWN 下连线效果费解
+            （ADR-0152 落地记录，用户 2026-12-10 裁定）。
         node_gap/layer_gap: 同层间距 / 层间距（像素）。
         seed: ``elk.randomSeed``，固定以保证确定性。
         timeout: 单次布局超时（秒）；worker 冷启动约 0.5–1.5 s。

@@ -63,6 +63,18 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen uv run python prototypes/async_smoke.py
 PYTHONPATH=src QT_QPA_PLATFORM=offscreen uv run python prototypes/async_app_smoke.py
 ```
 
+## 手动对照工具（不接 CI）
+
+- `scripts/layout_metrics.py`：智能布局 v2 / ELK 后端的同口径指标对照（尺寸、交叉、
+  重叠、方向违例、组框重叠、成员逃逸、终点输入列数、带次序命中），可 `--render <目录>`
+  追加手排 / v2 / ELK 三张离屏对照图。用途是调 `node_gap` / `layer_gap` 或后续
+  `wrapping` 时判断得失；**外观验收仍归目检**（ADR-0152），脚本不给通过/不通过。
+
+  ```bash
+  PYTHONPATH= uv run python scripts/layout_metrics.py
+  PYTHONPATH= uv run python scripts/layout_metrics.py --preset 超级键.json --render .tmp/lm
+  ```
+
 ## 注意事项
 
 - **跨机器复测先对齐版本**：`uv run pytest -q --collect-only | tail -1` 的项数即版本证据（本机

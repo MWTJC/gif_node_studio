@@ -66,7 +66,7 @@
 | 列内坐标 | 整列在最高列内垂直居中 | ``align=center``（默认，与 v2 同）/ ``top``（顶对齐）/ ``median``（实验性） | 缺陷 2 后半 |
 | 垂直方向 | 无 | ``vertical=True`` 转置 | 缺陷 3 |
 
-实现：``src/gif_node_studio/core/compound_layout_v3.py``，以子类复用 v2 的
+实现（**已随 ADR-0152 退役删除**，git 历史可回溯）：``src/gif_node_studio/core/compound_layout_v3.py``，以子类复用 v2 的
 分解/递归/组块缓存（``_CompoundLayout``），只覆写「层内排序 + 坐标分配」。
 v2 冻结不动（ADR-0151）。
 
