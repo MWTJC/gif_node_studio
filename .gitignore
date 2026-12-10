@@ -26,3 +26,8 @@ nuitka-crash-report.xml
 .idea/
 .tmp/
 
+# 本地研究/样例数据（36MB，CI 与发包都不需要；留在工作树）
+samples/
+NodeGraphQt_examples/
+ngq_touch.json
+
