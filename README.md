@@ -93,3 +93,12 @@ uv run pytest -q
 ```
 
 测试覆盖自检冒烟（`--test` 走与生产完全相同的初始化路径后自动退出）、预览 DPI 回归、启动画面探针等，详见 [docs/testing.md](docs/testing.md)。
+
+## 许可
+
+本项目以 **MIT** 发布（见 [LICENSE](LICENSE)）。
+
+依赖与随包分发的第三方组件各有其自身许可——Qt/PySide6 按 LGPL-3.0、`py-visactor-elk`
+含 EPL-2.0 部分、随包 CLI `gifsicle` 为 GPL-2.0、`gifski` 为 AGPL-3.0——它们的来源、
+许可与合规说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+

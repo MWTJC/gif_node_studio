@@ -8,3 +8,26 @@ tmpcache/
 logs/
 cache/
 runtime/
+
+# 构建与打包产物
+dist/
+build/
+*.build/
+*.dist/
+*.onefile-build/
+
+# 开发/运行生成物
+src/gif_node_studio/settings.ini
+src/gif_node_studio/img_resource_rc.py
+scripts/copy_task.log
+nuitka-crash-report.xml
+
+# IDE / 临时工作区
+.idea/
+.tmp/
+
+# 本地研究/样例数据（36MB，CI 与发包都不需要；留在工作树）
+samples/
+NodeGraphQt_examples/
+ngq_touch.json
+

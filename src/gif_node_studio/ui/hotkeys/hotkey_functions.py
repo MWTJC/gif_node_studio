@@ -165,14 +165,60 @@ def layout_graph_up(graph):
     graph.auto_layout_nodes(nodes=nodes, down_stream=False)
 
 
-def layout_graph_smart(graph):
-    """智能布局：复合分级（终点锚定，嵌套背景板感知）。
+def _collect_layout_ports(node) -> dict[str, list[tuple[str, float]]]:
+    """采集一个节点的端口几何（ELK 的 ``FIXED_POS`` 需要真实坐标）。
 
-    算法：``core.compound_layout.layout_compound``（见 docs/research/
-    compound-layout-feasibility.md）——以语义终点（EXPORT 类节点，如
-    ico合成）为锚反向分层，终点的全部直连输入同列扇入、列内按输入端口
-    定义序排；背景板 = 输出端口并集节点（组内无终点时以组外出边成员为
-    伪锚）；方向性与无遮挡由构造保证。
+    返回 ``{"inputs": [(端口名, y 相对节点顶部)], "outputs": [...]}``——端口定义序
+    即列表顺序。NodeGraphQt 的端口位置一律相对节点 view 顶部计算，故「同列节点
+    端口 y 相等」等价于「节点顶对齐」；这是决策 #152 里「顶部基准」的来源。
+
+    端口 view 未就绪（离屏/尚未构建图形）时返回空表，该节点退化为按节点连边
+    （ELK 自己按中心对齐），不影响布局成功。
+    """
+    try:
+        base = node.view.scenePos()
+    except Exception:
+        return {}
+
+    def side(ports) -> list[tuple[str, float]]:
+        out: list[tuple[str, float]] = []
+        for port in ports:
+            try:
+                rel = port.view.scenePos() - base
+                out.append((port.name(), float(rel.y())))
+            except Exception:
+                continue
+        return out
+
+    try:
+        inputs = side(node.input_ports())
+        outputs = side(node.output_ports())
+    except Exception:
+        return {}
+    if not inputs and not outputs:
+        return {}
+    return {"inputs": inputs, "outputs": outputs}
+
+
+def _layout_graph_smart_elk(kwargs: dict) -> tuple[dict, dict]:
+    """用 ELK 后端跑一次布局（决策 #152）；失败由调用方回退 v2。"""
+    from gif_node_studio.core.elk_layout import layout_elk
+
+    return layout_elk(**kwargs)
+
+
+def layout_graph_smart(graph):
+    """智能布局：ELK 分层（决策 #152），v2 复合分级保留为回退后端。
+
+    后端由环境变量 ``GIF_NS_LAYOUT`` 选择（``elk`` 默认 / ``v2``）：
+
+    - ``elk``：``core.elk_layout.layout_elk``——ELK layered 单次全层级布局
+      （``INCLUDE_CHILDREN``）；端口以真实坐标喂 ``FIXED_POS``，链式节点的端口
+      对齐由端口约束保证（实测 Δy 0px）；children 按存档 y 序排序给 model order
+      提供依据。跨组同层由全局分层构造对齐（v2/v3 的分块递归做不到）。
+      语义放弃项（同列率、带次序保真）见决策 #152，不在此补偿。
+    - ``v2``：``core.compound_layout.layout_compound``——终点锚定反向分层，终点
+      直连输入同列扇入、列内按端口定义序；作为 A/B 对照与 ELK 失败时的回退。
 
     作用域（#108 规则 + 背景框闭合）：
     - 选中 ≥2 项 → 布局选中集，并自动扩展为「含选中节点的背景框及其
@@ -187,6 +233,8 @@ def layout_graph_smart(graph):
 
     垂直布局方向待后续迭代（当前始终水平排布）。
     """
+    import os
+
     from NodeGraphQt import BackdropNode
 
     from gif_node_studio.core.compound_layout import GroupBox, layout_compound
@@ -254,7 +302,10 @@ def layout_graph_smart(graph):
     anchors = {n.id for n in layout_nodes if n.type_.rsplit(".", 1)[-1] in anchor_suffix}
 
     # 终点输入端口序：锚实例 input_ports() 即定义顺序（无需实例化新对象）。
+    # port_order 给 v2（只要 id 序）；port_pairs 给 ELK（要端口名才能接到
+    # 具体端口 → FIXED_POS 才生效）。
     port_order: dict[str, list[str]] = {}
+    port_pairs: dict[str, list[tuple[str, str]]] = {}
     for a in anchors:
         node = node_by_id[a]
         by_port: dict[str, str] = {}
@@ -263,13 +314,43 @@ def layout_graph_smart(graph):
                 src = conn.node()
                 if src.id in node_by_id:
                     by_port.setdefault(port.name(), src.id)
-        port_order[a] = [by_port[p.name()] for p in node.input_ports() if p.name() in by_port]
+        pairs = [(by_port[p.name()], p.name()) for p in node.input_ports() if p.name() in by_port]
+        port_pairs[a] = pairs
+        port_order[a] = [src for src, _name in pairs]
 
-    pos, rects = layout_compound(
-        nodes_in, edges, groups_in, saved,
-        anchors=anchors,
-        sink_input_order=port_order,
-    )
+    backend = (os.environ.get("GIF_NS_LAYOUT") or "elk").strip().lower()
+    pos: dict | None = None
+    rects: dict | None = None
+    if backend != "v2":
+        from loguru import logger
+
+        port_offsets: dict[str, dict[str, list[tuple[str, float]]]] = {}
+        for n in layout_nodes:
+            geom = _collect_layout_ports(n)
+            if geom:
+                port_offsets[n.id] = geom
+        try:
+            pos, rects = _layout_graph_smart_elk({
+                "nodes": nodes_in,
+                "edges": edges,
+                "groups": groups_in,
+                "saved_positions": saved,
+                "anchors": anchors,
+                "sink_input_order": port_order,
+                "sink_input_ports": port_pairs,
+                "port_offsets": port_offsets,
+            })
+        except Exception as exc:
+            # R4（研究稿 §7）：worker 崩溃或选项误用不应让布局整体失效。
+            logger.warning("ELK 布局失败，回退 v2：{}", exc)
+            pos = rects = None
+
+    if pos is None or rects is None:
+        pos, rects = layout_compound(
+            nodes_in, edges, groups_in, saved,
+            anchors=anchors,
+            sink_input_order=port_order,
+        )
 
     graph.begin_undo("智能布局")
     try:

@@ -161,7 +161,7 @@
 | **N7** | `deblock_deband` / 不建节点（记录决策即可） | — | FFmpeg `deblock`/`deband`/`gradfun`/`atadenoise` | — | **实测对本场景无效**（源无块效应/无带；时域降噪无力），建了也不会用 | — |
 
 不建，但值得改文案的两处（非新节点）：
-- `gif_optimize`（GIF 优化）：帮助文本补一句「平色/录屏素材建议无仿色或 ordered」（与[决策 #96/#97](decisions/91-100.md#d96)一致）；
+- `gif_optimize`（GIF 优化）：帮助文本补一句「平色/录屏素材建议无仿色或 ordered」（与[决策 #96/#97](../decisions/91-100.md#d96)一致）；
 - `color_quantize`（颜色量化）：仿色默认值考虑从 FS 改为无仿色，或按素材类型提示（B 档实测数字可直接写进帮助文本）。
 
 ## 8. 建议落地顺序

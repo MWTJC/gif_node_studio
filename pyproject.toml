@@ -5,6 +5,8 @@ description = "PySide6/NodeGraphQt node-based anime GIF editor"
 authors = [
     { name = "mwtjc", email = "mwtjc@outlook.com" }
 ]
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "av>=18.0.0",
@@ -15,6 +17,7 @@ dependencies = [
     "numpy>=2.4.6",
     "pillow>=12.3.0",
     "platformdirs>=4.11.0",
+    "py-visactor-elk==0.1.4",
     "pyside6>=6.11.1",
     "qtawesome>=1.4.2",
     "wand>=0.7.2",

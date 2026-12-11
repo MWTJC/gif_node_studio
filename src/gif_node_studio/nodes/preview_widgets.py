@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import time
+
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core.color_tokens import DARK
@@ -45,6 +47,25 @@ def planned_steps(
     return steps, accumulated
 
 
+def next_delay_ms(due_ms: float, now_ms: float, delay_ms: float) -> tuple[float, int]:
+    """固定时间轴上的下一次唤醒：返回 ``(新到期时刻, 本次等待毫秒)``。
+
+    为什么不用「每拍 ``start(帧延迟)``」：那样等待时间从**回调结束时刻**重新起算，
+    每拍丢掉一次回调开销；而 Windows 默认定时器粒度 15.625ms 会把「16ms 等待」
+    落到下一个网格点上。两者叠加会让 16ms 素材实跑成 31.25ms（约 33 拍/秒）——
+    CI 上 ``test_apng_player_without_limit_plays_native_rate`` 实测 33 vs 基准 61
+    就是这个机制（本机被其它程序抬高了计时器分辨率才没暴露）。
+
+    改为**累计到期时刻**：到期时刻只按帧延迟前进，迟到就立即补拍（等待 0），
+    于是速率不再被粒度或回调开销砍半；落后超过一整帧（卡顿/断点）时重同步，
+    避免长尾追帧空转。
+    """
+    nxt = due_ms + delay_ms
+    if nxt <= now_ms - delay_ms:
+        nxt = now_ms + delay_ms
+    return nxt, max(0, int(round(nxt - now_ms)))
+
+
 class GifPreviewPlayer(QtCore.QObject):
     """Wand 解码的 GIF 逐帧播放器（透明区域与序列预览一致）。
 
@@ -75,6 +96,9 @@ class GifPreviewPlayer(QtCore.QObject):
         # 拍长 = 1000/fps，按原生帧延迟累积丢帧（时长不变）。
         self._fps_limit: int | None = None
         self._accum_ms = 0.0
+        # 原生路径的**累计到期时刻**（ms，time.monotonic 基准；None = 重新起算）。
+        # 见 next_delay_ms：每拍只按帧延迟前进，不把回调开销再叠加进去。
+        self._due_ms: float | None = None
 
     def set_fps_limit(self, fps: int | None) -> None:
         """设置出帧上限（fps；None = 不限），播放中立即生效（切驱动源，不重建）。"""
@@ -83,6 +107,7 @@ class GifPreviewPlayer(QtCore.QObject):
             return
         self._fps_limit = fps
         self._accum_ms = 0.0
+        self._due_ms = None
         if not self._playing:
             return
         if fps:
@@ -112,6 +137,7 @@ class GifPreviewPlayer(QtCore.QObject):
         self._index = 0
         self._repeats = 0
         self._accum_ms = 0.0
+        self._due_ms = None
         self._on_frame = on_frame
         self._show(0)
         self._playing = True
@@ -136,6 +162,7 @@ class GifPreviewPlayer(QtCore.QObject):
             self._playing = False
             render_clock().unregister(self)
             self._timer.stop()
+            self._due_ms = None
 
     def _delay_ms(self) -> int:
         if not self._durations:
@@ -143,8 +170,18 @@ class GifPreviewPlayer(QtCore.QObject):
         return max(10, self._durations[min(self._index, len(self._durations) - 1)])
 
     def _schedule_native(self) -> None:
-        self._timer.setTimerType(QtCore.Qt.TimerType.CoarseTimer)
-        self._timer.start(self._delay_ms())
+        # 原生延迟出帧必须 Precise（决策 #148）；等待按**累计到期时刻**算，迟到立即
+        # 补拍——见 next_delay_ms。每拍 start(帧延迟) 会把回调开销与 15.625ms 系统
+        # 网格叠加成两倍帧长（CI 实测 16ms 素材只有 33 拍/秒）。
+        self._timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
+        delay = float(self._delay_ms())
+        now = time.monotonic() * 1000.0
+        if self._due_ms is None:
+            self._due_ms = now + delay
+            wait = int(round(delay))
+        else:
+            self._due_ms, wait = next_delay_ms(self._due_ms, now, delay)
+        self._timer.start(max(0, wait))
 
     def _next(self) -> None:
         """原生路径：按帧延迟逐帧推进（不定时重排程）。"""
@@ -190,11 +227,13 @@ class GifPreviewPlayer(QtCore.QObject):
         self._playing = False
         render_clock().unregister(self)
         self._timer.stop()
+        self._due_ms = None
 
     def resume(self) -> None:
         """恢复播放：重新按上限/原生延迟驱动。"""
         if self._wand is not None:
             self._accum_ms = 0.0
+            self._due_ms = None
             self._playing = True
             self._start_driving()
 
@@ -202,6 +241,7 @@ class GifPreviewPlayer(QtCore.QObject):
         self._playing = False
         render_clock().unregister(self)
         self._timer.stop()
+        self._due_ms = None
         if self._wand is not None:
             try:
                 self._wand.close()
@@ -246,6 +286,9 @@ class ApngPreviewPlayer(QtCore.QObject):
         # 帧钟驱动、丢帧保时长；未设上限时自身定时器按原生延迟出帧。
         self._fps_limit: int | None = None
         self._accum_ms = 0.0
+        # 原生路径的**累计到期时刻**（ms，time.monotonic 基准；None = 重新起算）。
+        # 见 next_delay_ms：每拍只按帧延迟前进，不把回调开销再叠加进去。
+        self._due_ms: float | None = None
 
     def set_fps_limit(self, fps: int | None) -> None:
         """设置出帧上限（fps；None = 不限），播放中立即生效（切驱动源，不重建）。"""
@@ -254,6 +297,7 @@ class ApngPreviewPlayer(QtCore.QObject):
             return
         self._fps_limit = fps
         self._accum_ms = 0.0
+        self._due_ms = None
         if not self._playing:
             return
         if fps:
@@ -295,6 +339,7 @@ class ApngPreviewPlayer(QtCore.QObject):
         self._index = 0
         self._repeats = 0
         self._accum_ms = 0.0
+        self._due_ms = None
         self._on_frame = on_frame
         self._show(0)
         self._playing = True
@@ -323,8 +368,18 @@ class ApngPreviewPlayer(QtCore.QObject):
         return max(10, value) if value else 100
 
     def _schedule_native(self) -> None:
-        self._timer.setTimerType(QtCore.Qt.TimerType.CoarseTimer)
-        self._timer.start(self._delay_ms())
+        # 原生延迟出帧必须 Precise（决策 #148）；等待按**累计到期时刻**算，迟到立即
+        # 补拍——见 next_delay_ms。每拍 start(帧延迟) 会把回调开销与 15.625ms 系统
+        # 网格叠加成两倍帧长（CI 实测 16ms 素材只有 33 拍/秒）。
+        self._timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
+        delay = float(self._delay_ms())
+        now = time.monotonic() * 1000.0
+        if self._due_ms is None:
+            self._due_ms = now + delay
+            wait = int(round(delay))
+        else:
+            self._due_ms, wait = next_delay_ms(self._due_ms, now, delay)
+        self._timer.start(max(0, wait))
 
     def _next(self) -> None:
         """原生路径：按帧延迟逐帧推进。"""
@@ -367,11 +422,13 @@ class ApngPreviewPlayer(QtCore.QObject):
         self._playing = False
         render_clock().unregister(self)
         self._timer.stop()
+        self._due_ms = None
 
     def resume(self) -> None:
         """恢复播放：重新按上限/原生延迟驱动。"""
         if self._frames:
             self._accum_ms = 0.0
+            self._due_ms = None
             self._playing = True
             self._start_driving()
 
@@ -379,6 +436,7 @@ class ApngPreviewPlayer(QtCore.QObject):
         self._playing = False
         render_clock().unregister(self)
         self._timer.stop()
+        self._due_ms = None
         self._frames = []
         self._durations = []
         self._on_frame = None

@@ -21,7 +21,7 @@
 7. **GIF 后端**：仅使用 Wand（不再需要 `magick.exe` CLI）。若部署环境连 ImageMagick 动态库都没有，GIF 解包/导出会报错（视频链路不受影响）；发行时需随程序携带 ImageMagick 运行时（[发行打包](packaging.md)）。
 8. **进度粒度**：移除 `MagickSetImageProgressMonitor` 后（[关键决策 #12](decisions/11-20.md#d12)），GIF 的
    coalesce/量化/优化等长操作期间进度条为不确定态（逐帧/逐阶段仍有显式进度）。
-9. **测试现状**：共 219 项（offscreen，`QT_QPA_PLATFORM=offscreen`），覆盖目录/构造/预设
+9. **测试现状**：共 291 项（offscreen，`QT_QPA_PLATFORM=offscreen`），每条用例绑定决策（见[关键决策 #150](decisions/141-150.md#d150)），覆盖目录/构造/预设
    往返/预览/合成语义/颜色深度/序列处理/设置/导出并行/通道合并/右键菜单/空闲暂停等；
    详细清单与注意点见
    [验证方式](testing.md)。
@@ -75,3 +75,17 @@
     ⚠️ **Pillow WebP 动画有损路径丢失 alpha**（透明区域写为不透明黑；单帧有损/动画
     无损均正常，Pillow #8101 同类缺陷）——序列含透明时后端自动强制无损编码，
     节点元数据如实报告。APNG 为无损格式无此问题。
+
+17. **智能布局 = ELK 分层（2026-12 起，见[关键决策 #152](decisions/151-160.md#d152)）**：
+    `Ctrl+Shift+L` 走 `core/elk_layout.py`（`py-visactor-elk`，ELK layered +
+    `INCLUDE_CHILDREN` 单次全层级；`GIF_NS_LAYOUT=v2` 回退到冻结的 v2）。已知边界：
+    ① ELK 的分层**不接受外部输入**（`layerId` 只读、`layerConstraint` 只能钉首尾），
+    「终点直连输入同列」只对星形图天然成立，既有其它下游、又有终点消费的节点会被分层
+    推到更早的层；② 层内次序 = 交叉最小化 + model order（存档 y 序只作依据），不保证复现
+    手排次序——用户 2026-12 已裁定**手排不再作为参照**（无背景框场景 ELK 明显更好）；
+    ③ 端口坐标取自真实 view，节点图形未构建（折叠/离屏）时退化为节点级连边，
+    ④ 只水平排布，**垂直方向不做**：节点端口固定左右、竖直形态节点已废弃，
+    `elk.direction=DOWN` 下连线效果费解（用户 2026-12-10 裁定）；
+    ⑤ 组框尺寸由**存档内边距**派生，布局期间阻塞主线程 0.5–1.5s；
+    ⑥ Nuitka 打包下 spawn worker 未验证（发版前独立事项）。
+

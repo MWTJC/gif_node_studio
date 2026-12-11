@@ -589,6 +589,20 @@ class _CompoundLayout:
 
     def _layout_group(self, gid: str) -> None:
         g = self.tree[gid]
+        if not g["exclusive"] and not g["nested"]:
+            # 空背景框（无成员、无嵌套框）：没有内容可排。按用户语义，它等同于
+            # 一个**未连接的节点**——保留存档尺寸作为块尺寸，交给父级当普通
+            # item 参与布局（此前会在下面 _saved_member_bbox 里对空集合求 min
+            # 抛 ValueError，导致整次布局失败）。
+            gr = _group_rect(self.groups[gid])
+            self.blocks[gid] = {
+                "members": [],
+                "item_pos": {},
+                "pos": {},
+                "w": max(gr[2] - gr[0], 120.0),
+                "h": max(gr[3] - gr[1], 80.0),
+            }
+            return
         item_pos = self._layout_level(g, self.edges, max_aspect=self.max_aspect_ratio)
 
         # 展开：成员局部坐标 = item 位置 + 组内相对位置；记录嵌套子框的
@@ -640,12 +654,14 @@ class _CompoundLayout:
             self.final[m] = (mx, my)
 
     def _saved_member_bbox(self, gid: str, members: list[str]) -> tuple[float, float, float, float]:
-        """存档几何下的成员包围盒（内边距派生用）。"""
+        """存档几何下的成员包围盒（内边距派生用）；无成员时退回组框自身。"""
         pts = []
         for m in members:
             x, y = self.saved_positions[m]
             w, h = self.by_id[m].width, self.by_id[m].height
             pts.append((x, y, x + w, y + h))
+        if not pts:
+            return _group_rect(self.groups[gid])
         return (
             min(p[0] for p in pts),
             min(p[1] for p in pts),

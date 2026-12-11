@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.12'",
@@ -20,6 +20,7 @@ dependencies = [
     { name = "numpy", version = "2.5.2", source = { registry = "https://mirrors.cloud.tencent.com/pypi/simple/" }, marker = "python_full_version >= '3.12'" },
     { name = "pillow" },
     { name = "platformdirs" },
+    { name = "py-visactor-elk" },
     { name = "pyside6" },
     { name = "qtawesome" },
     { name = "wand" },
@@ -41,6 +42,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.4.6" },
     { name = "pillow", specifier = ">=12.3.0" },
     { name = "platformdirs", specifier = ">=4.11.0" },
+    { name = "py-visactor-elk", specifier = "==0.1.4" },
     { name = "pyside6", specifier = ">=6.11.1" },
     { name = "qtawesome", specifier = ">=1.4.2" },
     { name = "wand", specifier = ">=0.7.2" },
@@ -413,6 +415,15 @@ source = { registry = "https://mirrors.cloud.tencent.com/pypi/simple/" }
 sdist = { url = "https://mirrors.cloud.tencent.com/pypi/packages/f9/e2/3e91f31a7d2b083fe6ef3fa267035b518369d9511ffab804f839851d2779/pluggy-1.6.0.tar.gz", hash = "sha256:7dcc130b76258d33b90f61b658791dede3486c3e6bfb003ee5c9bfb396dd22f3" }
 wheels = [
     { url = "https://mirrors.cloud.tencent.com/pypi/packages/54/20/4d324d65cc6d9205fabedc306948156824eb9f0ee1633355a8f7ec5c66bf/pluggy-1.6.0-py3-none-any.whl", hash = "sha256:e920276dd6813095e9377c0bc5566d94c932c33b27a3e3945d8389c374dd4746" },
+]
+
+[[package]]
+name = "py-visactor-elk"
+version = "0.1.4"
+source = { registry = "https://mirrors.cloud.tencent.com/pypi/simple/" }
+sdist = { url = "https://mirrors.cloud.tencent.com/pypi/packages/b0/be/2c55adfd1228fc7ff9feb7e43cafea6e02567aef85fb4a5a0f77b96a3759/py_visactor_elk-0.1.4.tar.gz", hash = "sha256:3ce288dc597101dab106c9239bfb1edf95552e13fe0fca7bcdaec854226e7bcd" }
+wheels = [
+    { url = "https://mirrors.cloud.tencent.com/pypi/packages/72/a6/74620ba22836a513071c4d955f61c015b36680fa7c06ea40a0694c3ad943/py_visactor_elk-0.1.4-py3-none-any.whl", hash = "sha256:491961330321b6b1a890910a4e584ab574c1dc5bb7e950936a917946c8549c49" },
 ]
 
 [[package]]
