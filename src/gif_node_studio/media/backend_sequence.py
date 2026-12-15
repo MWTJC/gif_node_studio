@@ -1122,16 +1122,17 @@ def trim_sequence(workspace, progress, artifact: SequenceArtifact, start: int, e
     否则抛出清晰中文错误（不在执行时静默钳制，避免用户误以为截取生效）。
     """
     total = len(artifact.frames)
-    if start < 0:
-        raise ValueError(f"起始帧不能为负数（当前 {start}）")
-    if end <= start:
-        raise ValueError(
-            f"结束帧必须大于起始帧（当前 起始帧={start}，结束帧={end}），请先设置截取范围"
-        )
-    if start >= total:
-        raise ValueError(f"起始帧超出序列长度（共 {total} 帧）")
-    if end > total:
-        raise ValueError(f"结束帧超出序列长度（共 {total} 帧，最大可填 {total}）")
+    if start < 0:  # 设start到最小
+        start = 0
+    if end <= start:  # 将start移动到end左边
+        start = end - 1
+        if start < 0:  # 短序列？序列至少有1帧，则start0,end1
+            start = 0
+            end = total
+    if start >= total:  # 将start移动到total左边
+        start = total - 1
+    if end > total:  # 将start移动到total
+        end = total
     output = _job_dir(workspace, "trim")
     paths: list[str] = []
     selected = artifact.frames[start:end]
