@@ -365,8 +365,8 @@ class GifExportGifskiNode(SequenceNode):
                     IntParam("quality", "总体质量", default=100, minimum=1, maximum=100),
                     IntParam("motion_quality", "运动质量", default=100, minimum=1, maximum=100),
                     IntParam("lossy_quality", "有损质量", default=100, minimum=1, maximum=100),
-                    IntParam("out_width", "宽度限制(px, 0=不限制)", default=800, minimum=0, maximum=10000, widget="spin"),
-                    IntParam("out_height", "高度限制(px, 0=不限制)", default=600, minimum=0, maximum=10000, widget="spin"),
+                    IntParam("out_width", "指定宽度(px, 0=跟随输入)", default=0, minimum=0, maximum=10000, widget="spin"),
+                    IntParam("out_height", "指定高度(px, 0=跟随输入)", default=0, minimum=0, maximum=10000, widget="spin"),
                     ChoiceParam("fast_mode", "速度档", options=GIFSKI_FAST_MODE),
                     IntParam("repeat", "循环次数(-1/0/N)", default=0, minimum=-1, maximum=10000, widget="spin"),
                     BoolParam("bounce", "往复", default=False),
@@ -385,7 +385,7 @@ class GifExportGifskiNode(SequenceNode):
                 "用 gifski 合成 GIF（每帧独立调色板，单帧画质高，适合照片/渐变素材）：\n"
                 "帧速：动画播放帧率\n"
                 "总体质量/运动质量/有损质量：质量三轴（低值分别更粗糙/更多拖影/更多损失）\n"
-                "宽度限制/高度限制：输出最大宽高（0 = 不限制）\n"
+                "指定宽度/高度：输出物宽高（0 = 不指定）\n"
                 "速度档：编码速度档位\n"
                 "循环次数：-1 = 不循环，0 = 无限，正数 = 重复 N 次\n"
                 "往复：正放后接倒放\n"
