@@ -66,6 +66,10 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen uv run python prototypes/async_app_smok
 
 ## 手动对照工具（不接 CI）
 
+- `scripts/check_markdown_links.py`：文档链接 / 锚点 / 图片路径手动检查（扫描 `README.md`、
+  `AGENTS.md` 与 `docs/**/*.md`，不接 CI、不设闸门；有错误退出码 1）。用法：
+  `uv run python scripts/check_markdown_links.py`。ADR-0158。
+
 - `scripts/layout_metrics.py`：智能布局 v2 / ELK 后端的同口径指标对照（尺寸、交叉、
   重叠、方向违例、组框重叠、成员逃逸、终点输入列数、带次序命中），可 `--render <目录>`
   追加手排 / v2 / ELK 三张离屏对照图。用途是调 `node_gap` / `layer_gap` 或后续

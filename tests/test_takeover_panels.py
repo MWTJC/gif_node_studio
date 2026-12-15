@@ -252,13 +252,13 @@ def test_trim_feed_sequence_frames(trim, tmp_path):
 
 @pytest.mark.decision("115")
 def test_trim_range_clamping(trim, tmp_path):
-    """set_range 越界按帧数钳制（喂帧后）；无帧时保留原值（执行时后端校验）。"""
+    """set_range 越界按帧数钳制（喂帧后）；无帧时保留原值（执行时后端钳制，ADR-0156）。"""
     pytest.importorskip("PIL")
     from PIL import Image
 
     panel = trim.panel
     widget = panel._takeover_widgets["trim_range"]
-    # 无帧：原始值保留（不静默改写，越界由 backend.trim_sequence 报清晰错误）
+    # 无帧：原始值保留（不静默改写，执行时由 backend.trim_sequence 同规则钳制，ADR-0156）
     widget.set_range(-5, 1000000)
     assert widget.range() == (0, 1000000)
     # 喂帧后：钳制到合法区间且 start < end 恒成立

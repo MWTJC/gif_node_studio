@@ -91,7 +91,7 @@
 - [ ] 机制页 Mermaid 图：`architecture.md` 分层依赖、`execution-pipeline.md` 运行/脏传播、
       `data-model.md` 清单→序列→导出流转、`preview.md` 预览来源决策图
 - [ ] `node-list.md` 按 9 个分类拆表 + 高频节点参数对照图
-- [ ] 手动链接/锚点/图片路径检查脚本（不进 CI，不设闸门）
+- [x] 手动链接/锚点/图片路径检查脚本（不进 CI，不设闸门）：`scripts/check_markdown_links.py`（ADR-0158）
 
 ---
 

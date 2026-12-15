@@ -3,6 +3,9 @@ __pycache__/
 .pytest_cache/
 *.pyc
 *.gif
+# 文档/README 演示素材 GIF 需入库（*.gif 只用于忽略本地导出物）
+!imgs/**/*.gif
+!docs/**/*.gif
 *.mp4
 tmpcache/
 logs/

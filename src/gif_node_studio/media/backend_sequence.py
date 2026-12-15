@@ -1118,21 +1118,22 @@ def static_hold_sequence(workspace, progress, artifact: SequenceArtifact, *, thr
 def trim_sequence(workspace, progress, artifact: SequenceArtifact, start: int, end: int):
     """序列截取（序列 → 序列）：保留 [start, end) 区间内的帧（半开区间）。
 
-    数值防呆：起始帧/结束帧必须为合法区间，且不得超出序列长度，
-    否则抛出清晰中文错误（不在执行时静默钳制，避免用户误以为截取生效）。
+    数值防呆以钳制为主（与 ``TrimStripWidget.set_range`` 同规则，保证所见即所得）：
+    ``start`` 钳到 ``[0, N-1]``，``end`` 钳到 ``[start+1, N]``，区间恒非空；
+    仅空序列与非整数参数抛清晰中文错误（ADR-0156）。
     """
     total = len(artifact.frames)
-    if start < 0:  # 设start到最小
-        start = 0
-    if end <= start:  # 将start移动到end左边
-        start = end - 1
-        if start < 0:  # 短序列？序列至少有1帧，则start0,end1
-            start = 0
-            end = total
-    if start >= total:  # 将start移动到total左边
-        start = total - 1
-    if end > total:  # 将start移动到total
-        end = total
+    if total == 0:
+        raise ValueError("输入序列为空，无法截取")
+    try:
+        start = int(start)
+        end = int(end)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"序列截取：起始帧/结束帧必须为整数（当前 start={start!r}，end={end!r}）"
+        ) from exc
+    start = max(0, min(total - 1, start))
+    end = max(start + 1, min(total, end))
     output = _job_dir(workspace, "trim")
     paths: list[str] = []
     selected = artifact.frames[start:end]

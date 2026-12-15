@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="build_src/ico/logo.gif" alt="apk-shell-ext" width="128">
+  <img src="build_src/ico/logo.gif" alt="GIF Node Studio" width="128">
 </p>
 
 <h1 align="center">GIF Node Studio</h1>
@@ -34,7 +34,7 @@
 ### 录屏优化
 
 ![](./imgs/录屏1.gif)
-> 849*522 1.95MB 34s@99.5fps
+> 849*522 1.95MB 34s@9.5fps
 
 ## 节点易用性
 

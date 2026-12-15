@@ -2271,23 +2271,27 @@ class MainWindow(QtWidgets.QMainWindow):
 
 
     def clear_session_prompt(self, *_args):
-        """清空当前方案：确认后移除全部节点并清理面板/缓存。
+        """新建方案：确认后移除画布上的全部节点，并解绑会话路径、清理面板/缓存/自动保存。
 
+        「清空方案」更名「新建方案」（ADR-0157）：操作会清空 ``_session_path``
+        与自动保存副本（下次保存走另存为），对外语义是新建一份空白方案。
         破坏性操作按方案 clean/dirty 状态机确认（ADR-0085）：
-        脏 → 保存/放弃/取消；干净但有内容 → 普通确认；画布已空 → 直接清空
+        脏 → 保存/放弃/取消；干净但有内容 → 普通确认；画布已空 → 直接返回
         （无内容可丢，不弹窗）。
         """
         if self.worker.busy:
-            self.statusBar().showMessage("节点运行中，暂不能清空方案")
+            self.statusBar().showMessage("节点运行中，暂不能新建方案")
             return
         if not self.graph.all_nodes():
             self.statusBar().showMessage("画布已为空")
             return
         if self._session_dirty:
-            if not self._confirm_unsaved_changes("清空"):
+            if not self._confirm_unsaved_changes("新建方案"):
                 return
         else:
-            ret = QtWidgets.QMessageBox.question(self, "新建方案", "确定清空当前画布上的全部节点吗？")
+            ret = QtWidgets.QMessageBox.question(
+                self, "新建方案", "将新建空白方案，当前画布上的全部节点会被移除，确定继续吗？"
+            )
             if ret != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
         nodes = [node for node in self.graph.all_nodes() if isinstance(node, StudioNode)]
@@ -2304,7 +2308,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # clear_session 清空归零，不置 None 会误判干净，ADR-0085）。
         self._session_path = None
         self._clean_undo_pos = None
-        self.statusBar().showMessage("方案已清空")
+        self.statusBar().showMessage("已新建方案")
         # 新建/清空 = 用户主动放弃画布内容：旧自动保存副本一并清理。
         self._remove_autosave()
         logger.info("新建方案（移除 {} 个节点）", len(nodes))
@@ -2633,7 +2637,7 @@ class MainWindow(QtWidgets.QMainWindow):
     # --- 方案保存/读取：通常保存（有路径静默覆盖）+ 另存为 ---
 
     def _confirm_unsaved_changes(self, action_text: str) -> bool:
-        """脏方案被破坏性操作打断（打开新方案/清空/关闭）时的保存确认。
+        """脏方案被破坏性操作打断（打开新方案/新建方案/关闭）时的保存确认。
 
         按钮：保存（默认）/ 放弃 / 取消。
 

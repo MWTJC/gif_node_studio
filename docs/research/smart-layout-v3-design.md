@@ -97,9 +97,9 @@ v2 冻结不动（ADR-0151）。
 
 手排基准 / v2 / v3 三张同比例图：
 
-- ![手排基准](../imgs/layout-v3/hand.png)
-- ![v2](../imgs/layout-v3/v2.png)
-- ![v3](../imgs/layout-v3/v3-center.png)
+- ![手排基准](imgs/layout-v3/hand.png)
+- ![v2](imgs/layout-v3/v2.png)
+- ![v3](imgs/layout-v3/v3-center.png)
 
 宏观对照：v3 复现了手排的 **2 行 × 3 列**组网格（左：透明源/输入源；中：
 透明图样源（含 3 个嵌套框）/像素化；右：gif/ico），ico 组的 7 输入单列扇入

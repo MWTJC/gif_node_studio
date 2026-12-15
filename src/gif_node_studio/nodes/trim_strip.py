@@ -41,7 +41,7 @@ class TrimStripWidget(QtWidgets.QWidget):
 
     - ``start``/``end`` 为 0 基切片下标：输出 = frames[start:end]，
       合法范围 0 <= start < end <= N（允许从头/到尾截取，与
-      ``backend.trim_sequence`` 的数值防呆一致）；显示层按 1 基表述
+      ``backend.trim_sequence`` 的钳制规则一致，ADR-0156）；显示层按 1 基表述
       （第 start+1..end 帧）；
     - ``set_frames`` 喂入帧路径列表（可为空 = 无预览）；缩略图懒加载且
       上限 ``MAX_THUMBS``（更长序列跨帧采样显示，条上仍按全部帧边界刻度）；
