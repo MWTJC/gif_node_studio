@@ -7,6 +7,7 @@ from __future__ import annotations
 from ..core.domain import SequenceArtifact
 from PIL import Image
 from PIL import ImageEnhance
+from PIL import ImageFilter
 from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
@@ -66,7 +67,30 @@ def binarize_sequence(workspace, progress, artifact: SequenceArtifact, threshold
     paths = _parallel_pil_export(progress, total, output, "二值化", process)
     return SequenceArtifact(paths, artifact.width, artifact.height, artifact.has_alpha, str(output))
 
-def color_key_sequence(workspace, progress, artifact: SequenceArtifact, key_color: tuple[int, int, int], edge_strength: float):
+_MAX_EDGE_ERODE = 64
+
+
+def _edge_erode_value(edge_erode, operation: str) -> int:
+    """校验并归一化「边缘腐蚀 px」参数（0–64 整数，0 = 不腐蚀）。"""
+    value = int(edge_erode)
+    if not 0 <= value <= _MAX_EDGE_ERODE:
+        raise ValueError(
+            f"{operation}：边缘腐蚀像素必须在 0–{_MAX_EDGE_ERODE} 之间（当前 {value}）"
+        )
+    return value
+
+
+def _erode_alpha(alpha: np.ndarray, radius: int) -> np.ndarray:
+    """Alpha 掩码灰度腐蚀：方形结构元（边长 2·radius+1）取邻域最小值，边缘钳制。
+
+    产物为收缩后的 Alpha（只减不增）；radius 像素按切比雪夫距离向内收缩。
+    """
+    mask = Image.fromarray(np.ascontiguousarray(alpha), "L")
+    eroded = mask.filter(ImageFilter.MinFilter(2 * radius + 1))
+    return np.asarray(eroded)
+
+
+def color_key_sequence(workspace, progress, artifact: SequenceArtifact, key_color: tuple[int, int, int], edge_strength: float, edge_erode: int = 0):
     """超级键（颜色键抠像，序列 → 序列）：按用户选取的背景色把相近像素变为透明。
 
     - ``key_color``：RGB 三元组（如 (0, 255, 0) 绿幕）；
@@ -75,7 +99,12 @@ def color_key_sequence(workspace, progress, artifact: SequenceArtifact, key_colo
         其余完全保留（PR 颜色键式硬切）；
       * 100% = 大范围柔和过渡——过渡带宽度 0.5（归一化距离），
         距背景色越近越透明（羽化边缘，PR 超级键式）；
-      * 中间值线性插值过渡带宽度。
+      * 中间值线性插值过渡带宽度；
+    - ``edge_erode``（0–64 整数像素，默认 0 = 不腐蚀）：键出后对整幅 Alpha
+      掩码做灰度腐蚀（方形结构元），把前景边缘向内收缩 N 像素。抠像后贴近
+      背景的残边像素（抗锯齿/压缩混色，颜色与背景接近但不足以被键出）会被
+      一并清掉——GIF 只有 1-bit 透明，这些残边在最终 GIF 里就是可见的
+      背景色描边（ADR-0154）。
 
     距离度量 = RGB 欧氏距离归一化（除以 √3·255 → 0..1）。
     输出 RGB 保持原值；``alpha = 原 alpha × 键控系数``（只减不增，
@@ -83,6 +112,7 @@ def color_key_sequence(workspace, progress, artifact: SequenceArtifact, key_colo
     numpy 向量化逐帧计算（依赖 numpy 2.x，2026-08 新增）。
     """
     key_r, key_g, key_b = (int(channel) for channel in key_color)
+    erode = _edge_erode_value(edge_erode, "超级键")
     strength = max(0.0, min(100.0, float(edge_strength)))
     # 键控中心阈值（归一化距离 0..1）：距离 ≤ center 的像素完全键出。
     center = 0.25
@@ -109,12 +139,14 @@ def color_key_sequence(workspace, progress, artifact: SequenceArtifact, key_colo
         out = rgba.copy()
         # 只减不增：键控系数 1 = 完全透明、0 = 保留原 alpha。
         out[..., 3] = np.round(rgba[..., 3] * (1.0 - factor)).astype(np.uint8)
+        if erode > 0:
+            out[..., 3] = _erode_alpha(out[..., 3], erode)
         return Image.fromarray(out, "RGBA")
 
     paths = _parallel_pil_export(progress, total, output, "超级键", process)
     return SequenceArtifact(paths, artifact.width, artifact.height, True, str(output))
 
-def color_key_tolerance_sequence(workspace, progress, artifact: SequenceArtifact, key_color: tuple[int, int, int], tolerance: float = 50.0, feather: float = 50.0):
+def color_key_tolerance_sequence(workspace, progress, artifact: SequenceArtifact, key_color: tuple[int, int, int], tolerance: float = 50.0, feather: float = 50.0, edge_erode: int = 0):
     """颜色键（容差式抠像，序列 → 序列）：按用户选取的背景色键出，容差/羽化由用户控制。
 
     与「超级键」（``color_key_sequence``，固定中心阈值 0.25 + 边缘处理强弱）的
@@ -126,13 +158,17 @@ def color_key_tolerance_sequence(workspace, progress, artifact: SequenceArtifact
       默认中心一致；0% 仅键出与背景色完全相同的像素）；
     - ``feather``（0..100 百分数）：自容差边界向外柔和过渡带宽度
       （0% = 硬边二值；100% = 带宽 0.5 归一化距离的大范围羽化），
-      过渡带内距背景色越近越透明。
+      过渡带内距背景色越近越透明；
+    - ``edge_erode``（0–64 整数像素，默认 0 = 不腐蚀）：键出后对整幅 Alpha
+      掩码做灰度腐蚀，把前景边缘向内收缩 N 像素，清掉抠像残边（语义与
+      超级键同名参数一致，ADR-0154）。
 
     距离度量 = RGB 欧氏距离归一化（除以 √3·255 → 0..1），与超级键同一度量。
     输出 RGB 保持原值；``alpha = 原 alpha × (1 − 键控系数)``（只减不增，
     原本透明的像素保持透明）。numpy 向量化逐帧计算。
     """
     key_r, key_g, key_b = (int(channel) for channel in key_color)
+    erode = _edge_erode_value(edge_erode, "颜色键")
     tol = max(0.0, min(100.0, float(tolerance)))
     fea = max(0.0, min(100.0, float(feather)))
     # 键控中心 = 容差半径（50% ≡ 0.25，与超级键固定中心一致，行为可预期）。
@@ -158,6 +194,8 @@ def color_key_tolerance_sequence(workspace, progress, artifact: SequenceArtifact
         out = rgba.copy()
         # 只减不增：键控系数 1 = 完全透明、0 = 保留原 alpha。
         out[..., 3] = np.round(rgba[..., 3] * (1.0 - factor)).astype(np.uint8)
+        if erode > 0:
+            out[..., 3] = _erode_alpha(out[..., 3], erode)
         return Image.fromarray(out, "RGBA")
 
     paths = _parallel_pil_export(progress, total, output, "颜色键", process)

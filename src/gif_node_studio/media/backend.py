@@ -138,11 +138,11 @@ class MediaBackend:
     def flip_sequence(self, artifact: SequenceArtifact, direction: str):
         return backend_color.flip_sequence(self.workspace, self._progress, artifact, direction)
 
-    def color_key_sequence(self, artifact: SequenceArtifact, key_color: tuple[int, int, int], edge_strength: float):
-        return backend_color.color_key_sequence(self.workspace, self._progress, artifact, key_color, edge_strength)
+    def color_key_sequence(self, artifact: SequenceArtifact, key_color: tuple[int, int, int], edge_strength: float, *, edge_erode: int = 0):
+        return backend_color.color_key_sequence(self.workspace, self._progress, artifact, key_color, edge_strength, edge_erode=edge_erode)
 
-    def color_key_tolerance_sequence(self, artifact: SequenceArtifact, key_color: tuple[int, int, int], tolerance: float = 50.0, feather: float = 50.0):
-        return backend_color.color_key_tolerance_sequence(self.workspace, self._progress, artifact, key_color, tolerance, feather)
+    def color_key_tolerance_sequence(self, artifact: SequenceArtifact, key_color: tuple[int, int, int], tolerance: float = 50.0, feather: float = 50.0, *, edge_erode: int = 0):
+        return backend_color.color_key_tolerance_sequence(self.workspace, self._progress, artifact, key_color, tolerance, feather, edge_erode=edge_erode)
 
     # ===== 区段 3（转发至 backend_sequence，ADR-0120） =====
     def rewind_sequence(self, artifact: SequenceArtifact):

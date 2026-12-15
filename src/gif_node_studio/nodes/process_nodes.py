@@ -422,8 +422,9 @@ class LevelsNode(SequenceNode):
 class SuperKeyNode(SequenceNode):
     """超级键：按用户选取的背景色抠像（PR 颜色键/超级键式），边缘处理强弱可调。
 
-    处理：backend.color_key_sequence(key_color, edge_strength)
-    参数：key_color（ColorParam 色块按钮）、edge_strength（FloatParam 滑条+数值框）
+    处理：backend.color_key_sequence(key_color, edge_strength, edge_erode)
+    参数：key_color（ColorParam 色块按钮）、edge_strength（FloatParam 滑条+数值框）、
+          edge_erode（IntParam 滑条+数值框，0..20，默认 0）
     组件：帧滑条（PanelSpec.scrub_frames）
     """
 
@@ -448,6 +449,7 @@ class SuperKeyNode(SequenceNode):
                     # 默认绿幕色（与设置「透明背景色」默认一致）。
                     ColorParam("key_color", "背景色", default="#00ff00"),
                     FloatParam("edge_strength", "边缘处理强弱 %", default=50.0, minimum=0, maximum=100),
+                    IntParam("edge_erode", "边缘腐蚀 px", default=0, minimum=0, maximum=20),
                 ),
                 panel=PanelSpec(scrub_frames=True),
             ),
@@ -456,6 +458,7 @@ class SuperKeyNode(SequenceNode):
                 "选取背景色，把颜色与它相近的像素抠成透明（超级键式）：\n"
                 "背景色：要抠成透明的颜色（点击色块选取）\n"
                 "边缘处理强弱 %：0% 硬边抠像，100% 大范围柔和过渡\n"
+                "边缘腐蚀 px：把前景边缘向内腐蚀 N 像素，去掉残留的背景色边（0 = 不腐蚀）\n"
                 "输出图片序列（Alpha 只减不增）"
             ),
         )
@@ -469,6 +472,7 @@ class SuperKeyNode(SequenceNode):
             cls.sequence(inputs),
             key_color=key_color,
             edge_strength=float(params["edge_strength"]),
+            edge_erode=int(params["edge_erode"]),
         )
 
 
@@ -477,9 +481,9 @@ class SuperKeyNode(SequenceNode):
 class ColorKeyNode(SequenceNode):
     """颜色键：按用户选取的背景色抠像，容差/羽化双滑条（PR 颜色键式）。
 
-    处理：backend.color_key_tolerance_sequence(key_color, tolerance, feather)
+    处理：backend.color_key_tolerance_sequence(key_color, tolerance, feather, edge_erode)
     参数：key_color（ColorParam 色块按钮）、tolerance（FloatParam 容差 %）、
-          feather（FloatParam 羽化 %）
+          feather（FloatParam 羽化 %）、edge_erode（IntParam 滑条+数值框，0..20，默认 0）
     组件：帧滑条（PanelSpec.scrub_frames）
 
     与「超级键」的滤色逻辑区别：键控半径由**容差**决定（50% ≡ 归一化距离
@@ -505,6 +509,7 @@ class ColorKeyNode(SequenceNode):
                     ColorParam("key_color", "背景色", default="#00ff00"),
                     FloatParam("tolerance", "容差 %", default=50.0, minimum=0, maximum=100),
                     FloatParam("feather", "羽化 %", default=50.0, minimum=0, maximum=100),
+                    IntParam("edge_erode", "边缘腐蚀 px", default=0, minimum=0, maximum=20),
                 ),
                 panel=PanelSpec(scrub_frames=True),
             ),
@@ -513,6 +518,7 @@ class ColorKeyNode(SequenceNode):
                 "颜色键：选取背景色，把颜色与它相近的像素抠成透明\n"
                 "容差 %：越大抠得越多（0 = 只抠完全相同的颜色）\n"
                 "羽化 %：越大边缘越虚\n"
+                "边缘腐蚀 px：把前景边缘向内腐蚀 N 像素，去掉残留的背景色边（0 = 不腐蚀）\n"
                 "输出图片序列"
             ),
         )
@@ -527,6 +533,7 @@ class ColorKeyNode(SequenceNode):
             key_color=key_color,
             tolerance=float(params["tolerance"]),
             feather=float(params["feather"]),
+            edge_erode=int(params["edge_erode"]),
         )
 
 

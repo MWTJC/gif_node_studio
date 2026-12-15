@@ -136,7 +136,7 @@ def test_color_key_node_definition(qt_app):
     node = ColorKeyNode()
     assert node.definition.kind == "color_key"
     assert node.NODE_NAME == "颜色键"
-    assert node.params == {"key_color": "#00ff00", "tolerance": 50.0, "feather": 50.0}
+    assert node.params == {"key_color": "#00ff00", "tolerance": 50.0, "feather": 50.0, "edge_erode": 0}
     assert node_class_by_kind("color_key") is ColorKeyNode
     assert ColorKeyNode in NODE_CLASSES
 
@@ -146,7 +146,7 @@ def test_color_key_node_execute(tmp_path):
     backend = MediaBackend(tmp_path)
     result = ColorKeyNode.execute(
         [_make_artifact(tmp_path)],
-        {"key_color": "#ffffff", "tolerance": 0.0, "feather": 0.0},
+        {"key_color": "#ffffff", "tolerance": 0.0, "feather": 0.0, "edge_erode": 0},
         backend,
     )
     with Image.open(result.frames[0]) as image:
