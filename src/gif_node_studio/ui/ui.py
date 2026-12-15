@@ -2287,7 +2287,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if not self._confirm_unsaved_changes("清空"):
                 return
         else:
-            ret = QtWidgets.QMessageBox.question(self, "清空方案", "确定清空当前画布上的全部节点吗？")
+            ret = QtWidgets.QMessageBox.question(self, "新建方案", "确定清空当前画布上的全部节点吗？")
             if ret != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
         nodes = [node for node in self.graph.all_nodes() if isinstance(node, StudioNode)]
@@ -2305,9 +2305,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._session_path = None
         self._clean_undo_pos = None
         self.statusBar().showMessage("方案已清空")
-        # 清空 = 用户主动放弃画布内容：旧自动保存副本一并清理。
+        # 新建/清空 = 用户主动放弃画布内容：旧自动保存副本一并清理。
         self._remove_autosave()
-        logger.info("清空方案（移除 {} 个节点）", len(nodes))
+        logger.info("新建方案（移除 {} 个节点）", len(nodes))
 
 
     def save_preset(self, *_args) -> bool:
