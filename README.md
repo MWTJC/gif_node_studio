@@ -1,22 +1,40 @@
-# GIF Node Studio
+<p align="center">
+  <img src="build_src/ico/logo.gif" alt="apk-shell-ext" width="128">
+</p>
 
-节点式 GIF 制作器：在节点画布上把视频 / 图片序列编排成 GIF、ICO 或 PNG 序列。
+<h1 align="center">GIF Node Studio</h1>
+
+<p align="center">节点式 GIF 制作器：在节点画布上把视频 / 图片序列编排成 GIF、ICO 或 PNG 序列。</p>
 
 - 技术栈：PySide6 · NodeGraphQt · PyAV（含进程内 FFmpeg 滤镜图）· Wand（ImageMagick）· Gifsicle · Pillow
 
-〔图片占位：主界面总览——标注 ① 节点库 ② 节点画布 ③ 节点参数面板 ④ 预览区 ⑤ 运行 / 导出〕
+![](./imgs/17fgR3.png)
+
+## 快速开始
+
+1. 从release下载安装包并安装本软件
+2. 运行本软件
+3. 如下图，鼠标点击左上角菜单栏： `文件` -> `导入预设` -> `logo`
+4. <mark>**滚动鼠标滚轮，可缩放画布；按下鼠标滚轮期间，拖动鼠标，可拖动画布**</mark>
+5. 找到画布右边的 `GIF 合成节点`，点击节点里的`▶`按键
+6. 点击节点底部的 `导出…` 以保存生成物
+7. 找到画布右边的 `ico 合成节点`，点击节点里的`▶`按键
+8. 点击节点底部的 `导出…` 以保存生成物
+9. 好了，你已经学会这个软件了，enjoy（雾
+
+![](./imgs/录屏1.gif)
+
 
 ## Gallery
 
 ### 风格化
 
-〔图片占位：风格化示例 GIF 1（建议保留循环效果）〕
-
-〔图片占位：风格化示例 GIF 2〕
+![](./imgs/风格化1.gif)
 
 ### 录屏优化
 
-〔图片占位：录屏优化前后对照 GIF（图注：尺寸 / 时长 / 帧速 / 体积）〕
+![](./imgs/录屏1.gif)
+> 849*522 1.95MB 34s@99.5fps
 
 ## 节点易用性
 
@@ -27,56 +45,37 @@
 
 在 1:1 预览上直接拖红色裁剪线，可锁定纵横比；节点可放在处理链任意位置。
 
-〔图片占位：画面裁剪交互截图 / 动图（裁剪线拖拽 + 纵横比锁定）〕
+![](./imgs/KF5r85.png)
 
 ### 序列剃刀
 
-胶片条双手柄拖拽切割，实时预览切割处两侧帧。
+![](./imgs/ZG6JyT.png)
 
-〔图片占位：序列剃刀交互截图 / 动图（胶片条 + 剃刀线 + 两侧帧预览）〕
+### 序列截取
+
+![](./imgs/JsDR9J.png)
 
 ### 帧滑条与 1:1 预览
 
-序列节点带帧滑条逐帧查看；1:1 预览支持透明棋盘格检查。
-
-〔图片占位：帧滑条 + 1:1 透明背景预览截图〕
+![](./imgs/EVdfR8.gif)
 
 ### 平移滚动
 
-无缝循环位移，可选速度曲线与插值方式。
-
-〔图片占位：平移滚动预览截图 / 动图〕
+![](./imgs/vo2JUc.png)
+![](./imgs/rh7YNE.gif)
+> 550*551 875KB 2s@24fps
 
 ### 超级键 / 颜色键抠像
 
-选取背景色一键抠像；「边缘腐蚀 px」清掉抠像后残留的背景色描边。
-
-〔图片占位：抠像前后对照 GIF（边缘腐蚀 0 vs 2 px）〕
+![](./imgs/dLPSzc.png)
 
 ### 分析视图
 
-GIF 调色板、存储帧视图、伪影热力图等分析节点直接输出可视化结果。
-
-〔图片占位：调色板查看 / 伪影热力图截图〕
+![](./imgs/kqesTz.gif)
 
 ### 导出
 
-GIF 合成（wand / FFmpeg / gifski 三种后端）、GIF 优化、WebP / APNG、ICO 合成、PNG 序列导出，均带「导出…」按钮。
-
-〔图片占位：导出节点 / 导出结果截图〕
-
-## 快速开始
-
-1. 从左侧节点库创建节点（输入 / 预格式化 / 格式化 / 序列处理 / 画面处理 / 动效处理 / 通道处理 / 输出 / 分析）。
-2. 按端口颜色连线：橙色为「格式化清单」，蓝色为「序列图片」。
-3. 单击节点，在右侧「节点参数」面板编辑参数。
-4. 点击「运行至此节点」执行，或开启「自动模式」让修改自动触发重跑。
-5. 输出节点带「导出…」按钮，直接保存结果文件。
-
-节点方案可通过「保存预设 / 读取预设」存档与恢复（NodeGraphQt JSON）；菜单栏
-「文件 → 导入预设」可增量导入 `node_presets/` 目录中的全部预设。
-
-〔图片占位（可选）：节点连线 / 自动模式操作演示动图〕
+![](./imgs/A78yYC.png)
 
 ## 文档
 
@@ -85,7 +84,10 @@ GIF 合成（wand / FFmpeg / gifski 三种后端）、GIF 优化、WebP / APNG�
 - [决策记录](docs/decisions/README.md)：架构决策（每条一个文件）
 - 使用手册（`docs/guides/`，编写中）：概念篇与各配方图文教程
 
-## 环境要求
+
+## 开发运行
+
+### 环境要求
 
 - Windows
 - Python 3.11 + [uv](https://docs.astral.sh/uv/)（NodeGraphQt 在更高版本 Python 有 import 问题）
@@ -93,8 +95,7 @@ GIF 合成（wand / FFmpeg / gifski 三种后端）、GIF 优化、WebP / APNG�
 - gifsicle（1.96，请自行编译）（「GIF 优化」节点使用；随包 `runtime/gifsicle/` 目录）
 - gifski（1.34.0，官方 Windows CLI，AGPL-3.0-or-later）（「GIF 合成(gifski)」节点使用；随包 `runtime/gifski/` 目录，运行 `scripts/prepare_gifski_runtime.py` 从官方 zip 解压）
 
-## 开发运行
-
+### 从代码运行
 ```bash
 # 安装环境
 uv sync
@@ -111,7 +112,7 @@ uv run src/gif_node_studio/__main__.py
 - `src/gif_node_studio/runtime/gifsicle`
 - `src/gif_node_studio/runtime/gifski`
 
-## 测试
+### 测试
 
 ```bash
 uv run pytest -q
