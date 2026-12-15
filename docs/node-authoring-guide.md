@@ -142,10 +142,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")   # 模块顶部，先于 
 1. `docs/node-list.md`：加一行（kind/类/类别/输入→输出/一句话+直观参数效果），
    并同步更新**头部计数**与引言计数（本次 51 → 53 两处）；
 2. 根 `README.md`：特性列表补上节点名（一行内加词，别展开）；
-3. 决策记录：新条目（编号连续；每卷 10 条、满卷开新卷如 `131-140.md`；
-   条目标题前 `<a id="dN"></a>` 短锚点）——写清 背景/改动/验证，引用测试
-   文件与项数；配套更新 `docs/decisions/README.md` 的**分卷目录**（新卷行）
-   与**纯计数目录**（新条目标题）；
+3. 决策记录：新条目新建 `docs/decisions/NNNN.md`（编号连续、4 位零填充、不重排不删号；
+   首行 `<a id="dN"></a>` 短锚点，标题为 H1 `# N. 标题`）——写清 背景/改动/验证，引用
+   测试文件与项数；配套更新 `docs/decisions/README.md` 对应编号段的索引（追加一行）；
 4. 涉及文档中心目录引用（新增指南页、节点计数等）时同步 `docs/README.md`。
 
 ## 7. 收尾验证
@@ -156,7 +155,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")   # 模块顶部，先于 
 - 生产初始化同路径自检：`PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m
   gif_node_studio --test` 应打印 `SMOKE_OK`；
 - **行尾 CRLF**：工作区约定（ADR-0082，git 索引 LF、`core.autocrlf=true`）——
-  patch/write 产生 LF 的新文件最后统一转 CRLF（新增测试与决策卷最容易漏）。
+  patch/write 产生 LF 的新文件最后统一转 CRLF（新增测试与决策条目最容易漏）。
 
 ## 注意事项速查（本次实际踩过 / 项目沉淀）
 

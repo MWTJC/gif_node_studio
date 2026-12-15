@@ -26,9 +26,10 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen uv run python -m anime_gif_node_studio 
 - 每条用例声明它守护的决策：`@pytest.mark.decision("146")`（可多个）。整文件同一决策时用
   模块级 `pytestmark = pytest.mark.decision("146")`，个别用例再叠加更具体的编号。
 - **没有关联决策的用例应删除**——测试存在的理由就是守住某条决策的契约。
-- 用例失败时，失败输出末尾会多出一节「决策关联」：`[决策 #N] 标题 ← docs/decisions/NN-MM.md#dN`。
+- 用例失败时，失败输出末尾会多出一节「决策关联」：`[决策 #N] 标题 ← docs/decisions/NNNN.md#dN`。
   先看破坏的是哪条决策，再读断言。
-- 编号从决策记录解析（`tests/_decision_index.py` 读 `## N. 标题`），写错或不存在的编号由
+- 编号从决策记录解析（`tests/_decision_index.py` 扫描 `docs/decisions/` 下 4 位数字文件名，
+  读 `# N. 标题`），写错或不存在的编号由
   `tests/test_decision_binding.py` 与失败输出直接点出。
 
 ## 断言口径（ADR-0149）

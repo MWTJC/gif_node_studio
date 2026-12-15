@@ -6,6 +6,13 @@
 
 ## 目录
 
+### 0. 使用手册（编写中）
+
+面向使用者的图文教程，后续独立编写；计划篇目（尚未落地，暂不建文件）：
+
+- **概念篇**：GIF / APNG / WebP / PNG 序列与「格式化清单 → 序列图片」的数据关系、透明与量化语义
+- **配方篇**：视频转 GIF 基础、录屏优化、绿幕抠像、裁剪与平移滚动、序列处理（截取/剃刀/抽帧）、ICO 制作
+
 ### 1. 项目概览与架构
 
 | 页面 | 内容 |
@@ -26,27 +33,27 @@
 | [NodeGraphQt 显示层修复](nodegraphqt-fixes.md) | `StudioNodeItem` 标题撑宽 / widget 居中 |
 | [元数据展示规则](metadata.md) | `describe_output`（节点自身定义，默认接管）探测与格式化 + `METADATA_SPEC` 空态骨架 |
 
-### 3. 决策记录（按时间线分卷）
+### 3. 决策记录（每条一个文件）
 
-关键决策按时间线整理，每条一个锚点小节，可被其它页面直接链接：
+关键决策按时间线整理，每条一个文件 `decisions/NNNN.md`（编号即 ID），可被其它页面直接链接：
 
 - [决策记录总览](decisions/README.md)
-  - ADR-0001–ADR-0010
-  - ADR-0011–ADR-0020
-  - ADR-0021–ADR-0030
-  - ADR-0031–ADR-0040
-  - ADR-0041–ADR-0050
-  - ADR-0051–ADR-0060
-  - ADR-0061–ADR-0070
-  - ADR-0071–ADR-0080
-  - ADR-0081–ADR-0090
-  - ADR-0091–ADR-0100
-  - ADR-0101–ADR-0110
-  - ADR-0111–ADR-0120
-  - ADR-0121–ADR-0130
-  - ADR-0131–ADR-0140
-  - ADR-0141–ADR-0150
-  - ADR-0151–ADR-0160
+  - [ADR-0001–ADR-0010](decisions/README.md#1-10)
+  - [ADR-0011–ADR-0020](decisions/README.md#11-20)
+  - [ADR-0021–ADR-0030](decisions/README.md#21-30)
+  - [ADR-0031–ADR-0040](decisions/README.md#31-40)
+  - [ADR-0041–ADR-0050](decisions/README.md#41-50)
+  - [ADR-0051–ADR-0060](decisions/README.md#51-60)
+  - [ADR-0061–ADR-0070](decisions/README.md#61-70)
+  - [ADR-0071–ADR-0080](decisions/README.md#71-80)
+  - [ADR-0081–ADR-0090](decisions/README.md#81-90)
+  - [ADR-0091–ADR-0100](decisions/README.md#91-100)
+  - [ADR-0101–ADR-0110](decisions/README.md#101-110)
+  - [ADR-0111–ADR-0120](decisions/README.md#111-120)
+  - [ADR-0121–ADR-0130](decisions/README.md#121-130)
+  - [ADR-0131–ADR-0140](decisions/README.md#131-140)
+  - [ADR-0141–ADR-0150](decisions/README.md#141-150)
+  - [ADR-0151–ADR-0160](decisions/README.md#151-160)
 
 ### 4. 质量与发布
 
@@ -76,10 +83,24 @@
 
 ---
 
+## 文档待办（计划）
+
+- [x] 决策记录拆分为每条一文件（`decisions/NNNN.md`）并改写全库引用（ADR-0155）
+- [x] 根 README 改写：Gallery + 节点易用性展示（图位先用文字占位，图由用户添加）
+- [ ] `docs/guides/` 使用手册：先概念篇（格式与数据关系），再配方篇
+- [ ] 机制页 Mermaid 图：`architecture.md` 分层依赖、`execution-pipeline.md` 运行/脏传播、
+      `data-model.md` 清单→序列→导出流转、`preview.md` 预览来源决策图
+- [ ] `node-list.md` 按 9 个分类拆表 + 高频节点参数对照图
+- [ ] 手动链接/锚点/图片路径检查脚本（不进 CI，不设闸门）
+
+---
+
 ## 文档约定
 
 - **交叉引用**：全部使用相对链接（含锚点）；决策条目链接为
-  `decisions/<区间>.md#<条目号>-<标题>`。
+  `decisions/NNNN.md`（编号即文件名，可选 `#dN` 短锚点，如 `decisions/0051.md#d51`）。
+- **图片**：放在文档所在目录的 `imgs/` 下（如 `docs/imgs/`、`docs/guides/imgs/`、
+  `docs/decisions/imgs/`），用正斜杠相对路径链接（同目录 `imgs/x.png`，子目录 `../imgs/x.png`）。
 - **专有名词**：`代码标识` 用反引号；节点名 / 参数名与代码一致（单一源头
   原则，见关键 ADR-0051）。
 - **更新历史**：git commit 与决策记录（decisions/）即完整更新历史。

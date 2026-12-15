@@ -68,4 +68,4 @@
 - `scripts/render_color_baseline.py` — 对比图复现脚本（改色后重跑）
 - `scripts/color_palette_analysis.py` — 色板量化分析
 - `scripts/palette_proposals.py` / `scripts/optimize_category_mapping.py` — 色板生成与映射优化
-- 决策：`docs/decisions/111-118.md` ADR-0117
+- 决策：`docs/decisions/0117.md`（ADR-0117）

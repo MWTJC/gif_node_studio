@@ -15,7 +15,7 @@ from _decision_index import decision_lines
 def pytest_configure(config):
     config.addinivalue_line(
         "markers",
-        'decision(*numbers): 用例守护的决策号（docs/decisions/NN-MM.md#dN），如 "146"',
+        'decision(*numbers): 用例守护的决策号（docs/decisions/NNNN.md#dN），如 "146"',
     )
 
 
