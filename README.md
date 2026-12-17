@@ -39,7 +39,7 @@
 ## 节点易用性
 
 核心操作都在「画布连线 + 参数面板」里完成；每个参数的取值与含义见
-[节点清单](docs/node-list.md)。
+[节点清单](docs/nodes/README.md)。
 
 ### 画面裁剪
 
@@ -80,7 +80,7 @@
 ## 文档
 
 - [文档中心](docs/README.md)：架构、数据模型、节点约定、决策记录、测试与打包
-- [节点清单](docs/node-list.md)：全部节点与参数说明
+- [节点清单](docs/nodes/README.md)：全部节点与参数说明
 - [决策记录](docs/decisions/README.md)：架构决策（每条一个文件）
 - 使用手册（`docs/guides/`，编写中）：概念篇与各配方图文教程
 

@@ -135,11 +135,25 @@
   用 ADR-0145 的视野剔除或后续的全局帧预算。
 - **不影响导出**：限帧只作用于预览播放；导出帧速、抽帧/合成节点参数不变。
 
-## UI 预览路径优先级
+## UI 预览路径优先级（决策图）
 
+```mermaid
+flowchart TB
+    Q["preview_path_for_node(node)"] --> TK{"takeover_data_sources()"}
+    TK -->|"sequence_frames"| UP["_upstream_sequence_frames<br/>上游全帧 → 胶片条<br/>（序列剃刀）返回 None"]
+    TK -->|"first_frame"| U1["_upstream_first_frame_path<br/>上游首帧 → 裁剪 overlay"]
+    TK -->|"无接管"| OUT["output = preview_output<br/>or output_data"]
+    OUT --> DISP["按顺序命中即返回：<br/>① AnalysisResult → output.path<br/>② MultiOutput → 首个含帧通道 frames[0]<br/>③ SequenceArtifact → frames[0]<br/>④ MediaManifest → 见图下<br/>⑤ 帧文件元组（PNG 导出）→ 首个存在的帧<br/>⑥ Path 且后缀 .gif 且存在 → 该文件"]
+    DISP -->|"④"| MM{"node.KIND == gif_input<br/>且 kind == ANIMATED_IMAGE?"}
+    MM -->|"是"| GS["sources[0]<br/>预览框直接播源 GIF"]
+    MM -->|"否"| MP{"manifest.preview 有值?"}
+    MP -->|"有"| P1["manifest.preview<br/>输入节点物化的首帧"]
+    MP -->|"无"| P2["manifest.sources[0]"]
 ```
-node.preview_output（可播放产物：GIF / WebP / APNG） → SequenceArtifact.frames[0] → MediaManifest.preview → MediaManifest.sources[0] → Path(.gif)
-```
+
+- 优先级的实现是 `ui.py` 的 `preview_path_for_node(node)`：先看接管控件声明的数据源（`panel.takeover_data_sources()`，ADR-0109），再按结果类型依次分派，命中即返回；本节只决定**显示哪个文件**（1:1 尺寸与播放口径见下方各节）。
+- `preview_output` 只在 `PREVIEW_PRODUCT = True` 的节点运行成功后写入（指向节点工作区的固定缓存产物）；其余节点看 `output_data`。
+- ⚠ 分支 ⑥ 只匹配 `.gif` 后缀：`webp_export` / `apng_export` 虽同样写入 `preview_output`（`preview.webp` / `preview.apng`），`preview_path_for_node` 对其返回 `None`（2026-12-17 离屏探针实测）——「产物自身播放」在这两个节点上当前不生效，记在[已知限制](limitations.md)第 18 条。
 
 - 预览框固定为 **200×200（1:1）**，不随预览内容变化；显示内容大于预览框时保持纵横比缩小显示，小于等于预览框时原尺寸显示（`CheckerPreviewLabel` 适配模式，见下方 DPI 说明）。
   例外：**图片1:1分辨率查看**（`res1to1_view`）与**可播放产物的导出节点**（GIF 合成 ×3 /

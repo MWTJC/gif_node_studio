@@ -7,19 +7,19 @@
 ## 快速验证
 
 ```bash
-uv run pytest -q        # 291 项：节点语义、布局纯计算、预览播放/限帧、设置与存档、自检冒烟
+uv run pytest -q        # 333 项：节点语义、布局纯计算、预览播放/限帧、设置与存档、自检冒烟
 ```
 
 或直接手工自检（不经 pytest）：
 
 ```bash
-PYTHONPATH=src QT_QPA_PLATFORM=offscreen uv run python -m anime_gif_node_studio --test
+PYTHONPATH=src QT_QPA_PLATFORM=offscreen uv run python -m gif_node_studio --test
 # 期望输出 SMOKE_OK: initialization complete 且退出码 0
 ```
 
 - `--test` 与生产启动走**完全相同**的初始化路径：日志 → 卡死诊断 → QApplication → 主题 → `MainWindow` 全构造（节点注册表、全部 UI 构建、设置恢复、ImageMagick 运行时探测）。初始化完毕后打印 `SMOKE_OK: initialization complete` 并以 0 退出；任何未捕获异常 → 非 0 退出码。
 - 自检使用临时工作区与设置文件（`tempfile.mkdtemp`），不触碰真实 `cache/` 与 `settings.ini`。
-- pytest 侧（`tests/test_selftest.py`）以子进程运行 `python -m anime_gif_node_studio --test`（offscreen），断言退出码 0 与 `SMOKE_OK` 标记；子进程环境显式覆盖 `PYTHONPATH=src`。
+- pytest 侧（`tests/test_selftest.py`）以子进程运行 `python -m gif_node_studio --test`（offscreen），断言退出码 0 与 `SMOKE_OK` 标记；子进程环境显式覆盖 `PYTHONPATH=src`。
 
 ## 测试与决策绑定（ADR-0150）
 
@@ -46,22 +46,20 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen uv run python -m anime_gif_node_studio 
 ## 开发约定
 
 - 功能验证的结论（覆盖点、项数、结果）写入决策记录 / 本文档，成为长期可查的设计沉淀；验证脚本本身是**一次性**的——验证完毕即删除，结论留在文档中。
-- 仅保留需要反复使用的冒烟脚本（如 `prototypes/` 无头端到端冒烟）。
+- 仅保留需要反复使用的脚本（`scripts/` 下的手动对照工具，见下）；一次性验证脚本用完即删。
 
 ## 行为细节的去向（不再有测试断言的覆盖点）
 
-- 全部节点行为与参数：docs/node-list.md + 源码节点 class 的 docstring/HELP。
+- 全部节点行为与参数：`docs/nodes/`（总览 + 9 个分类页）+ 源码节点 class 的 docstring/HELP。
 - 设计决策：docs/decisions/。
 - 预览/合成语义：docs/preview.md；执行管线：docs/execution-pipeline.md；已知限制：docs/limitations.md；打包：docs/packaging.md。
 - 节点库面板与参数面板的视觉形态（列表式按钮、图标、文案排版）：docs/node-authoring-guide.md + ADR-0111。
-- 手动无头端到端冒烟（真实小图 GIF 输入 → 处理 → 导出）：`prototypes/async_smoke.py` / `prototypes/async_app_smoke.py`，成功打印 `SMOKE_OK:` 并以 0 退出，可手工运行或接入 CI。
+- 无头自检即上节的 `--test`（`tests/test_selftest.py` 也以子进程跑它）；仓库当前没有额外的无头端到端冒烟脚本（原文档提到的 `prototypes/` 目录已不在仓库中）。
 
 ## 手动冒烟
 
 ```bash
-PYTHONPATH=src uv run python -m anime_gif_node_studio        # 真实窗口
-PYTHONPATH=src QT_QPA_PLATFORM=offscreen uv run python prototypes/async_smoke.py [gif路径]   # 无头端到端
-PYTHONPATH=src QT_QPA_PLATFORM=offscreen uv run python prototypes/async_app_smoke.py
+PYTHONPATH=src uv run python -m gif_node_studio        # 真实窗口
 ```
 
 ## 手动对照工具（不接 CI）
@@ -83,7 +81,7 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen uv run python prototypes/async_app_smok
 ## 注意事项
 
 - **跨机器复测先对齐版本**：`uv run pytest -q --collect-only | tail -1` 的项数即版本证据（本机
-  291 项）；未提交的测试文件不会出现在 CI/另一台机器上，报告项数对不上时先查 `git status`。
+  333 项）；未提交的测试文件不会出现在 CI/另一台机器上，报告项数对不上时先查 `git status`。
 - offscreen 字体库**无中文字体**：qtawesome 首次 `icon()` 注册应用字体后中文度量坍缩为 0（只影响 offscreen 下的文字宽度测量，真实 Windows 有中文字体不受影响）。
 - 视频链路在开发期用 PyAV 现场生成 mp4 验证过（未固化为测试文件）；GIF 链路依赖 ImageMagick 运行时（`--test` 初始化会探测，Wand 不可用不阻塞启动，仅在真正 GIF 操作时报错）。
 - 运行前确认 `PYTHONPATH` 未被外部环境注入其它包路径（可能遮蔽本项目依赖，导致 wand/PIL 异常）。

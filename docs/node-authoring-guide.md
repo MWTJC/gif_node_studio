@@ -28,7 +28,7 @@
 | 3 节点类 | `nodes/<分类>_nodes.py` | 具体节点类（声明 + execute + docstring） |
 | 4 注册 | `nodes/registry.py` | import + 插入 `NODE_CLASSES`（唯一有序注册表） |
 | 5 测试 | `tests/test_<节点>.py` | 后端语义 + 节点定义/execute + 注册 |
-| 6 文档 | `docs/node-list.md` / `README.md` / `docs/decisions/*` / `docs/decisions/README.md` | 节点行与计数、特性、决策条目、卷目录 |
+| 6 文档 | `docs/nodes/<分类>.md`（与 `docs/nodes/README.md`）/ `README.md` / `docs/decisions/*` / `docs/decisions/README.md` | 节点行与计数、特性、决策条目、卷目录 |
 | 7 收尾 | — | 全量 pytest + 自检 SMOKE_OK + 行尾 CRLF |
 
 > UI 零改动：面板完全由节点声明驱动，新增普通节点不需要碰 `ui/`。
@@ -103,7 +103,7 @@ class 某Node(SequenceNode):   # 族基类只提供 require_input/sequence 校�
   「羽化 %：越大边缘越虚」「容差 %：越大抠得越多」；
 - **不写算法细节、不列下拉菜单内容**（不说 0.25/0.5、过渡带方向、归一化距离，
   也不枚举"最近邻/双线性/双三次/Lanczos"），
-  这些细节归属 `docs/`（node-list.md / 决策记录）；
+  这些细节归属 `docs/`（`docs/nodes/` 分类页 / 决策记录）；
 - 其它软件也有的通用名词（容差、羽化、缩放算法）默认用户认识，
   不要展开教学。
 
@@ -139,8 +139,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")   # 模块顶部，先于 
 
 ## 6. 文档同步（四件套，缺一不可）
 
-1. `docs/node-list.md`：加一行（kind/类/类别/输入→输出/一句话+直观参数效果），
-   并同步更新**头部计数**与引言计数（本次 51 → 53 两处）；
+1. `docs/nodes/<分类>.md`：在所属分类页（`NodeCategory` 9 类之一，文件名见 `docs/nodes/README.md` 总览表链接）的表里加一行——
+   列为 `kind` / `类` / `名称` / `端口（入 → 出）` / `说明`（一句话 + 直观参数效果），
+   并同步更新该页标题计数、`docs/nodes/README.md` 的标题计数与分类总览表节点数；
 2. 根 `README.md`：特性列表补上节点名（一行内加词，别展开）；
 3. 决策记录：新条目新建 `docs/decisions/NNNN.md`（编号连续、4 位零填充、不重排不删号；
    首行 `<a id="dN"></a>` 短锚点，标题为 H1 `# N. 标题`）——写清 背景/改动/验证，引用

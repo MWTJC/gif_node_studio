@@ -35,3 +35,25 @@ top    = self.top    + inner.top    * (self.bottom - self.top)
 right  = self.left   + inner.right  * (self.right - self.left)
 bottom = self.top    + inner.bottom * (self.bottom - self.top)
 ```
+
+## 清单 → 序列 → 产物（数据流转）
+
+```mermaid
+flowchart TB
+    IN["输入节点：视频输入 / 静态图片序列输入<br/>GIF 输入 / ICO 输入"] --> M1["MediaManifest（格式化清单）<br/>kind · sources · start / end · crop<br/>scale_percent · range_mode · preview"]
+    M1 --> TRIM["时间截取 / 帧位截取<br/>清单 → 清单（串行 compose_trim 合成窗口）"]
+    TRIM --> M2["MediaManifest（窗口已合成）"]
+    M2 --> FMT["格式化 FormatNode<br/>清单 → 序列（scale_percent 解码为 RGBA PNG 帧）"]
+    GEN["空白序列 / 渐变色序列<br/>无输入直接产序列"] --> SA
+    FMT --> SA["SequenceArtifact（序列图片）<br/>frames · width · height · has_alpha · cache_dir<br/>不携带帧率（ADR-0036）"]
+    SA --> PROC["画面处理 / 序列处理 / 动效处理 / 通道处理<br/>序列 → 序列"]
+    PROC --> SA2["SequenceArtifact（处理后的帧集）"]
+    SA2 --> EXP["输出：GIF 合成 ×3 / WebP / APNG / ICO 合成<br/>序列 → 产物文件 + 格式化清单（GIF 文件）"]
+    SA2 --> PNG["格式化 PNG 输出<br/>序列 → 帧文件目录"]
+    EXP --> GIF["GIF 文件"]
+    GIF --> OPT["GIF 优化（gifsicle）· GIF 优化分析<br/>清单 → 清单 / 只读分析"]
+```
+
+- `MediaManifest`（清单）只描述**从源取什么**：`sources` + 截取窗口 `start/end` + `crop` + `scale_percent` + `range_mode` + `preview`。预格式化节点只往清单里「合成」截取窗口，不解码帧。
+- `SequenceArtifact`（序列）是已解码的 RGBA PNG 帧元组 + `width / height / has_alpha / cache_dir`，**不带帧率**（关键 ADR-0036）——需要帧速的节点（GIF 合成、抽帧、WebP/APNG 导出）由用户以参数给出。
+- 输出类节点把序列写成产物文件；`GIF 合成 ×3` 与 `ICO 合成` 另有 `格式化清单` 输出端口（清单的 `sources` 指向产物文件），供 `GIF 优化（gifsicle）` 与分析节点二次消费。

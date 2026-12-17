@@ -21,7 +21,7 @@
 7. **GIF 后端**：仅使用 Wand（不再需要 `magick.exe` CLI）。若部署环境连 ImageMagick 动态库都没有，GIF 解包/导出会报错（视频链路不受影响）；发行时需随程序携带 ImageMagick 运行时（[发行打包](packaging.md)）。
 8. **进度粒度**：移除 `MagickSetImageProgressMonitor` 后（关键 ADR-0012），GIF 的
    coalesce/量化/优化等长操作期间进度条为不确定态（逐帧/逐阶段仍有显式进度）。
-9. **测试现状**：共 291 项（offscreen，`QT_QPA_PLATFORM=offscreen`），每条用例绑定决策（见关键 ADR-0150），覆盖目录/构造/预设
+9. **测试现状**：共 333 项（offscreen，`QT_QPA_PLATFORM=offscreen`），每条用例绑定决策（见关键 ADR-0150），覆盖目录/构造/预设
    往返/预览/合成语义/颜色深度/序列处理/设置/导出并行/通道合并/右键菜单/空闲暂停等；
    详细清单与注意点见
    [验证方式](testing.md)。
@@ -89,3 +89,13 @@
     ⑤ 组框尺寸由**存档内边距**派生，布局期间阻塞主线程 0.5–1.5s；
     ⑥ Nuitka 打包下 spawn worker 未验证（发版前独立事项）。
 
+18. **WebP / APNG 导出节点的「产物自身播放」预览未生效（2026-12-17 离屏探针实测）**：
+    `WebpExportNode` / `ApngExportNode` 按 ADR-0144 声明 `PREVIEW_PRODUCT = True`，
+    运行成功后 `ui` 把 `preview_output` 设为节点工作区的 `preview.webp` / `preview.apng`；但
+    `preview_path_for_node` 末端的 `Path` 分支只接受 `.gif`（`output.suffix.lower() == ".gif"`），
+    对这两个路径返回 `None` → 预览框被清空（`_feed_sequence_frames` 的帧滑条不受影响）。
+    `ParameterPanel.show_preview` 本身已按 `.gif` / `.webp`（QMovie 或自定义 GIF 播放器）与
+    `.apng`（Pillow 播放器）分派，修复方向 = 把该分支放宽为「`.gif` / `.webp` / `.apng` 且文件存在」
+    并补一条用例。
+
+19. **参数撤销不刷新面板控件**：NodeGraphQt 的 `PropertyChangedCmd` 撤销/重做只写模型属性（`model.set_property`），不回调 `EmbeddedPanelWidget.set_value` —— 撤销滑条 / 裁剪拖拽后，滑条位置与裁剪红框仍停留在撤销前状态（`node.params` 亦不回滚，仅在下次参数变化 / 克隆 / 读预设时重新同步）。库行为，当前接受（原 `docs/nodegraphqt-fixes.md`「已知边界」移入本条；同节的「重命名不重排布局」见第 2 条）。

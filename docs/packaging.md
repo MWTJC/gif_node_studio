@@ -1,8 +1,8 @@
-# 发行打包：需随程序携带的运行时（ImageMagick + gifsicle）
+# 发行打包：需随程序携带的运行时（ImageMagick + gifsicle + gifski）
 
 ## ImageMagick 运行时（Wand 后端）
 
-Wand 通过 ctypes 绑定 MagickWand/MagickCore 动态库，因此**发行包必须包含 ImageMagick 运行时文件**（`magick.exe` CLI 不需要）。运行时目录唯一约定为 `app_root_dir()/runtime/imagemagick/`：打包后（Nuitka standalone / PyInstaller）`app_root_dir()` = exe 所在目录，即 exe 旁 `runtime/imagemagick/`；开发态 `app_root_dir()` 返回**包目录** `src/anime_gif_node_studio`（见 `core/paths.py`），项目根 `runtime/imagemagick/` 不会被探测（见下「运行时发现与回退」）。运行时由 `scripts/prepare_imagemagick_runtime.py` 生成（约 10 MB；源目录 = 脚本顶部 `SOURCE_DIR` 变量，可用环境变量 `IMAGEMAGICK_SOURCE_DIR` 覆盖），清单见下表：
+Wand 通过 ctypes 绑定 MagickWand/MagickCore 动态库，因此**发行包必须包含 ImageMagick 运行时文件**（`magick.exe` CLI 不需要）。运行时目录唯一约定为 `app_root_dir()/runtime/imagemagick/`：打包后（Nuitka standalone / PyInstaller）`app_root_dir()` = exe 所在目录，即 exe 旁 `runtime/imagemagick/`；开发态 `app_root_dir()` 返回**包目录** `src/gif_node_studio`（见 `core/paths.py`），项目根 `runtime/imagemagick/` 不会被探测（见下「运行时发现与回退」）。运行时由 `scripts/prepare_imagemagick_runtime.py` 生成（约 10 MB；源目录 = 脚本顶部 `SOURCE_DIR` 变量，可用环境变量 `IMAGEMAGICK_SOURCE_DIR` 覆盖），清单见下表：
 
 | 类别 | 文件（minimal 实测集 = 13 DLL + 2 coder + thresholds.xml，合计约 10 MB） | 说明 |
 |---|---|---|
@@ -33,7 +33,7 @@ MagickQuantizeImages（原样合成，ADR-0077）、颜色深度含自定义 dia
 - 命中时设置：`MAGICK_HOME`、**`MAGICK_CODER_MODULE_PATH`（= `runtime/imagemagick/modules/coders`，关键，见下）**、`MAGICK_MODULE_PATH`（modules/）、把运行时目录前置到 `PATH`（VC 运行库与依赖 DLL 解析）；`MAGICK_CONFIGURE_PATH` **恒设置**（应用自带 `data/` 目录置于最前，含自定义 `thresholds.xml`）。
 - ⚠ **coder 模块搜索（2026-08 实测根因）**：MagickCore 的 `GetMagickModulePath` 对 coder 模块**只认 `MAGICK_CODER_MODULE_PATH` 环境变量**（`MAGICK_MODULE_PATH` 不参与），且 Windows 分支**不自动拼 `modules/coders/` 子目录**——值必须直接指向含 coder DLL 的目录。缺失时搜索链依次回退：`MAGICK_HOME` 根目录 → exe 目录 → 注册表 `HKLM\SOFTWARE\ImageMagick\<ver>\Q:16\CoderModulesPath`（指向系统 IM 安装路径）→ 用户目录。**若随包 coder 只在 `modules/coders/` 下而漏设该变量，运行时实际加载的是注册表指向的系统 IM coder**——系统 IM 被改名/换机后即报 `MissingDelegateError: NoDecodeDelegateForThisImageFormat`（「完全独立 runtime」失效的实测案例）。修复 = 设置 `MAGICK_CODER_MODULE_PATH` 指向随包 `modules/coders/`；`prepare_imagemagick_runtime.py` 另把 coder 双份复制到运行时根目录兜底（环境变量被覆盖时 `MAGICK_HOME` 分支仍可命中）。
 - 未命中 → **静默回退** wand 的系统解析（`wand_available=True` 但 `home=None`）。wand 0.7.2 在 Windows 的解析顺序：① `MAGICK_HOME`（以此为根穷举 `CORE_RL_wand_*` / `CORE_RL_MagickWand_*` / `libMagickWand*` DLL）；② 仅当 ① 未设时读注册表 `HKLM\SOFTWARE\ImageMagick\Current` 的 `LibPath`（并追加到 PATH）；③ 无条件 `ctypes.util.find_library`（Windows 实现 = 纯遍历 PATH）。
-- ⚠ 开发态 `app_root_dir()` = 包目录（不是项目根）→ 运行时目录解析为 `src/anime_gif_node_studio/runtime/imagemagick/`；`scripts/prepare_imagemagick_runtime.py` 默认即写入该处，Nuitka 打包经 `__main__.py` 的 `--include-data-dir={MAIN_DIRECTORY}/runtime/` 随包携带（exe 旁即为运行时目录）。判断 app 实际用了哪个 IM，以「关于」页 `ImageMagickRuntime.library_path` 为准（`GetModuleFileNameW` 反查实际加载的 DLL）。
+- ⚠ 开发态 `app_root_dir()` = 包目录（不是项目根）→ 运行时目录解析为 `src/gif_node_studio/runtime/imagemagick/`；`scripts/prepare_imagemagick_runtime.py` 默认即写入该处，Nuitka 打包经 `__main__.py` 的 `--include-data-dir={MAIN_DIRECTORY}/runtime/` 随包携带（exe 旁即为运行时目录）。判断 app 实际用了哪个 IM，以「关于」页 `ImageMagickRuntime.library_path` 为准（`GetModuleFileNameW` 反查实际加载的 DLL）。
 - wand 加载器相关变量：只认 `MAGICK_HOME` 与 `WAND_MAGICK_LIBRARY_SUFFIX`；`WAND_MAGICK_LIBRARY_PATH` 为无效变量。⚠ **删/错设 `MAGICK_HOME` 模拟不了后端缺失**——wand 仍会回退 find_library 沿 PATH 加载成功；要模拟缺失须把 ImageMagick 目录从 PATH 剔除（新进程、`import wand` 之前）。
 
 ## CI（GitHub Actions）获取 portable 运行时
@@ -48,7 +48,7 @@ IMAGEMAGICK_SOURCE_DIR="$IM_DIR" python scripts/prepare_imagemagick_runtime.py
 ```
 
 > 判据与 `imagemagick._has_magick_library` 一致（找到含 `CORE_RL_MagickWand*.dll` 的目录）。
-> 脚本默认写入 `src/anime_gif_node_studio/runtime/imagemagick/`（开发态 `app_root_dir()` 所指）；
+> 脚本默认写入 `src/gif_node_studio/runtime/imagemagick/`（开发态 `app_root_dir()` 所指）；
 > 发行版探测的是 exe 旁 `runtime/imagemagick/`——`__main__.py` 的
 > `--include-data-dir={MAIN_DIRECTORY}/runtime/=./runtime/` 把它随包携带。
 
@@ -73,12 +73,25 @@ eternallybored 移植版只有 1.95（缺 1.96 的 `--gamma=oklab` /
   LICENSE（不感染宿主应用；与 ImageMagick 运行时的 License.txt/NOTICE.txt
   模式并存）。
 
+## gifski 运行时（GIF 合成 gifski 后端，AGPL-3.0）
+
+「GIF 合成(gifski)」节点（关键 ADR-0124）通过 CLI 子进程调用
+gifski 1.34.0（官方 Windows CLI，AGPL-3.0-or-later）。运行时目录唯一约定为
+`app_root_dir()/runtime/gifski/`（exe 旁或开发态包目录下），目录内含 `gifski.exe`
+与 `LICENSE`；由 `scripts/prepare_gifski_runtime.py` 从官方 zip 解压准备。
+
+- 探测：`media/gifski.py` 的 `configure_gifski()` 只认 `runtime/gifski/`，进程内幂等只探测一次；
+  缺失时「GIF 合成(gifski)」节点报清晰中文错误，「关于」页显示未找到。
+- 随包：与 ImageMagick / gifsicle 同一条 `--include-data-dir={MAIN_DIRECTORY}/runtime/` 规则，整目录进 dist。
+- 合规：gifski 为 **AGPL-3.0-or-later**——随包分发需附其 LICENSE（`runtime/gifski/LICENSE`）；
+  宿主应用只以子进程调用、不链接其代码（与 gifsicle 的 GPL v2 处理方式同型）。
+
 ## Nuitka standalone 打包（2026-08 修正：exe 启动报错排查）
 
-构建命令（配置写在 `src/anime_gif_node_studio/__main__.py` 的 `# nuitka-project:` 指令里）：
+构建命令（配置写在 `src/gif_node_studio/__main__.py` 的 `# nuitka-project:` 指令里）：
 
 ```bash
-uv run nuitka .\src\anime_gif_node_studio
+uv run nuitka .\src\gif_node_studio
 ```
 
 即 `--mode=standalone --output-dir=dist --enable-plugin=pyside6,upx`，外加两个关键修正：
@@ -100,7 +113,7 @@ uv run nuitka .\src\anime_gif_node_studio
    `AssertionError: av.codec.context`（ModuleNodes.py avoid_duplicates，Nuitka 自身的 bug）。
    升级 PyAV 后若出现新的 `No module named 'av.xxx'`，重跑差分脚本扩充 shim 即可。
 
-验证：`dist/anime_gif_node_studio.dist\anime_gif_node_studio.exe` 应能启动
+验证：`dist/gif_node_studio.dist\gif_node_studio.exe` 应能启动
 （`QT_QPA_PLATFORM=offscreen` 下存活超过数秒即通过导入阶段；修复前 1 秒内退出并打印 traceback）。
 
 ## 用户数据目录（logs / settings.ini / cache 不随程序目录）
