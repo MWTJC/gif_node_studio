@@ -14,6 +14,7 @@ runtime/
 
 # 构建与打包产物
 dist/
+setup/
 build/
 *.build/
 *.dist/

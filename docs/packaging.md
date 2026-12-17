@@ -88,13 +88,13 @@ gifski 1.34.0（官方 Windows CLI，AGPL-3.0-or-later）。运行时目录唯�
 
 ## Nuitka standalone 打包（2026-08 修正：exe 启动报错排查）
 
-构建命令（配置写在 `src/gif_node_studio/__main__.py` 的 `# nuitka-project:` 指令里）：
+构建命令（配置写在 `src/gif_node_studio/__main__.py` 的 `# nuitka-project:` 指令里；本机实测用 `uv run python -m nuitka src/gif_node_studio`，首次需 `--assume-yes-for-downloads` 让 Nuitka 取 Dependency Walker）：
 
 ```bash
-uv run nuitka .\src\gif_node_studio
+uv run python -m nuitka src/gif_node_studio
 ```
 
-即 `--mode=standalone --output-dir=dist --enable-plugin=pyside6,upx`，外加两个关键修正：
+即 `--mode=standalone --output-dir=dist --enable-plugin=pyside6`（不再启用 UPX，见下节），外加两个关键修正：
 
 1. **`--include-module=PySide6.QtSvg`**：NodeGraphQt 经 `Qt.py`（qt_py shim）使用 QtSvg，
    Qt.py 用 `__import__("PySide6.QtSvg")` **动态导入**，Nuitka 静态分析看不到 → standalone 包缺
@@ -115,6 +115,24 @@ uv run nuitka .\src\gif_node_studio
 
 验证：`dist/gif_node_studio.dist\gif_node_studio.exe` 应能启动
 （`QT_QPA_PLATFORM=offscreen` 下存活超过数秒即通过导入阶段；修复前 1 秒内退出并打印 traceback）。
+
+## Nuitka 产物体积裁剪、PE 版本资源与 UPX（ADR-0164 / ADR-0165，2026-12）
+
+入口头注释 `src/gif_node_studio/__main__.py` 是唯一事实源（测试 `tests/test_packaging_contract.py` 守护）：
+
+| 排除项 | 大小 | 选项 | 说明 |
+|---|---|---|---|
+| `qt6pdf.dll` + `imageformats/qpdf.dll` | 4.65 MB | `--noinclude-dlls=*qpdf.dll`、`--noinclude-dlls=*qt6pdf.dll` | 项目无 PDF |
+| `PIL/_avif.pyd` | 1.82 MB | `--nofollow-import-to=PIL._avif` | 输入后缀白名单无 `.avif`；缺 `_avif` 时 Pillow 优雅降级 |
+| `styles` / `tls` Qt 插件族 | 0.92 MB | `--noinclude-qt-plugins=styles`、`--noinclude-qt-plugins=tls`（**每个族一行**，该选项不做逗号拆分） | 固定 Fusion 样式；无网络功能 |
+| `platforms/qdirect2d.dll`、`qminimal.dll` | 1.15 MB | `--noinclude-dlls=*qdirect2d.dll`、`--noinclude-dlls=*qminimal.dll` | 只留 `qwindows` 与 `qoffscreen` |
+| dist 内 `img_resource_rc.py` 源码副本 | 0.20 MB | 删除 `--include-data-files=…/img_resource_rc.py=./` | 该模块已编译进 exe |
+
+- `--noinclude-dlls` 用 `fnmatch` 匹配 dist 内目标路径，须写通配前缀；排除只在构建期生效，**不能事后手删 dist**（封闭世界）。
+- **UPX 已移除**（`--enable-plugin=pyside6`）：同源码 A/B（本机 2026-12-18）——UPX 开：dist 103.17 MiB、安装包 66.06 MB、首跑 `--test` 82.1 s、热跑 3.33 s；UPX 关：dist 240.26 MiB（221 文件，exe 50.85 MiB）、安装包 **63.46 MB**、首跑 16.5–18.3 s、热跑 0.91–0.94 s。安装包反而更小（LZMA 优于 UPX 二次压缩），启动快 3–5 倍、减少加壳误报面；代价是安装后磁盘 +138 MiB。
+- **PE 版本资源**：入口头带 `--company-name=mwtjc`、`--product-name/--file-description="GIF Node Studio"`、`--file-version/--product-version=0.0.0.0`（占位）、`--copyright="Copyright (c) 2026 mwtjc"`。CI 按 tag 同步改写两个 version 行（`.github/workflows/win-release-gitea.yml`）；`scripts/innoSetup.iss` 的 `VersionInfo*` 六项让安装包 exe 也带版本资源（本地 iss 的 `MyAppVersion` 默认 0.4.0，CI 覆盖为 tag 值）。元数据只用于文件属性/日志/清单一致性，**不**直接缓解 SmartScreen。
+- **签名**：阶段仍未签名（需 SignPath Foundation 申请或 OV 证书，见 ADR-0165 与调研 §6）；当前 `setup/*.exe` 未带 Authenticode 签名。
+- 清理重建：改动 `# nuitka-project:` 头后先删 `dist/gif_node_studio.build`（Nuitka 增量缓存不感知 flag 变化）。
 
 ## 用户数据目录（logs / settings.ini / cache 不随程序目录）
 
