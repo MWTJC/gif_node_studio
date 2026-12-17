@@ -1,0 +1,76 @@
+"""画布视图子类：在建线之前拦截非法端口连接（ADR-0161）。
+
+NodeGraphQt 官方扩展点：``NodeGraph(undo_stack=..., viewer=...)``。
+拖拽路径有两道钩子：
+
+- 悬停（``sceneMouseMoveEvent``）每帧调 ``_validate_accept_connection``：返回
+  False 时指针色变紫（库内置 ``[150, 60, 255]``），此处不发提示（会刷屏）；
+- 松手（``apply_live_connection``）在本类提前判定：拒绝时恢复被摘下的旧线
+  （如有）并收起 live pipe，不走父类的 ``connection_changed`` 分支 → 不建新线、
+  不断旧线、不入撤销栈；同时发出 ``connection_rejected(原因)`` 供状态栏提示。
+
+规则本身来自 ``connection_rules.connection_type_mismatch``（与存档清洗、
+执行计划校验共用同一事实源）。
+"""
+
+from __future__ import annotations
+
+from PySide6 import QtCore
+from NodeGraphQt.constants import PortTypeEnum
+from NodeGraphQt.qgraphics.port import PortItem
+from NodeGraphQt.widgets.viewer import NodeViewer
+
+from ..nodes.registry import definition_by_type_identifier
+from .connection_rules import connection_type_mismatch
+
+
+def _rejection_message(from_port, to_port) -> str | None:
+    """按「输出 → 输入」方向取两侧节点定义判定类型；同侧端口对返回 None（交给库处理）。"""
+    if from_port.port_type == PortTypeEnum.OUT.value and to_port.port_type == PortTypeEnum.IN.value:
+        out_port, in_port = from_port, to_port
+    elif to_port.port_type == PortTypeEnum.OUT.value and from_port.port_type == PortTypeEnum.IN.value:
+        out_port, in_port = to_port, from_port
+    else:
+        return None
+    source_node = out_port.node
+    target_node = in_port.node
+    return connection_type_mismatch(
+        definition_by_type_identifier(source_node.type_),
+        source_node.name,
+        out_port.name,
+        definition_by_type_identifier(target_node.type_),
+        target_node.name,
+        in_port.name,
+    )
+
+
+class StudioViewer(NodeViewer):
+    """在库的建线前校验点叠加端口语义类型检查的画布视图。"""
+
+    connection_rejected = QtCore.Signal(str)
+
+    def _validate_accept_connection(self, from_port, to_port):
+        if _rejection_message(from_port, to_port) is not None:
+            return False
+        return super()._validate_accept_connection(from_port, to_port)
+
+    def apply_live_connection(self, event):
+        """松手建线前先做类型判定；拒绝时提示原因并保持画布现状（ADR-0161）。"""
+        if self._LIVE_PIPE.isVisible() and self._start_port is not None:
+            end_port = None
+            for item in self.scene().items(event.scenePos()):
+                if isinstance(item, PortItem):
+                    end_port = item
+                    break
+            if end_port is not None and end_port is not self._start_port:
+                message = _rejection_message(self._start_port, end_port)
+                if message is not None:
+                    # 与父类 restore_connection 分支同语义：把摘下的旧线接回去，
+                    # 清掉 detached 状态，收起 live pipe，不发 connection_changed。
+                    if self._detached_port:
+                        self.establish_connection(self._start_port, self._detached_port)
+                        self._detached_port = None
+                    self.end_live_connection()
+                    self.connection_rejected.emit(message)
+                    return
+        super().apply_live_connection(event)

@@ -149,20 +149,26 @@ def bg_grid_lines(graph):
     graph.set_grid_mode(ViewerEnum.GRID_DISPLAY_LINES.value)
 
 
+def _clear_selection_view_only(graph) -> None:
+    """view 级清空全部选择（不写撤销栈，ADR-0163）。
+
+    选中状态是可入撤销栈的状态：``graph.clear_selection()`` 会压入一条
+    ``clear selection`` 宏（与布局宏混在一起撤销会连带回滚选中）。
+    """
+    for node in graph.all_nodes():
+        node.view.setSelected(False)
+
+
 def layout_graph_down(graph):
-    """
-    Auto layout the nodes down stream.
-    """
-    nodes = graph.selected_nodes() or graph.all_nodes()
-    graph.auto_layout_nodes(nodes=nodes, down_stream=True)
+    """自动布局下游：恒全图（布局入口先 view 级清选，不受当前选中集影响，ADR-0163）。"""
+    _clear_selection_view_only(graph)
+    graph.auto_layout_nodes(nodes=graph.all_nodes(), down_stream=True)
 
 
 def layout_graph_up(graph):
-    """
-    Auto layout the nodes up stream.
-    """
-    nodes = graph.selected_nodes() or graph.all_nodes()
-    graph.auto_layout_nodes(nodes=nodes, down_stream=False)
+    """自动布局上游：恒全图（布局入口先 view 级清选，不受当前选中集影响，ADR-0163）。"""
+    _clear_selection_view_only(graph)
+    graph.auto_layout_nodes(nodes=graph.all_nodes(), down_stream=False)
 
 
 def _collect_layout_ports(node) -> dict[str, list[tuple[str, float]]]:
@@ -220,12 +226,10 @@ def layout_graph_smart(graph):
     - ``v2``：``core.compound_layout.layout_compound``——终点锚定反向分层，终点
       直连输入同列扇入、列内按端口定义序；作为 A/B 对照与 ELK 失败时的回退。
 
-    作用域（ADR-0108 规则 + 背景框闭合）：
-    - 选中 ≥2 项 → 布局选中集，并自动扩展为「含选中节点的背景框及其
-      （传递）嵌套框 + 全部成员」——保证框内节点不被裁剪、嵌套框整体
-      参与；游离选中节点单独布局；
-    - 否则布局全部节点与背景框（只选中 1 个 = 移到原点，无意义；
-      且 connect_to 会意外留下单个选中节点）。
+    作用域（ADR-0163）：恒为全部节点与背景框——入口先 view 级清空全部选择
+    （不写撤销栈），不再按「选中 ≥2 → 只布局选中集 + 背景框闭合」做隐式局部
+    整理（新建节点默认选中 / 背景框连带选中 / connect_to 残留都会触发局部
+    布局，与其余节点叠在一起看起来像布局异常；用户裁定清选、恒全图）。
 
     背景框重设：布局结果直接 ``set_pos`` + ``set_property(width/height)``
     （不用 ``wrap_nodes``——其按位置判定会在成员移动后失真，且自带撤销
@@ -241,40 +245,11 @@ def layout_graph_smart(graph):
     from gif_node_studio.core.graph_layout import GraphNode
     from gif_node_studio.nodes.registry import NODE_CLASSES
 
+    _clear_selection_view_only(graph)
+
     all_nodes = graph.all_nodes()
-    all_backs = [n for n in all_nodes if isinstance(n, BackdropNode)]
-    all_plain = [n for n in all_nodes if not isinstance(n, BackdropNode)]
-
-    selected = graph.selected_nodes()
-    sel_backs = [n for n in selected if isinstance(n, BackdropNode)]
-    sel_plain = [n for n in selected if not isinstance(n, BackdropNode)]
-
-    if len(sel_plain) + len(sel_backs) < 2:
-        # 未选中或只选中 1 个 → 布局全部。
-        layout_backs = all_backs
-        layout_nodes = all_plain
-    else:
-        # 背景框闭合：选中框 ∪ 含选中节点的框 ∪ 其内嵌套框（传递）。
-        keep = {b.id for b in sel_backs}
-        sel_ids = {n.id for n in sel_plain}
-        for b in all_backs:
-            if sel_ids & {m.id for m in b.nodes()}:
-                keep.add(b.id)
-        changed = True
-        while changed:
-            changed = False
-            for b in all_backs:
-                if b.id in keep:
-                    continue
-                if any(b.id in {m.id for m in kb.nodes()} for kb in all_backs if kb.id in keep):
-                    keep.add(b.id)
-                    changed = True
-        layout_backs = [b for b in all_backs if b.id in keep]
-        member_ids = {m.id for b in layout_backs for m in b.nodes() if not isinstance(m, BackdropNode)}
-        layout_nodes = [n for n in all_plain if n.id in member_ids]
-        layout_nodes += [n for n in sel_plain if n.id not in member_ids]
-        if len(layout_nodes) + len(layout_backs) < 2:
-            layout_backs, layout_nodes = all_backs, all_plain
+    layout_backs = [n for n in all_nodes if isinstance(n, BackdropNode)]
+    layout_nodes = [n for n in all_nodes if not isinstance(n, BackdropNode)]
 
     if not layout_nodes and not layout_backs:
         return

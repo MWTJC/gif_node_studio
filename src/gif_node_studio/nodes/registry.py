@@ -211,3 +211,21 @@ def node_definitions(pump: Callable[[], None] | None = None) -> tuple[NodeDefini
 def definition_by_kind(kind: str) -> NodeDefinition:
     """按稳定 kind 解析节点定义（替代 DEFINITIONS_BY_KIND 全局映射）。"""
     return _definitions_by_class()[node_class_by_kind(kind)]
+
+
+_type_identifier_definitions_cache: dict[str, NodeDefinition] | None = None
+
+
+def definition_by_type_identifier(type_identifier: str) -> NodeDefinition | None:
+    """按会话存档 / 画布图形项的 ``type_``（``<__identifier__>.<类名>``）查节点定义。
+
+    记忆化缓存，供拖拽热路径（``StudioViewer`` 悬停校验）调用——只读已构建的
+    定义缓存，不实例化新节点（ADR-0161）。未注册的类型返回 None。
+    """
+    global _type_identifier_definitions_cache
+    if _type_identifier_definitions_cache is None:
+        cache: dict[str, NodeDefinition] = {}
+        for node_class, definition in _definitions_by_class().items():
+            cache[f"{node_class.__identifier__}.{node_class.__name__}"] = definition
+        _type_identifier_definitions_cache = cache
+    return _type_identifier_definitions_cache.get(type_identifier)

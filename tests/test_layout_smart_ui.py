@@ -131,8 +131,9 @@ def test_smart_layout_undo_roundtrip(qt_app, graph):
     assert abs(backdrop.view.height - bh_before) < 1e-6, "背景框高度未随撤销还原"
 
 
-def test_smart_layout_scope_selected_only(qt_app, graph):
-    """选中 ≥2 → 只动选中集；组外游离节点不动。"""
+@pytest.mark.decision("163")
+def test_smart_layout_clears_selection_and_lays_out_whole_graph(qt_app, graph):
+    """残留选中不再触发隐式局部布局：入口清选、恒全图、清选不占撤销命令（ADR-0163）。"""
     a0 = graph.create_node(BlankSequenceNode.type_, name="a0", pos=[0, 0])
     a1 = graph.create_node(BlankSequenceNode.type_, name="a1", pos=[50, 300])
     icon = graph.create_node(IconComposeNode.type_, name="ico")
@@ -141,15 +142,20 @@ def test_smart_layout_scope_selected_only(qt_app, graph):
     free = graph.create_node(BlankSequenceNode.type_, name="游离", pos=[900, 900])
     free_before = (free.x_pos(), free.y_pos())
 
-    _select_only(graph, [a0, a1])
+    _select_only(graph, [a0, a1])  # 选中 2 个（旧规则会只布局选中集，游离节点不动）
+    stack = graph.undo_stack()
+    before_pos = (stack.count(), stack.index())
     layout_graph_smart(graph)
 
-    assert (free.x_pos(), free.y_pos()) == free_before, "游离节点不应被移动"
-    assert a0.x_pos() == a1.x_pos(), "选中集应被整理"
+    assert (free.x_pos(), free.y_pos()) != free_before, "布局应恒为全图：未选中的游离节点也要参与"
+    assert graph.selected_nodes() == [], "布局前应清空全部选择"
+    assert (stack.count(), stack.index())[0] == before_pos[0] + 1, "只能新增 1 条智能布局撤销命令"
+    assert stack.command(stack.index() - 1).text() == "智能布局", "撤销宏内不应混入选中命令"
 
 
-def test_smart_layout_backdrop_closure(qt_app, graph):
-    """选中组内节点 → 闭包扩展到整组（含未选中组内成员）；组外节点不动。"""
+@pytest.mark.decision("163")
+def test_smart_layout_with_selection_lays_out_group_and_outside(qt_app, graph):
+    """选中组内节点仍布局全图（组内未选中成员 + 组外节点都参与），背景框重设包住成员。"""
     a = graph.create_node(BlankSequenceNode.type_, name="a", pos=[100, 100])
     b = graph.create_node(BlankSequenceNode.type_, name="b", pos=[600, 400])
     icon = graph.create_node(IconComposeNode.type_, name="ico")
@@ -160,14 +166,31 @@ def test_smart_layout_backdrop_closure(qt_app, graph):
     free = graph.create_node(BlankSequenceNode.type_, name="游离", pos=[1200, 1200])
     free_before = (free.x_pos(), free.y_pos())
 
-    # 只选中 a 与 icon（组内 2 项）→ 闭包应把整组（含未选中的 b）纳入
     _select_only(graph, [a, icon])
     layout_graph_smart(graph)
 
-    assert (free.x_pos(), free.y_pos()) == free_before, "组外节点不应被移动"
-    # 闭包生效：b（未选中但同组）参与布局 —— 与 a 同为 icon 直连输入，同列
-    assert round(a.x_pos(), 3) == round(b.x_pos(), 3), f"组内未选中成员 b 未参与布局: a={a.x_pos()} b={b.x_pos()}"
-    _assert_inside(backdrop, [a, b, icon], "closure")
+    assert (free.x_pos(), free.y_pos()) != free_before, "组外节点应参与全图布局"
+    assert round(a.x_pos(), 3) == round(b.x_pos(), 3), "未选中的组内成员 b 也应参与布局（同列）"
+    _assert_inside(backdrop, [a, b, icon], "whole-graph")
+    assert graph.selected_nodes() == [], "布局前应清空全部选择"
+
+
+@pytest.mark.decision("163")
+def test_layout_up_down_ignore_selection(qt_app, graph):
+    """上游/下游自动布局入口同样清选、恒全图（三入口对选中的敏感度一致，ADR-0163）。"""
+    from gif_node_studio.ui.hotkeys.hotkey_functions import layout_graph_down, layout_graph_up
+
+    a = graph.create_node(BlankSequenceNode.type_, name="a", pos=[0, 0])
+    b = graph.create_node(BlankSequenceNode.type_, name="b", pos=[500, 100])
+    graph.create_node(IconComposeNode.type_, name="ico", pos=[1200, 900])
+    # 无连线也满足本用例只验证「入口清选 + 不依赖选中集」
+    _select_only(graph, [a, b])
+    layout_graph_down(graph)
+    assert graph.selected_nodes() == [], "layout_graph_down 应先清空选择"
+
+    _select_only(graph, [a, b])
+    layout_graph_up(graph)
+    assert graph.selected_nodes() == [], "layout_graph_up 应先清空选择"
 
 
 def test_smart_layout_logo_preset_end_to_end(qt_app):

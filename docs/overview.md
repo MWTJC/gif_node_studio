@@ -50,6 +50,9 @@
   - `ui/` — UI 适配层（2026-08 收敛为单类，见关键 ADR-0098）：
     - `ui.py` — `MainWindow` 单类（实例状态 + 信号接线 + 全部行为；菜单/节点/视图/执行/预览/存档六职责以区段注释分组，无状态辅助为模块级纯函数）。
     - `session.py` — 节点方案存档保存/旧存档兼容清洗（`save_session_clean` / `sanitize_session_data` / `SessionLoadReport`）。
+    - `session_import.py` — 导入预设的可撤销重放（`replay_session_import` / `select_nodes_view_only`，ADR-0162/ADR-0163）。
+    - `connection_rules.py` — 端口连接合法性规则单一事实源（`connection_type_mismatch`，ADR-0161）。
+    - `studio_viewer.py` — `StudioViewer(NodeViewer)` 画布视图子类：拖拽建线前拦截非法连接（ADR-0161）。
     - `widgets.py` — 节点说明面板（`HelpWidget`）/ 节点库按钮（`LibraryButton`）/ 底部状态栏（`StatusBar`）。
     - `theme.py` — 全局主题应用（`apply_theme`）。
     - `actions.py` — 动作定义唯一登记处（见关键 ADR-0065）。

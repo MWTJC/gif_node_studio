@@ -55,7 +55,10 @@ from ..runner.async_worker import AsyncExecutionWorker, TimedResult
 from .actions import ACTIONS, GRAPH_MENU, MENUBAR, NODE_MENU, PRESETS_SUBMENU, SEP, TOOLBAR
 from .error_report import guard_action, report_exception
 from .fps_meter import FpsMeter, note_viewport_paint
+from .connection_rules import connection_type_mismatch
 from .session import SessionLoadReport, sanitize_session_data, save_session_clean
+from .session_import import replay_session_import, select_nodes_view_only
+from .studio_viewer import StudioViewer
 from .settings_manager import SettingsDialog, SettingsManager, apply_grid_mode, apply_pipe_style
 from .theme import apply_graph_theme, recolor_all_pipes
 from .widgets import HelpWidget, LibraryButton, StatusBar
@@ -113,44 +116,21 @@ def _set_action_shortcut(action, shortcut) -> None:
 
 
 
-def _port_type_of(node, port_name: str, *, is_input: bool):
-    if not isinstance(node, StudioNode):
-        return None
-    ports = node.definition.inputs if is_input else node.definition.outputs
-    for port in ports:
-        if port.name == port_name:
-            return port.type
-    return None
-
-
-
-
-
-def _port_type_label(port_type) -> str:
-    return {
-        PortType.MANIFEST: "格式化清单",
-        PortType.SEQUENCE: "序列图片",
-    }.get(port_type, str(port_type))
-
-
-
-
-
 def _connection_type_mismatch(input_port, output_port):
-    """返回端口类型不符的描述；类型匹配时返回 None。"""
-    expected = _port_type_of(input_port.node(), input_port.name(), is_input=True)
-    actual = _port_type_of(output_port.node(), output_port.name(), is_input=False)
-    if expected is None or actual is None or expected == actual:
-        return None
-    return (
-        "非法连接：{out_name} -> {in_name}"
-    ).format(
-        target=input_port.node().NODE_NAME,
-        in_name=input_port.name(),
-        expected=_port_type_label(expected),
-        source=output_port.node().NODE_NAME,
-        out_name=output_port.name(),
-        actual=_port_type_label(actual),
+    """返回端口类型不符的描述；类型匹配时返回 None。
+
+    规则单一事实源在 ``connection_rules.connection_type_mismatch``（与拖拽拦截、
+    存档清洗共用，ADR-0161）。
+    """
+    in_node = input_port.node()
+    out_node = output_port.node()
+    return connection_type_mismatch(
+        getattr(out_node, "definition", None),
+        out_node.name(),
+        output_port.name(),
+        getattr(in_node, "definition", None),
+        in_node.name(),
+        input_port.name(),
     )
 
 
@@ -393,7 +373,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._view_frozen = False
         # 构造期事件泵动（ADR-0103）：splash 动画在阶段间隙持续推进。
         _pump_startup_events()
-        self.graph = NodeGraph()
+        # 画布视图用 StudioViewer 子类：拖拽建线前拦截非法端口连接（ADR-0161）。
+        # 视图与图共用同一个撤销栈（NodeGraph 官方扩展点 kwargs）。
+        undo_stack = QtGui.QUndoStack(self)
+        viewer = StudioViewer(undo_stack=undo_stack)
+        viewer.connection_rejected.connect(self._on_connection_rejected)
+        self.graph = NodeGraph(undo_stack=undo_stack, viewer=viewer)
         # 节点图壳色（ADR-0117 方案 A）：画布/网格/选中描边；节点体/边框在
         # StudioNode 构造时设置（node_base.py），两者读同一 DARK 令牌。
         apply_graph_theme(self.graph)
@@ -1408,6 +1393,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if prev is None or pos == prev or pos[0] != prev[0]:
             return
         self._sync_params_from_model()
+        # 撤销/重做经 PortConnectedCmd 重建的管线是库默认色：重刷管线色（方案 C）。
+        recolor_all_pipes(self.graph)
 
 
     def _sync_params_from_model(self) -> None:
@@ -1595,15 +1582,20 @@ class MainWindow(QtWidgets.QMainWindow):
             current.set_status("dirty")
 
 
+    def _on_connection_rejected(self, message: str) -> None:
+        """拖拽建线被拦截的原因提示：状态栏显示 3 秒（ADR-0161，不再阻塞弹窗）。"""
+        self.statusBar().showMessage(message, 3000)
+
+
     def _on_port_connected(self, input_port, output_port):
-        """连线建立后立即校验端口类型：不符则撤销连线并提示非法连接。"""
+        """连线建立后的兜底遥测（交互式拖拽已在 StudioViewer 建线前拦截，ADR-0161）。
+
+        程序化建线（不经 viewer）若端口类型不符，只记 warning 并返回，不弹窗、
+        不拆线；执行计划校验 ``_execution_plan`` 会在运行前再次拦住并给出原因。
+        """
         mismatch = _connection_type_mismatch(input_port, output_port)
         if mismatch is not None:
-            try:
-                input_port.disconnect_from(output_port, push_undo=False, emit_signal=False)
-            except Exception:
-                pass
-            QtWidgets.QMessageBox.warning(self, "非法连接", mismatch)
+            logger.warning("非法连接（程序化建线，未拦截）：{}", mismatch)
             return
         self._on_connection_changed(input_port, output_port)
 
@@ -2200,8 +2192,12 @@ class MainWindow(QtWidgets.QMainWindow):
         """把磁盘方案文件**增量合并**进当前画布（文件框「导入方案…」与
         菜单栏「导入预设」子菜单共用，见 ADR-0089）。
 
-        与 ``import_preset`` 相同的合并语义（``clear_session=False``、不清空
-        现有节点），但路径直接传入、不弹文件框；运行中拒绝执行。
+        与 ``import_preset`` 相同的合并语义（不清空现有节点），但路径直接传入、
+        不弹文件框；运行中拒绝执行。
+
+        导入以**单个撤销宏**重放（``session_import.replay_session_import``，
+        ADR-0162）：导入进入撤销栈、导入前历史保留，一次撤销精确回到导入前。
+        导入的新节点全部设为当前选中（view 级，不写撤销栈，ADR-0163）。
 
         阻塞处理：反序列化（NodeGraphQt 建图）与面板绑定（Qt 控件）必须在
         主线程，弱机器上大方案可能阻塞数秒——无法安全异步化（QGraphicsScene/
@@ -2218,35 +2214,47 @@ class MainWindow(QtWidgets.QMainWindow):
             if data is None:
                 return
             self.statusBar().showMessage("正在创建节点…")
+            stack = self.graph.undo_stack()
+            before_pos = (stack.count(), stack.index())
             try:
-                self.graph.deserialize_session(data, clear_session=False, clear_undo_stack=True)
-                # 方案 C：管线色 = 输出端口色（deserialize 建连不触发 port_connected）。
+                new_nodes = replay_session_import(self.graph, data)
+                # 方案 C：管线色 = 输出端口色（connect_to emit_signal=False 不触发 theme 钩子）。
                 recolor_all_pipes(self.graph)
             except Exception as exc:
+                # 重放中途失败：整宏撤销回导入前状态，避免半截导入留在画布。
+                try:
+                    if (stack.count(), stack.index()) != before_pos:
+                        stack.undo()
+                except RuntimeError:
+                    pass
                 logger.exception("导入方案失败: %s", path)
                 QtWidgets.QMessageBox.critical(self, "无法导入方案", f"导入 {path} 失败：{exc}")
                 return
-            all_nodes = self.graph.all_nodes()
-            total = len(all_nodes)
-            imported = 0
-            for index, node in enumerate(all_nodes):
-                if not isinstance(node, StudioNode) or node.id in self.panels:
-                    continue
+            total = len(new_nodes)
+            studio_nodes = [node for node in new_nodes if isinstance(node, StudioNode)]
+            for index, node in enumerate(studio_nodes):
+                # create_node 的 node_created 已绑定面板（_bind_node 幂等）；这里同步
+                # 模型参数 → node.params → 面板控件并置为待运行（新节点 dirty）。
+                # set_values 期间屏蔽面板 changed：逐控件写入会瞬时用「未写到的控件
+                # 默认值」触发 _params_changed，把临时值压进导入撤销宏（净效果为零的
+                # 多余命令）；模型值已由重放写好，无需回调再写一遍。
                 self._bind_node(node)
                 node.params = {k: node.get_property(k) for k in node.params}
-                node.panel.set_values(node.params)
+                node.panel.blockSignals(True)
+                try:
+                    node.panel.set_values(node.params)
+                finally:
+                    node.panel.blockSignals(False)
                 node.output_data = None
                 node.preview_output = None
                 node.output_metadata = {}
                 node.dirty = True
                 node.set_status("dirty")
-                imported += 1
-                if imported % 10 == 0:
-                    self.statusBar().showMessage(f"正在初始化节点 {imported}/{total}…")
+                if (index + 1) % 10 == 0:
+                    self.statusBar().showMessage(f"正在初始化节点 {index + 1}/{total}…")
                     QtWidgets.QApplication.processEvents()
-            # 导入 = 合并进当前画布，属未保存更改。deserialize_session 末尾清空
-            # 撤销栈（count/index 归零），不置 None 会误判干净（ADR-0085）。
-            self._clean_undo_pos = None
+            select_nodes_view_only(self.graph, new_nodes)
+            imported = len(studio_nodes)
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
         self._show_load_report(report, f"已导入 {imported} 个节点")
@@ -2586,6 +2594,11 @@ class MainWindow(QtWidgets.QMainWindow):
                 lines.append(f"「{title}」参数「{param}」取值 {old!r} 已不存在，恢复为默认值")
             if len(report.reset_choices) > 8:
                 lines.append(f"…另有 {len(report.reset_choices) - 8} 个参数恢复默认值")
+        if report.illegal_connections:
+            for message in report.illegal_connections[:8]:
+                lines.append(f"已忽略{message}")
+            if len(report.illegal_connections) > 8:
+                lines.append(f"…另有 {len(report.illegal_connections) - 8} 条非法连线被忽略")
         self.statusBar().showMessage("方案已读取，部分旧参数不兼容（详见提示）")
         QtWidgets.QMessageBox.warning(self, "旧存档兼容", "\n".join(lines))
 

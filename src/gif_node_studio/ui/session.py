@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from loguru import logger
 
 from ..nodes.definitions import ChoiceParam, NodeDefinition
+from .connection_rules import connection_type_mismatch
 
 # ---------------------------------------------------------------------------
 # 节点方案存档：剥离纯 UI 字段
@@ -67,14 +68,22 @@ class SessionLoadReport:
     # (type_, 节点标题) —— 当前未注册的节点类型（NodeGraphQt 静默跳过该节点）
     reset_choices: list[tuple[str, str, str]] = field(default_factory=list)
     # (节点标题, 参数名, 旧值) —— choice 取值已不在当前选项内，回退到默认值
+    illegal_connections: list[str] = field(default_factory=list)
+    # 端口类型不符被剔除的存档连线（原因文案，ADR-0161）
 
     def has_adjustments(self) -> bool:
-        return bool(self.dropped_params or self.unknown_types or self.reset_choices)
+        return bool(
+            self.dropped_params
+            or self.unknown_types
+            or self.reset_choices
+            or self.illegal_connections
+        )
 
 
-# type_ → (该节点类型当前接受的自定义属性名集合, 参数定义或 None)。按
-# type_ 记忆化：一个进程内节点注册是静态的，同一类型只需实例化一次。
-_NODE_COMPAT_CACHE: dict[str, tuple[frozenset[str], NodeDefinition | None]] = {}
+# (factory, type_ identifier) → (该节点类型当前接受的自定义属性名集合, 参数定义或 None)。
+# 按 factory 区分并记忆化：一个进程内生产只有一个工厂，但测试会用空/桩工厂；
+# 只按 identifier 记忆化会让桩工厂复用真实工厂的缓存（unknown_types 断言失效）。
+_NODE_COMPAT_CACHE: dict[tuple[object, str], tuple[frozenset[str], NodeDefinition | None]] = {}
 
 
 # 端口改名兼容映射（type_ → {旧端口名: 新端口名}）。端口命名新规：多输入节点
@@ -142,8 +151,9 @@ def _node_compat_info(identifier: str, factory) -> tuple[frozenset[str], NodeDef
     （node_parameters）以及未来任何新增自定义属性都会自动包含，不随
     StudioNode 的参数声明方式漂移。
     """
-    if identifier in _NODE_COMPAT_CACHE:
-        return _NODE_COMPAT_CACHE[identifier]
+    cache_key = (factory, identifier)
+    if cache_key in _NODE_COMPAT_CACHE:
+        return _NODE_COMPAT_CACHE[cache_key]
     node_class = factory.nodes.get(identifier)
     if node_class is None:
         return None
@@ -152,7 +162,7 @@ def _node_compat_info(identifier: str, factory) -> tuple[frozenset[str], NodeDef
         frozenset(node.model.properties) | frozenset(node.model.custom_properties),
         getattr(node, "definition", None),
     )
-    _NODE_COMPAT_CACHE[identifier] = cached
+    _NODE_COMPAT_CACHE[cache_key] = cached
     return cached
 
 
@@ -174,6 +184,10 @@ def sanitize_session_data(data: dict, factory) -> SessionLoadReport:
       加载后提示用户。
     """
     report = SessionLoadReport()
+
+    # 节点 id → 定义/标题（非法连线判定要按 id 查两侧节点定义）
+    definitions_by_id: dict[str, NodeDefinition | None] = {}
+    titles_by_id: dict[str, str] = {}
 
     # 已删除节点的旧存档先改写为新节点类型（ADR-0134：色相调整 → 色相/饱和度），
     # 之后的清洗按新节点定义进行——旧存档零丢失且不产生 unknown_types 噪音。
@@ -201,6 +215,8 @@ def sanitize_session_data(data: dict, factory) -> SessionLoadReport:
                 report.unknown_types.append((str(identifier), title))
             continue
         allowed, definition = info
+        definitions_by_id[n_id] = definition
+        titles_by_id[n_id] = title
         custom = n_data.get("custom")
         if not isinstance(custom, dict):
             continue
@@ -217,7 +233,53 @@ def sanitize_session_data(data: dict, factory) -> SessionLoadReport:
                 _coerce_choices(nested, definition, title, reported)
     # 端口改名兼容：在 graph.load_session 之前改写连线端点（见 _PORT_RENAME_MAP）。
     _remap_connection_ports(data)
+    # 非法连线（端口类型不符）剔除：拖拽侧已在建线前拦截，这里兜底旧存档/手改存档
+    # （ADR-0161）。
+    _drop_illegal_connections(data, definitions_by_id, titles_by_id, report)
     return report
+
+
+def _drop_illegal_connections(
+    data: dict,
+    definitions_by_id: dict[str, NodeDefinition | None],
+    titles_by_id: dict[str, str],
+    report: SessionLoadReport,
+) -> None:
+    """剔除存档里端口类型不符的连线并写入读取报告（ADR-0161）。
+
+    判定与拖拽拦截、执行计划校验共用 ``connection_rules.connection_type_mismatch``。
+    未注册节点的定义缺失（None）或端口名匹配不到时不判定，交给反序列化静默跳过。
+    """
+    connections = data.get("connections")
+    if not isinstance(connections, list):
+        return
+    kept: list = []
+    for connection in connections:
+        if not isinstance(connection, dict):
+            kept.append(connection)
+            continue
+        in_ep, out_ep = connection.get("in"), connection.get("out")
+        if not (isinstance(in_ep, (list, tuple)) and len(in_ep) == 2):
+            kept.append(connection)
+            continue
+        if not (isinstance(out_ep, (list, tuple)) and len(out_ep) == 2):
+            kept.append(connection)
+            continue
+        in_id, in_name = in_ep
+        out_id, out_name = out_ep
+        message = connection_type_mismatch(
+            definitions_by_id.get(out_id),
+            titles_by_id.get(out_id, str(out_id)),
+            out_name,
+            definitions_by_id.get(in_id),
+            titles_by_id.get(in_id, str(in_id)),
+            in_name,
+        )
+        if message is not None:
+            report.illegal_connections.append(message)
+            continue
+        kept.append(connection)
+    data["connections"] = kept
 
 
 def _remap_connection_ports(data: dict) -> None:

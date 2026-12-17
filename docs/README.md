@@ -53,6 +53,7 @@
   - [ADR-0131–ADR-0140](decisions/README.md#131-140)
   - [ADR-0141–ADR-0150](decisions/README.md#141-150)
   - [ADR-0151–ADR-0160](decisions/README.md#151-160)
+  - [ADR-0161–ADR-0170](decisions/README.md#161-170)
 
 ### 4. 质量与发布
 
