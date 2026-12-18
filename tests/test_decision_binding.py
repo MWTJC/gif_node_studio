@@ -25,7 +25,7 @@ def test_decision_markers_reference_recorded_decisions(request):
     assert index, "未解析到任何决策记录（docs/decisions/*.md 的 `## N. 标题`）"
     unknown = sorted(
         {
-            f"{item.nodeid} → #{number}"
+            f"{item.nodeid} → ADR-{int(number):04d}"
             for item in request.session.items
             for number in decision_numbers(item)
             if number not in index

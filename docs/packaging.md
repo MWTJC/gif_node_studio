@@ -136,7 +136,7 @@ uv run python -m nuitka src/gif_node_studio
 
 ## 用户数据目录（logs / settings.ini / cache 不随程序目录）
 
-> 关键 ADR-0084。
+> 关键决策 ADR-0084。
 
 发行版经 Inno 安装到 `C:\Program Files` 后，exe 目录对**非管理员只读**——若
 `settings.ini` / `logs/` / `cache/` 仍写在 exe 旁，普通用户启动即崩溃

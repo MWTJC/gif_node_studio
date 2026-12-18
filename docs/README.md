@@ -36,7 +36,7 @@
 
 关键决策按时间线整理，每条一个文件 `decisions/NNNN.md`（编号即 ID），可被其它页面直接链接：
 
-- [决策记录总览](decisions/README.md)（按编号索引的单一列表）
+- [决策记录总览](decisions/README.md)（按编号索引的单一列表；引用记号 `ADR-NNNN`，如 `ADR-0172`）
 
 ### 4. 质量与发布
 

@@ -42,5 +42,5 @@ def decision_lines(item) -> list[str]:
     for number in decision_numbers(item):
         title, volume = index.get(number, ("未在决策记录中找到该编号", ""))
         where = f"docs/decisions/{volume}#d{number}" if volume else "docs/decisions/"
-        lines.append(f"[决策 #{number}] {title}  ←  {where}")
+        lines.append(f"[ADR-{int(number):04d}] {title}  ←  {where}")
     return lines
