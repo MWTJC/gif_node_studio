@@ -414,6 +414,16 @@ class SettingsManager:
             raw = str(path)
         self.set(key, raw)
 
+    # --- 节点库分类折叠记忆（设置界面不可见，与 dialog/* 同类） ---
+
+    def library_collapsed_categories(self) -> frozenset[str]:
+        """上次折叠的节点库分类名集合（空集 = 全部展开）。"""
+        raw = self.get("library/collapsed_categories", "")
+        return frozenset(part for part in str(raw).split(",") if part)
+
+    def set_library_collapsed_categories(self, names) -> None:
+        self.set("library/collapsed_categories", ",".join(sorted(str(name) for name in names)))
+
     # --- 重置 ---
 
     def reset(self) -> None:
@@ -434,6 +444,8 @@ class SettingsManager:
         # 文件对话框目录记忆：重置后回到无记忆状态（'' → 对话框回落当前目录）。
         for key in ("dialog/export_dir", "dialog/import_dir"):
             self._settings.remove(key)
+        # 节点库折叠记忆：重置后全部展开。
+        self._settings.remove("library/collapsed_categories")
         self._settings.sync()
 
 

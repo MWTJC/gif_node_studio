@@ -21,7 +21,7 @@
 7. **GIF 后端**：仅使用 Wand（不再需要 `magick.exe` CLI）。若部署环境连 ImageMagick 动态库都没有，GIF 解包/导出会报错（视频链路不受影响）；发行时需随程序携带 ImageMagick 运行时（[发行打包](packaging.md)）。
 8. **进度粒度**：移除 `MagickSetImageProgressMonitor` 后（关键 ADR-0012），GIF 的
    coalesce/量化/优化等长操作期间进度条为不确定态（逐帧/逐阶段仍有显式进度）。
-9. **测试现状**：共 375 项（offscreen，`QT_QPA_PLATFORM=offscreen`），每条用例绑定决策（见关键 ADR-0150），覆盖目录/构造/预设
+9. **测试现状**：共 386 项（offscreen，`QT_QPA_PLATFORM=offscreen`），每条用例绑定决策（见关键 ADR-0150），覆盖目录/构造/预设
    往返/预览/合成语义/颜色深度/序列处理/设置/导出并行/通道合并/右键菜单/空闲暂停/非法连接拦截/导入可撤销重放/打包契约/数值端口与数值节点等；
    详细清单与注意点见
    [验证方式](testing.md)。

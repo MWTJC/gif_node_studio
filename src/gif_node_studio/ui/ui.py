@@ -62,7 +62,13 @@ from .session_import import replay_session_import, select_nodes_view_only
 from .studio_viewer import StudioViewer
 from .settings_manager import SettingsDialog, SettingsManager, apply_grid_mode, apply_pipe_style
 from .theme import apply_graph_theme, recolor_all_pipes
-from .widgets import HelpWidget, LibraryButton, StatusBar
+from .widgets import (
+    HelpWidget,
+    LibraryButton,
+    LibraryCategorySection,
+    LibraryFilterEdit,
+    StatusBar,
+)
 
 # PNG 序列导出默认文件名前缀（导出时弹保存框的默认文件名）。
 PNG_EXPORT_DEFAULT_PREFIX = "sequence_"
@@ -668,17 +674,48 @@ class MainWindow(QtWidgets.QMainWindow):
     # ===== 区段 1：菜单/工具栏/节点库/右键菜单构建（原 MainWindowMenusMixin） =====
 
     def _build_node_library(self):
+        # 节点库检索与折叠（ADR-0172）：
+        # - 过滤行固定在滚动区上方（滚动分类列表时输入框不消失）；关键字按标题过滤，
+        #   空白分隔的多词 = 全部命中；过滤期间命中的分类强制展开、无命中的整组隐藏，
+        #   清空后按折叠记忆还原；
+        # - 分类可折叠（Qt 原生 QGroupBox 不支持折叠 → widgets.LibraryCategorySection），
+        #   折叠记忆存 settings（library/collapsed_categories），跨会话保留；
+        # - node_category_groups[category] 仍是每分类的按钮容器（section.content）：
+        #   其 layout 只含 LibraryButton，「每分类一按钮组」的既有契约不变。
         self.node_library_dock = QtWidgets.QDockWidget("节点库", self)
         self.node_library_dock.setFeatures(QtWidgets.QDockWidget.DockWidgetFeature.NoDockWidgetFeatures)
         self.node_library_dock.setFixedWidth(280)
+        self._collapsed_categories: set[str] = set(self.settings.library_collapsed_categories())
+        self.node_category_sections: dict[NodeCategory, LibraryCategorySection] = {}
+        self.node_category_groups = {}
+        self.node_category_buttons: dict[NodeCategory, list[LibraryButton]] = {}
+
+        self.library_filter = LibraryFilterEdit()
+        self.library_filter.setPlaceholderText("输入关键字过滤节点")
+        self.library_filter.setClearButtonEnabled(True)
+        self.library_filter.textChanged.connect(self._apply_library_filter)
+        self.library_collapse_all_button = QtWidgets.QToolButton()
+        self.library_collapse_all_button.setAutoRaise(True)
+        self.library_collapse_all_button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.library_collapse_all_button.clicked.connect(self._on_library_collapse_all_clicked)
+        filter_row = QtWidgets.QHBoxLayout()
+        filter_row.setContentsMargins(0, 0, 0, 0)
+        filter_row.addWidget(self.library_filter, 1)
+        filter_row.addWidget(self.library_collapse_all_button)
+
         container = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(container)
+        self.library_empty_label = QtWidgets.QLabel("没有匹配的节点")
+        self.library_empty_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.library_empty_label.setStyleSheet("color:#9aa0aa;")
+        self.library_empty_label.setVisible(False)
+        layout.addWidget(self.library_empty_label)
         for category in NodeCategory:
-            box = QtWidgets.QGroupBox(category.value)
-            # 列表式：每分类一组单列 QVBoxLayout（整行「左图标+右标题」按钮，
-            # 曾改为 2 列方形网格但使用效率不高，已按 git 历史改回列表式）。
-            group = QtWidgets.QVBoxLayout(box)
-            self.node_category_groups[category] = box
+            section = LibraryCategorySection(category.value)
+            self.node_category_sections[category] = section
+            self.node_category_groups[category] = section.content
+            buttons: list[LibraryButton] = []
+            self.node_category_buttons[category] = buttons
             # pump（ADR-0103）：node_definitions 首次调用 = 46 个节点控件
             # 实例化的耗时热点（~0.6s），其内部每 4 个节点泵动一次事件循环，
             # splash 动画在热点期间持续推进；缓存命中后 pump 不再被调用。
@@ -687,7 +724,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 button.hover_entered.connect(self._on_library_hover)
                 button.hover_left.connect(self._on_library_leave)
                 button.clicked.connect(lambda _checked=False, kind=definition.kind: self.create_node(kind))
-                group.addWidget(button)
+                section.body_layout().addWidget(button)
+                buttons.append(button)
             if category is NodeCategory.BACKDROP:
                 # 背景框不是 StudioNode（不在 NODE_CLASSES 注册表/执行链中）：
                 # 单独添加按钮，点击走 create_backdrop。
@@ -695,8 +733,11 @@ class MainWindow(QtWidgets.QMainWindow):
                 button.hover_entered.connect(self._on_library_hover)
                 button.hover_left.connect(self._on_library_leave)
                 button.clicked.connect(lambda _checked=False: self.create_backdrop())
-                group.addWidget(button)
-            layout.addWidget(box)
+                section.body_layout().addWidget(button)
+                buttons.append(button)
+            section.set_expanded(category.value not in self._collapsed_categories)
+            section.toggled.connect(lambda expanded, cat=category: self._on_library_category_toggled(cat, expanded))
+            layout.addWidget(section)
         layout.addStretch()
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
@@ -717,11 +758,73 @@ class MainWindow(QtWidgets.QMainWindow):
         outer = QtWidgets.QWidget()
         outer_layout = QtWidgets.QVBoxLayout(outer)
         outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.addLayout(filter_row)
         outer_layout.addWidget(scroll, 1)
         outer_layout.addWidget(self.progress_label)
         outer_layout.addWidget(self.progress_bar)
         self.node_library_dock.setWidget(outer)
         self.addDockWidget(QtCore.Qt.DockWidgetArea.LeftDockWidgetArea, self.node_library_dock)
+        self._sync_library_collapse_all_button()
+
+    # --- 节点库：关键字过滤与分类折叠（ADR-0172） ---
+
+    def _apply_library_filter(self, text: str) -> None:
+        """按关键字过滤节点库按钮：空白分隔的多词 = 全部命中（标题，忽略大小写）。
+
+        过滤期间：命中的分类强制展开、无命中的分类整组隐藏；折叠记忆不被改写，
+        清空关键字后各组按记忆状态还原。全部折叠/展开按钮在过滤期间禁用。
+        """
+        tokens = [token for token in text.lower().split() if token]
+        filtering = bool(tokens)
+        any_match = False
+        for category, section in self.node_category_sections.items():
+            hits = 0
+            for button in self.node_category_buttons[category]:
+                matched = (not filtering) or all(token in button.text().lower() for token in tokens)
+                button.setVisible(matched)
+                hits += int(matched)
+            if filtering:
+                section.setVisible(hits > 0)
+                section.set_expanded(hits > 0)
+                any_match = any_match or hits > 0
+            else:
+                section.setVisible(True)
+                section.set_expanded(category.value not in self._collapsed_categories)
+        self.library_empty_label.setVisible(filtering and not any_match)
+        self.library_collapse_all_button.setEnabled(not filtering)
+        self._sync_library_collapse_all_button()
+        if self._hovered_button is not None and self._hovered_button.isHidden():
+            self._hovered_button = None
+            self._refresh_help()
+
+    def _on_library_category_toggled(self, category, expanded: bool) -> None:
+        """用户点击组头：更新折叠记忆并持久化。"""
+        if expanded:
+            self._collapsed_categories.discard(category.value)
+        else:
+            self._collapsed_categories.add(category.value)
+        self.settings.set_library_collapsed_categories(self._collapsed_categories)
+        self._sync_library_collapse_all_button()
+
+    def _all_library_categories_collapsed(self) -> bool:
+        return all(not section.is_expanded() for section in self.node_category_sections.values())
+
+    def _on_library_collapse_all_clicked(self) -> None:
+        """全部折叠 / 全部展开（按钮文案随当前状态切换）。"""
+        collapse = not self._all_library_categories_collapsed()
+        for category, section in self.node_category_sections.items():
+            section.set_expanded(not collapse)
+            if collapse:
+                self._collapsed_categories.add(category.value)
+            else:
+                self._collapsed_categories.discard(category.value)
+        self.settings.set_library_collapsed_categories(self._collapsed_categories)
+        self._sync_library_collapse_all_button()
+
+    def _sync_library_collapse_all_button(self) -> None:
+        self.library_collapse_all_button.setText(
+            "全部展开" if self._all_library_categories_collapsed() else "全部折叠"
+        )
 
     # --- 不稳定警告（faulthandler 心跳检测，GUI 线程执行） ---
 

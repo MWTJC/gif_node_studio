@@ -113,6 +113,83 @@ class LibraryButton(QtWidgets.QPushButton):
         super().leaveEvent(event)
 
 
+class LibraryFilterEdit(QtWidgets.QLineEdit):
+    """节点库过滤输入框：Esc 清空当前关键字（textChanged 由外部接管过滤）。"""
+
+    def keyPressEvent(self, event):
+        if event.key() == QtCore.Qt.Key.Key_Escape and self.text():
+            self.clear()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+class LibraryCategorySection(QtWidgets.QWidget):
+    """节点库分类折叠容器：可点组头（箭头）+ 按钮内容区。
+
+    Qt 原生 QGroupBox 不支持折叠，故由「组头 QToolButton + 内容 QWidget」两段组成。
+    ``content`` 是对外契约的按钮容器（``MainWindow.node_category_groups[category]``）：
+    它的 layout 只放 LibraryButton，既有「每分类一按钮组」的遍历契约不变。
+
+    ``set_expanded`` 是程序设置（不发 toggled）；用户点组头才发 ``toggled``，
+    由主窗口据此写折叠记忆（过滤期间程序会强制展开命中分类，不污染记忆）。
+    """
+
+    toggled = QtCore.Signal(bool)  # True = 展开（仅用户点击组头时发出）
+
+    _HEADER_QSS = (
+        "QToolButton { font-weight: bold; text-align: left; "
+        "padding: 4px 2px; border: none; }"
+    )
+
+    def __init__(self, title: str, parent=None):
+        super().__init__(parent)
+        self.header = QtWidgets.QToolButton(self)
+        self.header.setText(title)
+        self.header.setCheckable(True)
+        self.header.setChecked(True)
+        self.header.setAutoRaise(True)
+        self.header.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.header.setArrowType(QtCore.Qt.ArrowType.DownArrow)
+        self.header.setStyleSheet(self._HEADER_QSS)
+        self.header.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.header.clicked.connect(self._on_header_clicked)
+
+        self.content = QtWidgets.QWidget(self)
+        self._content_layout = QtWidgets.QVBoxLayout(self.content)
+        self._content_layout.setContentsMargins(0, 0, 0, 0)
+        self._content_layout.setSpacing(2)
+
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self.header)
+        layout.addWidget(self.content)
+
+    def body_layout(self) -> QtWidgets.QVBoxLayout:
+        """按钮容器布局：调用方把 LibraryButton 加到这里。"""
+        return self._content_layout
+
+    def title(self) -> str:
+        return self.header.text()
+
+    def is_expanded(self) -> bool:
+        return self.header.isChecked()
+
+    def set_expanded(self, expanded: bool) -> None:
+        """程序设置折叠状态（不发 toggled、不写折叠记忆）。"""
+        expanded = bool(expanded)
+        self.header.setChecked(expanded)
+        self.header.setArrowType(
+            QtCore.Qt.ArrowType.DownArrow if expanded else QtCore.Qt.ArrowType.RightArrow
+        )
+        self.content.setVisible(expanded)
+
+    def _on_header_clicked(self, checked: bool) -> None:
+        self.set_expanded(checked)
+        self.toggled.emit(checked)
+
+
 class StatusBar(QtWidgets.QStatusBar):
     """底部状态栏（继承重写）。
 
