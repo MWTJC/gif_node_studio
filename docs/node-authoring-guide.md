@@ -28,7 +28,7 @@
 | 3 节点类 | `nodes/<分类>_nodes.py` | 具体节点类（声明 + execute + docstring） |
 | 4 注册 | `nodes/registry.py` | import + 插入 `NODE_CLASSES`（唯一有序注册表） |
 | 5 测试 | `tests/test_<节点>.py` | 后端语义 + 节点定义/execute + 注册 |
-| 6 文档 | `docs/nodes/<分类>.md`（与 `docs/nodes/README.md`）/ `README.md` / `docs/decisions/*` / `docs/decisions/README.md` | 节点行与计数、特性、决策条目、卷目录 |
+| 6 文档 | `docs/nodes/<分类>.md`（与 `docs/nodes/README.md`）/ `README.md` / `docs/decisions/*` / `docs/decisions/README.md` | 节点行与计数、特性、决策条目、索引行 |
 | 7 收尾 | — | 全量 pytest + 自检 SMOKE_OK + 行尾 CRLF |
 
 > UI 零改动：面板完全由节点声明驱动，新增普通节点不需要碰 `ui/`。
@@ -146,7 +146,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")   # 模块顶部，先于 
 2. 根 `README.md`：特性列表补上节点名（一行内加词，别展开）；
 3. 决策记录：新条目新建 `docs/decisions/NNNN.md`（编号连续、4 位零填充、不重排不删号；
    首行 `<a id="dN"></a>` 短锚点，标题为 H1 `# N. 标题`）——写清 背景/改动/验证，引用
-   测试文件与项数；配套更新 `docs/decisions/README.md` 对应编号段的索引（追加一行）；
+   测试文件与项数；配套在 `docs/decisions/README.md` 索引末尾追加一行；
 4. 涉及文档中心目录引用（新增指南页、节点计数等）时同步 `docs/README.md`。
 
 ## 7. 收尾验证

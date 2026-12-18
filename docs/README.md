@@ -36,25 +36,7 @@
 
 关键决策按时间线整理，每条一个文件 `decisions/NNNN.md`（编号即 ID），可被其它页面直接链接：
 
-- [决策记录总览](decisions/README.md)
-  - [ADR-0001–ADR-0010](decisions/README.md#1-10)
-  - [ADR-0011–ADR-0020](decisions/README.md#11-20)
-  - [ADR-0021–ADR-0030](decisions/README.md#21-30)
-  - [ADR-0031–ADR-0040](decisions/README.md#31-40)
-  - [ADR-0041–ADR-0050](decisions/README.md#41-50)
-  - [ADR-0051–ADR-0060](decisions/README.md#51-60)
-  - [ADR-0061–ADR-0070](decisions/README.md#61-70)
-  - [ADR-0071–ADR-0080](decisions/README.md#71-80)
-  - [ADR-0081–ADR-0090](decisions/README.md#81-90)
-  - [ADR-0091–ADR-0100](decisions/README.md#91-100)
-  - [ADR-0101–ADR-0110](decisions/README.md#101-110)
-  - [ADR-0111–ADR-0120](decisions/README.md#111-120)
-  - [ADR-0121–ADR-0130](decisions/README.md#121-130)
-  - [ADR-0131–ADR-0140](decisions/README.md#131-140)
-  - [ADR-0141–ADR-0150](decisions/README.md#141-150)
-  - [ADR-0151–ADR-0160](decisions/README.md#151-160)
-  - [ADR-0161–ADR-0170](decisions/README.md#161-170)
-  - [ADR-0171–#180](decisions/README.md#171-180)
+- [决策记录总览](decisions/README.md)（按编号索引的单一列表）
 
 ### 4. 质量与发布
 
