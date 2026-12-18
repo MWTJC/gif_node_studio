@@ -48,9 +48,17 @@ class EmbeddedPanelWidget(NodeBaseWidget):
 
     def sync_geometry(self) -> None:
         """Propagate a changing QWidget size through the proxy to NodeGraphQt."""
+        container = self.widget()
+        if container is not None and not container.isVisible():
+            # proxy 模式（视野缩小）把内嵌面板整棵子树 setVisible(False) 后，
+            # Qt 不再对隐藏子树做布局失效传播：panel.adjustSize() /
+            # layout().activate() / container.adjustSize() 全成空操作，
+            # container.sizeHint() 只剩「宽旧高旧或半更新」的值 → 代理宽度
+            # 停在旧内容尺寸、高度却已新 → 节点板宽度错、高度对（ADR-0167）。
+            # 自底向上逐层 invalidate + activate 才能把新的子控件尺寸推上去。
+            self._relayout_hidden_tree(container)
         self.panel.updateGeometry()
         self.panel.adjustSize()
-        container = self.widget()
         if container is not None:
             container.layout().invalidate()
             container.layout().activate()
@@ -59,6 +67,17 @@ class EmbeddedPanelWidget(NodeBaseWidget):
         if self.node is not None:
             self.node.view.prepareGeometryChange()
             self.node.view.draw_node()
+
+    @classmethod
+    def _relayout_hidden_tree(cls, root: QtWidgets.QWidget) -> None:
+        """自底向上对每个有布局的控件 invalidate + activate（隐藏态专用）。"""
+        for child in root.children():
+            if isinstance(child, QtWidgets.QWidget):
+                cls._relayout_hidden_tree(child)
+        layout = root.layout()
+        if layout is not None:
+            layout.invalidate()
+            layout.activate()
 
     def get_value(self):
         return self.panel.values()

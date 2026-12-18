@@ -23,8 +23,10 @@ class CropOverlayWidget(QtWidgets.QWidget):
 
     - 坐标约定：内部状态为归一化值（0~1），与 ``CropSpec`` 一致；
     - 显示模式：
-      * ``1:1``（默认，``set_1to1(True)``）：预览框 = 素材物理像素 ÷ 当前
-        DPR（跟随图片，不缩放不裁剪），内容按设备像素 1:1 绘制（关平滑）——
+      * ``1:1``（默认，``set_1to1(True)``）：预览框 = max(素材物理像素 ÷ 当前
+        DPR, 200×200)（跟随图片、**只放不缩**：小素材居中留边，运行前后/
+        存盘读盘节点尺寸一致，ADR-0166；不缩放不裁剪），内容按设备像素
+        1:1 绘制（关平滑）——
         与 ``CheckerPreviewLabel`` 的 1:1 终版语义一致（见预览 DPI ADR-0086），
         裁剪交互直接面对原始像素；跨屏后由 MainWindow 按窗口实时 DPR 调
         ``refresh_dpr(dpr)`` 重建框尺寸；
@@ -176,25 +178,27 @@ class CropOverlayWidget(QtWidgets.QWidget):
     def _content_rect(self) -> QtCore.QRectF:
         """内容绘制/坐标映射矩形（逻辑单位）：
 
-        - 1:1 模式：素材物理像素 ÷ 当前 DPR 的精确矩形（``(0, 0, w/dpr,
-          h/dpr)``），与绘制一致；控件尺寸为取整后的同一矩形，映射与绘制
-          不因取整错位；
+        - 1:1 模式：素材物理像素 ÷ 当前 DPR 的精确矩形，控件内居中（控件
+          尺寸 ≥ 该矩形：小素材按只放不缩下限 SIZE 撑开，见 ``_update_size``
+          与 ADR-0166），偏移按设备像素取整——映射与绘制不因取整错位；
         - 适配模式：``fitted_rect``（等比适配、居中）。
         """
         if self._mode_1to1 and self._pixmap is not None:
             dpr = self._current_dpr()
-            return QtCore.QRectF(
-                0.0, 0.0,
-                self._pixmap.width() / dpr,
-                self._pixmap.height() / dpr,
-            )
+            w = self._pixmap.width() / dpr
+            h = self._pixmap.height() / dpr
+            dx = max(0, int((self.width() * dpr - self._pixmap.width()) / 2.0))
+            dy = max(0, int((self.height() * dpr - self._pixmap.height()) / 2.0))
+            return QtCore.QRectF(dx / dpr, dy / dpr, w, h)
         return self.fitted_rect(self.size(), self._image_size())
 
     def _update_size(self) -> None:
         """按当前模式/内容/DPR 重算固定尺寸；变化时发 geometry_changed。
 
-        1:1 = 素材物理像素 ÷ 当前 DPR（框跟随图片与所在屏幕缩放）；无内容
-        或适配模式维持固定 200×200。仅尺寸变化才 setFixedSize + 发信号
+        1:1 = 素材物理像素 ÷ 当前 DPR，**只放不缩**（下限 SIZE×SIZE）：小素材
+        不再让画布（进而节点板）小于空载尺寸——运行前后/存盘读盘节点尺寸
+        一致，布局与背景框归属稳定（ADR-0166）；大素材照旧撑框。无内容
+        或适配模式维持固定 SIZE×SIZE。仅尺寸变化才 setFixedSize + 发信号
         （避免节点重排风暴）。
         """
         if self._mode_1to1 and self._pixmap is not None:
@@ -202,7 +206,7 @@ class CropOverlayWidget(QtWidgets.QWidget):
             new_size = QtCore.QSize(
                 int(self._pixmap.width() / dpr + 0.5),
                 int(self._pixmap.height() / dpr + 0.5),
-            )
+            ).expandedTo(QtCore.QSize(self.SIZE, self.SIZE))
             if new_size != self.size():
                 self.setFixedSize(new_size)
                 self.geometry_changed.emit()

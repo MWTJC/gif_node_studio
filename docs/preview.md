@@ -22,8 +22,10 @@
   linked=("aspect",), data_source="first_frame", widget_factory=make_crop_panel)`
   + `PanelSpec(preview_1to1=True)`（ADR-0109）——面板按声明自动构造
   `CropOverlayPanel`（`nodes/crop_overlay.py`：画布 + 结果缩略图 + 数值只读，
-  内嵌纵横比联动），**1:1 模式**：预览框 = 素材物理像素 ÷ 当前 DPR（跟随图片，
-  与 `CheckerPreviewLabel` 1:1 终版同语义，见 ADR-0086），内容按设备像素 1:1
+  内嵌纵横比联动），**1:1 模式**：预览框 = max(素材物理像素 ÷ 当前 DPR, 200×200)
+  （跟随图片、**只放不缩**——小素材居中留边，节点尺寸不随预览内容漂移，见
+  ADR-0166；与 `CheckerPreviewLabel` 1:1 终版同语义，见
+  ADR-0086），内容按设备像素 1:1
   绘制（关平滑），裁剪交互直接面对原始像素；`set_1to1(False)` 可退回旧「固定
   200×200 等比适配」交互区。
   在源图上绘制四条红色裁剪线（框外压暗即被裁部分，含三分构图辅助线与四角手柄），
@@ -37,7 +39,7 @@
   第二个裁剪的红框画在第一个裁剪的结果上；多输出上游（序列剃刀/RGBA 通道分离）
   按**实际连接的输出端口名**取对应分支首帧——连剃刀「段B」则红框画在段B上，
   ADR-0128）；无上游时回退自身输出预览。
-- **1:1 框跟随图片 + 跨屏重建**：overlay 尺寸 = 素材物理像素 ÷ 当前 DPR，换图/
+- **1:1 框跟随图片（只放不缩）+ 跨屏重建**：overlay 尺寸 = max(素材物理像素 ÷ 当前 DPR, 200×200)（ADR-0166），换图/
   跨屏后 `_update_size` 发 `geometry_changed` → 面板 → 节点重排；窗口跨屏时
   `MainWindow._refresh_all_preview_dpr` → `panel.refresh_preview_dpr(dpr)` →
   `overlay.refresh_dpr(dpr)` 显式重建（嵌入代理的控件 `devicePixelRatioF` 跨屏后
@@ -158,7 +160,7 @@ flowchart TB
 - 预览框固定为 **200×200（1:1）**，不随预览内容变化；显示内容大于预览框时保持纵横比缩小显示，小于等于预览框时原尺寸显示（`CheckerPreviewLabel` 适配模式，见下方 DPI 说明）。
   例外：**图片1:1分辨率查看**（`res1to1_view`）与**可播放产物的导出节点**（GIF 合成 ×3 /
   GIF 优化 / WebP / APNG，见 ADR-0144）通过 `PanelSpec(preview_1to1=True)` 按素材原始像素
-  尺寸 1:1 显示（产物预览框 = 动画画布尺寸，不缩放；见关键 ADR-0040）。
+  尺寸 1:1 显示（产物预览框 = max(动画画布尺寸, 200×200)：只放不缩，小素材居中留边——节点尺寸不随预览内容/运行状态/存盘读盘漂移，见 ADR-0166；不缩放；见关键 ADR-0040）。
 
 ## 预览框高 DPI 像素校正（ADR-0086）
 
@@ -166,7 +168,8 @@ flowchart TB
   256px 的图在 175% 屏幕被放大到 448 设备像素（1.75× 插值）→ 边缘模糊。
 - 修复（`CheckerPreviewLabel` 自绘，最终策略）：**优先保证图片内容像素精准**
   ——1:1 内容按设备像素 1:1 绘制（物理÷当前 DPR 逻辑矩形，关平滑），与 100%
-  屏渲染逐位相同；**预览框跟随图片**（框 = 物理÷当前 DPR 逻辑尺寸）。
+  屏渲染逐位相同；**预览框跟随图片，只放不缩**（框 = max(物理÷当前 DPR 逻辑尺寸,
+  空载 200×200)，小素材居中留边，ADR-0166）。
 - **跨屏重建**：窗口跨屏（显示器放大倍率变化）后，`MainWindow.event()` 拦截
   `ScreenChangeInternal`（该事件不转发 changeEvent，须在 event() 覆盖中拦截），
   250ms 防抖（≈鼠标松开后）按**窗口句柄实时 DPR** 重建全部 1:1 预览——嵌入
@@ -174,6 +177,11 @@ flowchart TB
   必须以窗口实时 DPR 显式传入（`refresh_preview_dpr` → `refresh_dpr`）。
 - 棋盘格/背景/边框维持旧行为（棋盘格瓦片不设 DPR、逻辑平铺随 UI 缩放——用户
   实测任何缩放下都清晰，非本问题）；空载预览框固定 200×200（与原方案一致）。
+- **视野缩小（proxy 模式）下换图仍正确重排**：内嵌面板被 NodeGraphQt 隐藏时，
+  Qt 不向隐藏子树传播布局失效（`adjustSize()`/`layout().activate()` 成为空操作），
+  `sync_geometry` 拿到「宽旧高新」的容器 `sizeHint` → 节点板宽度错、高度对。
+  修复：隐藏态下 `sync_geometry` 先自底向上逐层 `invalidate()+activate()`
+  （ADR-0167）。
 - 适配模式（200×200 固定框）目标 = 固定框内 contain 逻辑矩形（默认不放大），
   平滑单轮设备分辨率缩放（替代旧的「先 scaled 再被 QLabel 放大」两轮插值）。
 - **滑条帧状态与预览内容强一致**（关键 ADR-0057）：

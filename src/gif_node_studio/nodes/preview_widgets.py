@@ -453,8 +453,10 @@ class CheckerPreviewLabel(QtWidgets.QLabel):
 
     - **优先保证图片内容像素精准**：1:1 内容按设备像素 1:1 绘制（目标 =
       物理÷当前 DPR 的逻辑矩形，关平滑 → 每个源像素恰好对应一个设备像素，
-      与 100% 屏渲染逐位相同）；**预览框跟随图片**（框 = 物理÷当前 DPR 的
-      逻辑尺寸，图贴满框），不追求跨缩放屏幕的框尺寸一致。
+      与 100% 屏渲染逐位相同）；**预览框跟随图片，只放不缩**（框 =
+      max(物理÷当前 DPR, 空载框)：大素材图贴满框，小素材保持空载框并居中
+      ——运行前后/存盘读盘节点尺寸一致，布局与背景框归属稳定，ADR-0166），
+      不追求跨缩放屏幕的框尺寸一致。
     - **跨屏重建**：拖动窗口发现显示器放大倍率变化后（鼠标松开后），
       MainWindow 按**窗口句柄的实时 DPR** 调 ``refresh_dpr(dpr)`` 重建所有
       1:1 预览——嵌入代理的标签 ``devicePixelRatioF()`` 跨屏后实测不更新
@@ -561,7 +563,9 @@ class CheckerPreviewLabel(QtWidgets.QLabel):
     def _update_size(self) -> None:
         """按当前模式/内容/DPR 重算固定尺寸；变化时发 geometry_changed。
 
-        1:1 = 素材物理像素 ÷ 当前 DPR（框跟随图片与所在屏幕缩放）；
+        1:1 = 素材物理像素 ÷ 当前 DPR，**只放不缩**（下限 ``_fit_box``）：
+        小素材不再让预览框（进而节点板）小于空载尺寸——运行前后/存盘读盘
+        节点尺寸一致，布局与背景框归属稳定（ADR-0166）；大素材照旧撑框。
         仅尺寸变化才 setFixedSize + 发 geometry_changed（GIF 帧尺寸恒定，
         逐帧触发会把每帧变成一次节点重排，空转数分钟有几率 0xC0000005）。
         """
@@ -570,7 +574,7 @@ class CheckerPreviewLabel(QtWidgets.QLabel):
             new_size = QtCore.QSize(
                 int(self._content.width() / dpr + 0.5),
                 int(self._content.height() / dpr + 0.5),
-            )
+            ).expandedTo(self._fit_box)
             if new_size != self.size():
                 self.setFixedSize(new_size)
                 self.geometry_changed.emit()
@@ -641,6 +645,22 @@ class CheckerPreviewLabel(QtWidgets.QLabel):
         x, y = (box.width() - w) / 2.0, (box.height() - h) / 2.0
         return QtCore.QRectF(x, y, w, h)
 
+    def _target_1to1(self) -> QtCore.QRectF:
+        """1:1 内容的目标矩形（逻辑单位）：物理 ÷ 当前 DPR，框内居中。
+
+        框 = 内容尺寸（大素材）或空载框下限（小素材只放不缩，ADR-0166）；
+        居中偏移按设备像素取整，源像素仍恰好落在设备像素网格上。
+        """
+        content = self._content
+        if content is None:
+            return QtCore.QRectF()
+        dpr = self._current_dpr()
+        w = content.width() / dpr
+        h = content.height() / dpr
+        dx = max(0, int((self.width() * dpr - content.width()) / 2.0))
+        dy = max(0, int((self.height() * dpr - content.height()) / 2.0))
+        return QtCore.QRectF(dx / dpr, dy / dpr, w, h)
+
     def paintEvent(self, event) -> None:
         note_paint()  # 状态栏「绘制 fps」的唯一计数点（ADR-0146）
         dpr = self._current_dpr()
@@ -653,14 +673,12 @@ class CheckerPreviewLabel(QtWidgets.QLabel):
         # 内容
         if self._content is not None and not self._content.isNull():
             if self._mode_1to1:
-                # 1:1：目标 = 物理 ÷ 当前 DPR 的逻辑矩形（图贴满框，框已按同
-                # 一 DPR 定尺寸），关闭平滑 → 每个源像素恰好对应一个设备像素
-                # （与 100% 屏渲染逐位相同）。
-                w = self._content.width() / dpr
-                h = self._content.height() / dpr
+                # 1:1：目标 = 物理 ÷ 当前 DPR 的逻辑矩形，框内居中（框 = 内容
+                # 尺寸或只放不缩下限，见 _target_1to1）；关闭平滑 → 每个源
+                # 像素恰好对应一个设备像素（与 100% 屏渲染逐位相同）。
                 painter.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform, False)
                 painter.drawPixmap(
-                    QtCore.QRectF(0.0, 0.0, w, h),
+                    self._target_1to1(),
                     self._content,
                     QtCore.QRectF(self._content.rect()),
                 )
