@@ -54,6 +54,7 @@
   - [ADR-0141–ADR-0150](decisions/README.md#141-150)
   - [ADR-0151–ADR-0160](decisions/README.md#151-160)
   - [ADR-0161–ADR-0170](decisions/README.md#161-170)
+  - [ADR-0171–#180](decisions/README.md#171-180)
 
 ### 4. 质量与发布
 
@@ -67,7 +68,7 @@
 
 | 页面 | 内容 |
 |---|---|
-| [节点清单](nodes/README.md) | 60 个节点：总览 + 高频节点参数对照图 + 9 个分类页（`nodes/*.md`，`NodeCategory` 顺序） |
+| [节点清单](nodes/README.md) | 62 个节点：总览 + 高频节点参数对照图 + 10 个分类页（`nodes/*.md`，`NodeCategory` 顺序） |
 | [运存缓存可行性评估](research/memory-cache-evaluation.md) | 中间产物磁盘缓存改运存的收益/风险/分档方案/工作量 |
 | [缓存管理增强可行性评估](research/cache-management-evaluation.md) | 缓存总大小限制 + 可调缓存路径 |
 | [PS 颜色深度对齐研究存档](research/ps-color-reduction.md) | 已回退实验；2026-08 黑盒差分结论 |

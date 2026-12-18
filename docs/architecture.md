@@ -19,7 +19,7 @@ flowchart TB
     end
     subgraph L5["UI 适配"]
         UI["ui/ui.py — MainWindow（六职责区段）<br/>session.py · actions.py · settings_manager.py<br/>widgets.py · theme.py · hotkeys/"]
-        NODES["nodes/ — StudioNode 基座 · definitions.py 声明层<br/>parameter_panel.py · 预览/接管控件<br/>NODE_CLASSES（60 个节点）+ registry.py"]
+        NODES["nodes/ — StudioNode 基座 · definitions.py 声明层<br/>parameter_panel.py · 预览/接管控件<br/>NODE_CLASSES（62 个节点）+ registry.py"]
     end
     subgraph L4["图语义 / 执行"]
         EXEC["ui/ui.py 执行区段<br/>_execution_plan · run_to · _mark_dirty<br/>runner/async_worker.py — AsyncExecutionWorker"]

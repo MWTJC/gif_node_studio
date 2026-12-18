@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,16 @@ def format_bytes(size: int) -> str:
             return f"{int(value)} B" if unit == "B" else f"{value:.2f} {unit}"
         value /= 1024
     return f"{value:.2f} TiB"
+
+
+def format_number(value: float | int) -> str:
+    """数值展示文本（数值端口/数值节点元数据）：整数不带小数点，小数最多 6 位去尾零。"""
+    number = float(value)
+    if not math.isfinite(number):
+        return "—"
+    if number == int(number) and abs(number) < 1e15:
+        return str(int(number))
+    return f"{number:.6f}".rstrip("0").rstrip(".")
 
 
 def _format_duration(seconds: float) -> str:
@@ -56,6 +67,29 @@ def probe_video(path: str | Path) -> dict[str, Any]:
     except Exception:
         pass
     return info
+
+
+def video_source_metrics(path: str | Path) -> dict[str, float | int | None]:
+    """视频源数值指标（数值端口用）：宽度/高度（像素）+ 帧率（fps，不可得为 None）。
+
+    只读容器与流头，不解码像素；打不开或字段缺失时对应值为 None（不抛错）。
+    """
+    metrics: dict[str, float | int | None] = {"width": None, "height": None, "fps": None}
+    try:
+        with av.open(str(path)) as container:
+            if not container.streams.video:
+                return metrics
+            stream = container.streams.video[0]
+            if stream.width:
+                metrics["width"] = int(stream.width)
+            if stream.height:
+                metrics["height"] = int(stream.height)
+            rate = stream.average_rate or stream.base_rate
+            if rate is not None and float(rate) > 0:
+                metrics["fps"] = float(rate)
+    except Exception:
+        return metrics
+    return metrics
 
 
 def _gif_parse(path: str | Path) -> dict[str, Any] | None:
@@ -507,6 +541,32 @@ def frame_optimization_ratio(
     return max(0.0, ratio), baseline, frame_count
 
 
+def gif_average_fps(durations_ms: list[int]) -> float | None:
+    """GIF 平均帧率（数值口径）：>0 帧延迟的均值换算 fps；无有效延迟返回 None。
+
+    与 ``format_fps`` / gif优化分析「全局帧率」同口径（ADR-0121）：帧优化/漂移
+    补偿 GIF 的帧时间不恒定，均值才反映真实播放速率。
+    """
+    positive = [value for value in durations_ms if value > 0]
+    if not positive:
+        return None
+    return 1000.0 / (sum(positive) / len(positive))
+
+
+def gif_baseline_fps(durations_ms: list[int]) -> float | None:
+    """GIF 基准帧率（数值端口口径，ADR-0171）：1000 ÷ 最短正帧延迟；无有效延迟 None。
+
+    帧优化把静止段用更长延迟（定格）表达，最短延迟对应原始起稿时「最快一拍」的
+    节奏，故作为基准帧率（与 ``frame_optimization_ratio`` 的「基准帧时间 = 最短帧
+    时间」同源）。注意：GIF 延迟按 10ms 量化/累积舍入（如 30fps 写成 30/40ms），
+    该值是**估算**，不等于源制作帧率；要整体播放速率请用 ``gif_average_fps``。
+    """
+    positive = [value for value in durations_ms if value > 0]
+    if not positive:
+        return None
+    return 1000.0 / min(positive)
+
+
 def format_fps(durations_ms: list[int]) -> str:
     """播放帧率展示：平均帧时间（>0 的延迟）换算 fps。
 
@@ -514,11 +574,50 @@ def format_fps(durations_ms: list[int]) -> str:
     不恒定（如 30/40ms 交替），用**均值**才反映真实播放速率；中位数会把「多数短帧
     + 少数长帧」误算成偏快。无有效延迟时返回 ``—``。
     """
-    positive = [value for value in durations_ms if value > 0]
-    if not positive:
+    fps = gif_average_fps(durations_ms)
+    if fps is None:
         return "—"
-    fps = 1000.0 / (sum(positive) / len(positive))
     return f"{fps:.3f}".rstrip("0").rstrip(".") + " fps"
+
+
+def gif_source_metrics(path: str | Path) -> dict[str, float | int | None]:
+    """GIF 源数值指标（数值端口用）：宽度/高度（像素）+ 基准帧率（fps，ADR-0171）。
+
+    基准帧率 = ``gif_baseline_fps``（1000 ÷ 最短正帧延迟）。优先走 ``_gif_parse``
+    块结构扫描（不解码像素）；失败回退 PIL 逐帧迭代；均不可得时对应值为 None
+    （不抛错，清单端口不受影响）。
+    """
+    metrics: dict[str, float | int | None] = {"width": None, "height": None, "fps": None}
+    parsed = _gif_parse(Path(path))
+    if parsed is not None:
+        metrics["width"] = int(parsed["width"])
+        metrics["height"] = int(parsed["height"])
+        metrics["fps"] = gif_baseline_fps(parsed.get("durations_ms") or [])
+        return metrics
+    try:
+        with Image.open(Path(path)) as image:
+            metrics["width"] = int(image.width)
+            metrics["height"] = int(image.height)
+            durations = [
+                int(frame.info.get("duration", image.info.get("duration", 0)) or 0)
+                for frame in ImageSequence.Iterator(image)
+            ]
+            metrics["fps"] = gif_baseline_fps(durations)
+    except Exception:
+        return metrics
+    return metrics
+
+
+def image_source_metrics(path: str | Path) -> dict[str, float | int | None]:
+    """图片源数值指标（数值端口用）：首图宽度/高度（像素）；读取失败为 None。"""
+    metrics: dict[str, float | int | None] = {"width": None, "height": None}
+    try:
+        with Image.open(Path(path)) as image:
+            metrics["width"] = int(image.width)
+            metrics["height"] = int(image.height)
+    except Exception:
+        return metrics
+    return metrics
 
 
 def gif_export_summary(path: str | Path) -> dict[str, str]:
@@ -606,6 +705,9 @@ def default_describe_output(output: Any) -> dict[str, Any]:
     （GIF 合成/优化、WebP/APNG/ico 导出）覆写后仅显示 execute 附的摘要，
     见 ``nodes/export_nodes.py``。
     """
+    if isinstance(output, (int, float)) and not isinstance(output, bool):
+        # 数值节点（常数/数值运算）产物：单值数字。
+        return {"数值": format_number(output)}
     if isinstance(output, MultiOutput):
         # 多输出节点（RGBA 通道分离 / gif 合成 / ico 合成）：按端口名逐通道给出摘要。
         # 清单端口（gif 合成/ico 合成的「格式化清单」）合并首个源文件信息。
@@ -614,6 +716,9 @@ def default_describe_output(output: Any) -> dict[str, Any]:
             if isinstance(value, SequenceArtifact):
                 info[f"{name} 帧数"] = len(value.frames)
                 info[f"{name} 尺寸"] = f"{value.width} × {value.height}"
+            elif isinstance(value, (int, float)) and not isinstance(value, bool):
+                # 数值端口（素材输入节点的宽度/高度/帧率等）：直接给格式化后的值。
+                info[name] = format_number(value)
             elif isinstance(value, MediaManifest):
                 first = Path(value.sources[0]) if value.sources else None
                 if first is not None and first.is_file():

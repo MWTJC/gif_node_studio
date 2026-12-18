@@ -139,6 +139,7 @@ class GifExportNode(SequenceNode):
           transparent_preview（BoolParam 勾选框，纯显示）
     组件：导出按钮 + 1:1 预览 + 透明背景显示
           （PanelSpec.export_enabled, preview_1to1, preview_bg_param）
+    输入端口：帧率（PortType.NUMBER，param=fps：连线值覆盖「帧速」参数，断线恢复面板值）
     """
 
     NODE_NAME = "GIF 合成"
@@ -159,7 +160,10 @@ class GifExportNode(SequenceNode):
             definition=NodeDefinition(
                 "gif_export", self.NODE_NAME, NodeCategory.OUTPUT,
                 icon=category_icon(NodeCategory.OUTPUT, "mdi6.file-gif-box"),
-                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                inputs=(
+                    PortDefinition("序列图片", PortType.SEQUENCE),
+                    PortDefinition("帧率", PortType.NUMBER, show_name=True, param="fps"),
+                ),
                 outputs=(
                     PortDefinition("序列图片", PortType.SEQUENCE),
                     PortDefinition("格式化清单", PortType.MANIFEST),
@@ -176,7 +180,7 @@ class GifExportNode(SequenceNode):
             help=(
                 "输入图片序列\n"
                 "把图片序列合成 GIF（按原样合成，颜色数/仿色由上游「颜色量化」节点控制）：\n"
-                "帧速：动画播放帧率\n"
+                "帧速：动画播放帧率（接入「帧率」数值端口时以连线值为准）\n"
                 "尺寸 %：输出宽高比例\n"
                 "可导出到本地文件\n"
                 "另输出格式化清单（生成的 GIF），供 GIF 优化分析 节点查看存储情况"
@@ -225,6 +229,7 @@ class GifExportFfmpegNode(SequenceNode):
           stats_mode/dither（ChoiceParam 下拉）、diff_mode/transparent_preview（BoolParam 勾选框）
     组件：导出按钮 + 1:1 预览 + 透明背景显示
           （PanelSpec.export_enabled, preview_1to1, preview_bg_param）
+    输入端口：帧率（PortType.NUMBER，param=fps：连线值覆盖「帧速」参数，断线恢复面板值）
 
     与「GIF 合成」（wand 原样合成）平行：FFmpeg 业界事实标准管线——
     palettegen 对整段序列生成共享调色板（与 wand 共享调色板哲学一致）→
@@ -250,7 +255,10 @@ class GifExportFfmpegNode(SequenceNode):
             definition=NodeDefinition(
                 "gif_export_ffmpeg", self.NODE_NAME, NodeCategory.OUTPUT,
                 icon=category_icon(NodeCategory.OUTPUT, "mdi6.file-gif-box"),
-                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                inputs=(
+                    PortDefinition("序列图片", PortType.SEQUENCE),
+                    PortDefinition("帧率", PortType.NUMBER, show_name=True, param="fps"),
+                ),
                 outputs=(
                     PortDefinition("序列图片", PortType.SEQUENCE),
                     PortDefinition("格式化清单", PortType.MANIFEST),
@@ -273,7 +281,7 @@ class GifExportFfmpegNode(SequenceNode):
             help=(
                 "输入图片序列\n"
                 "用 FFmpeg 管线合成 GIF（整段共享调色板，编码时直接做帧优化）：\n"
-                "帧速：动画播放帧率；尺寸 %：输出宽高比例\n"
+                "帧速：动画播放帧率（接入「帧率」数值端口时以连线值为准）；尺寸 %：输出宽高比例\n"
                 "颜色数：调色板大小（3–256）\n"
                 "调色板统计：调色板的统计口径（整段/帧间/单帧）\n"
                 "仿色：映射调色板时的像素抖动方式\n"
@@ -329,6 +337,7 @@ class GifExportGifskiNode(SequenceNode):
           transparent_preview（BoolParam 勾选框，纯显示）
     组件：导出按钮 + 1:1 预览 + 透明背景显示
           （PanelSpec.export_enabled, preview_1to1, preview_bg_param）
+    输入端口：帧率（PortType.NUMBER，param=fps：连线值覆盖「帧速」参数，断线恢复面板值）
 
     与「GIF 合成」(wand 共享调色板) /「GIF 合成(FFmpeg)」(palettegen 共享
     调色板) 为**平行路线**（ADR-0124）：gifski 每帧独立调色板（数千色/帧）
@@ -355,7 +364,10 @@ class GifExportGifskiNode(SequenceNode):
             definition=NodeDefinition(
                 "gif_export_gifski", self.NODE_NAME, NodeCategory.OUTPUT,
                 icon=category_icon(NodeCategory.OUTPUT, "mdi6.file-gif-box"),
-                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                inputs=(
+                    PortDefinition("序列图片", PortType.SEQUENCE),
+                    PortDefinition("帧率", PortType.NUMBER, show_name=True, param="fps"),
+                ),
                 outputs=(
                     PortDefinition("序列图片", PortType.SEQUENCE),
                     PortDefinition("格式化清单", PortType.MANIFEST),
@@ -383,7 +395,7 @@ class GifExportGifskiNode(SequenceNode):
             help=(
                 "输入图片序列\n"
                 "用 gifski 合成 GIF（每帧独立调色板，单帧画质高，适合照片/渐变素材）：\n"
-                "帧速：动画播放帧率\n"
+                "帧速：动画播放帧率（接入「帧率」数值端口时以连线值为准）\n"
                 "总体质量/运动质量/有损质量：质量三轴（低值分别更粗糙/更多拖影/更多损失）\n"
                 "指定宽度/高度：输出物宽高（0 = 不指定）\n"
                 "速度档：编码速度档位\n"

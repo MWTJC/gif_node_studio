@@ -6,8 +6,15 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from ..core.domain import MediaKind, MediaManifest
+from ..core.domain import MediaKind, MediaManifest, MultiOutput
 from ..media.backend import MediaBackend
+from ..media.media_info import (
+    default_describe_output,
+    format_number,
+    gif_source_metrics,
+    image_source_metrics,
+    video_source_metrics,
+)
 from ..media.sequence import discover_numbered_sequence
 from .definitions import (
     ColorParam,
@@ -28,12 +35,46 @@ from .metadata_spec import MANIFEST_META, SEQUENCE_META
 from .node_base import StudioNode
 from .parameter_panel import ParameterPanel
 
+
+def _manifest_output(
+    manifest: MediaManifest,
+    metrics: dict[str, float | int | None],
+    metadata: dict[str, str],
+) -> MultiOutput:
+    """输入节点产物（ADR-0169）：清单端口 + 数值端口（值为 None 表示不可得）。"""
+    ports: dict[str, Any] = {"格式化清单": manifest, **metrics}
+    return MultiOutput(ports, metadata=metadata)
+
+
+def _describe_manifest_output(output: Any) -> dict[str, Any]:
+    """输入节点元数据：解包清单端口走默认清单摘要，再合并数值端口的可读摘要。
+
+    返回值由 MultiOutput 承载（清单 + 数值端口）后，默认引擎会按端口名加前缀
+    展开、与 MANIFEST_META 基础字段漂移；这里显式解包还原清单摘要并追加数值。
+    """
+    if isinstance(output, MultiOutput):
+        manifest = output.ports.get("格式化清单")
+        info = default_describe_output(manifest) if isinstance(manifest, MediaManifest) else {}
+        info.update(output.metadata or {})
+        return info
+    return default_describe_output(output)
+
+
+def _fps_text(fps: float | None) -> str:
+    return f"{format_number(fps)} fps" if fps is not None else "—"
+
+
+def _size_text(width: float | int | None, height: float | int | None) -> str:
+    return f"{width} × {height}" if width is not None and height is not None else "—"
+
+
 class VideoInputNode(StudioNode):
     """视频输入。
 
     处理：MediaManifest(MediaKind.VIDEO, (path,)) 构造 + backend.extract_first_frame（首帧预览）
     参数：path（VideoFileParam 文件选择行，默认空）
     组件：无增量（默认预览框）
+    数值输出（ADR-0169）：宽度/高度/帧率（media_info.video_source_metrics，仅读流头不解码）
     """
 
     NODE_NAME = "视频输入"
@@ -46,23 +87,40 @@ class VideoInputNode(StudioNode):
             definition=NodeDefinition(
                 "video_input", self.NODE_NAME, NodeCategory.INPUT,
                 icon=category_icon(NodeCategory.INPUT, "mdi.file-video"),
-                outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
+                outputs=(
+                    PortDefinition("格式化清单", PortType.MANIFEST),
+                    PortDefinition("宽度", PortType.NUMBER, show_name=True),
+                    PortDefinition("高度", PortType.NUMBER, show_name=True),
+                    PortDefinition("帧率", PortType.NUMBER, show_name=True),
+                ),
                 params=(VideoFileParam("path", "视频文件", default=""),),
             ),
             help=(
                 "选择单个视频文件\n"
-                "输出格式化清单（预览为首帧）"
+                "输出格式化清单（预览为首帧）\n"
+                "另输出数值端口：宽度/高度/帧率（供数值运算或帧率输入端口使用）"
             ),
         )
 
     @classmethod
-    def execute(cls, inputs: list[Any], params: dict[str, Any], backend: MediaBackend) -> MediaManifest:
+    def describe_output(cls, output):
+        """输入节点产物为 MultiOutput（清单 + 数值端口）：解包清单摘要并合并数值。"""
+        return _describe_manifest_output(output)
+
+    @classmethod
+    def execute(cls, inputs: list[Any], params: dict[str, Any], backend: MediaBackend) -> MultiOutput:
         path = params.get("path", "")
         if not path:
             raise ValueError("请选择输入文件")
         manifest = MediaManifest(MediaKind.VIDEO, (str(Path(path)),))
         # 默认截取第一帧作为后续节点（格式化解码前）的预览图。
-        return replace(manifest, preview=backend.extract_first_frame(manifest))
+        manifest = replace(manifest, preview=backend.extract_first_frame(manifest))
+        metrics = video_source_metrics(path)
+        return _manifest_output(
+            manifest,
+            {"宽度": metrics["width"], "高度": metrics["height"], "帧率": metrics["fps"]},
+            {"尺寸": _size_text(metrics["width"], metrics["height"])},
+        )
 
 
 
@@ -74,6 +132,7 @@ class ImageSequenceInputNode(StudioNode):
           + backend.extract_first_frame（首帧预览）
     参数：path（ImageFileParam 文件选择行，默认空）
     组件：无增量（默认预览框）
+    数值输出（ADR-0169）：宽度/高度（首图尺寸；静态序列无时基，不提供帧率）
     """
 
     NODE_NAME = "静态图片序列输入"
@@ -86,18 +145,28 @@ class ImageSequenceInputNode(StudioNode):
             definition=NodeDefinition(
                 "image_sequence_input", self.NODE_NAME, NodeCategory.INPUT,
                 icon=category_icon(NodeCategory.INPUT, "mdi6.image-multiple"),
-                outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
+                outputs=(
+                    PortDefinition("格式化清单", PortType.MANIFEST),
+                    PortDefinition("宽度", PortType.NUMBER, show_name=True),
+                    PortDefinition("高度", PortType.NUMBER, show_name=True),
+                ),
                 params=(ImageFileParam("path", "序列首图", default=""),),
             ),
             help=(
                 "选择编号图片序列的首张（如 abc_0001.png）并自动识别整段；\n"
                 "也可选单张图片作为单帧序列\n"
-                "输出格式化清单（预览为首帧）"
+                "输出格式化清单（预览为首帧）\n"
+                "另输出数值端口：宽度/高度（首图尺寸）"
             ),
         )
 
     @classmethod
-    def execute(cls, inputs: list[Any], params: dict[str, Any], backend: MediaBackend) -> MediaManifest:
+    def describe_output(cls, output):
+        """输入节点产物为 MultiOutput（清单 + 数值端口）：解包清单摘要并合并数值。"""
+        return _describe_manifest_output(output)
+
+    @classmethod
+    def execute(cls, inputs: list[Any], params: dict[str, Any], backend: MediaBackend) -> MultiOutput:
         path = params.get("path", "")
         if not path:
             raise ValueError("请选择输入文件")
@@ -109,7 +178,13 @@ class ImageSequenceInputNode(StudioNode):
             sources = (str(Path(path)),)
         manifest = MediaManifest(MediaKind.STATIC_SEQUENCE, sources)
         # 默认截取第一帧作为后续节点（格式化解码前）的预览图。
-        return replace(manifest, preview=backend.extract_first_frame(manifest))
+        manifest = replace(manifest, preview=backend.extract_first_frame(manifest))
+        metrics = image_source_metrics(sources[0])
+        return _manifest_output(
+            manifest,
+            {"宽度": metrics["width"], "高度": metrics["height"]},
+            {"尺寸": _size_text(metrics["width"], metrics["height"])},
+        )
 
 
 
@@ -120,6 +195,9 @@ class GifInputNode(StudioNode):
     处理：MediaManifest(MediaKind.ANIMATED_IMAGE, (path,)) 构造 + backend.extract_first_frame（首帧预览）
     参数：path（GifFileParam 文件选择行，默认空）
     组件：无增量（默认预览框）
+    数值输出（ADR-0169 / ADR-0171）：宽度/高度/基准帧率（media_info.gif_source_metrics；
+    基准帧率 = 1000 ÷ 最短正帧延迟，由最短帧延迟估算、受 GIF 10ms 量化与帧优化影响，
+    无有效延迟为 None）
     """
 
     NODE_NAME = "GIF 输入"
@@ -132,23 +210,40 @@ class GifInputNode(StudioNode):
             definition=NodeDefinition(
                 "gif_input", self.NODE_NAME, NodeCategory.INPUT,
                 icon=category_icon(NodeCategory.INPUT, "ri.file-gif-fill"),
-                outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
+                outputs=(
+                    PortDefinition("格式化清单", PortType.MANIFEST),
+                    PortDefinition("宽度", PortType.NUMBER, show_name=True),
+                    PortDefinition("高度", PortType.NUMBER, show_name=True),
+                    PortDefinition("基准帧率", PortType.NUMBER, show_name=True),
+                ),
                 params=(GifFileParam("path", "GIF 文件", default=""),),
             ),
             help=(
                 "导入单个 GIF 文件\n"
-                "输出格式化清单（预览为首帧）"
+                "输出格式化清单（预览为首帧）\n"
+                "另输出数值端口：宽度/高度/基准帧率（基准帧率可接 GIF 合成的帧率输入端口；由最短帧延迟估算）"
             ),
         )
 
     @classmethod
-    def execute(cls, inputs: list[Any], params: dict[str, Any], backend: MediaBackend) -> MediaManifest:
+    def describe_output(cls, output):
+        """输入节点产物为 MultiOutput（清单 + 数值端口）：解包清单摘要并合并数值。"""
+        return _describe_manifest_output(output)
+
+    @classmethod
+    def execute(cls, inputs: list[Any], params: dict[str, Any], backend: MediaBackend) -> MultiOutput:
         path = params.get("path", "")
         if not path:
             raise ValueError("请选择输入文件")
         manifest = MediaManifest(MediaKind.ANIMATED_IMAGE, (str(Path(path)),))
         # 默认截取第一帧作为后续节点（格式化解码前）的预览图。
-        return replace(manifest, preview=backend.extract_first_frame(manifest))
+        manifest = replace(manifest, preview=backend.extract_first_frame(manifest))
+        metrics = gif_source_metrics(path)
+        return _manifest_output(
+            manifest,
+            {"宽度": metrics["width"], "高度": metrics["height"], "基准帧率": metrics["fps"]},
+            {"基准帧率": _fps_text(metrics["fps"])},
+        )
 
 
 

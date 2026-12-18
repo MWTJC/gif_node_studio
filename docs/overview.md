@@ -40,7 +40,7 @@
     - `status_badge.py` — 节点右上角状态角标（四态：未运行 / 运行中 / 完成 / 出错）。
     - `preview_clock.py` — 统一预览帧钟（限帧时用单一 Precise 定时器推进全部在播预览，ADR-0147）。
     - `trim_strip.py` / `razor_strip.py` — 序列截取的双手柄胶片条 / 序列剃刀的剃刀线胶片条（接管控件，ADR-0115 / ADR-0107）。
-    - `registry.py` — **唯一注册表 `NODE_CLASSES`**（60 类）+ 派生目录函数（`node_definitions` / `node_class_by_kind` / `node_help_by_kind` / `definition_by_kind`）。
+    - `registry.py` — **唯一注册表 `NODE_CLASSES`**（62 类）+ 派生目录函数（`node_definitions` / `node_class_by_kind` / `node_help_by_kind` / `definition_by_kind`）。
     - `backdrop.py` — 项目版背景框（`EditableBackdropNode`，见关键 ADR-0067）。
   - `runner/` — 执行编排：
     - `async_worker.py` — 异步执行 worker（`AsyncExecutionWorker`，QtAsyncio 运行中循环编排 + 守护线程池执行重活 + 单步看门狗超时恢复），并在每个节点执行处写 loguru 日志（开始/完成/失败，含 kind 与参数）。

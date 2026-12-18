@@ -356,6 +356,7 @@ class StudioNode(BaseNode, ABC):
     PORT_COLORS: ClassVar[dict[PortType, tuple[int, int, int]]] = {
         PortType.MANIFEST: parse_hex(PORT_ANCHORS["manifest"]),
         PortType.SEQUENCE: parse_hex(PORT_ANCHORS["sequence"]),
+        PortType.NUMBER: parse_hex(PORT_ANCHORS["number"]),
     }
     # 输出元数据「基础字段清单」声明（ADR-0142）：输出元数据面板空态骨架的
     # 唯一源头。默认空声明 → 回落通用占位文案；族基类按输出值类型挂默认，

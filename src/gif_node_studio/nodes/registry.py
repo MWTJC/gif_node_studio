@@ -44,6 +44,7 @@ from .input_nodes import (
 from .manifest_nodes import FormatNode, FrameTrimNode, TimeTrimNode
 from .motion_nodes import PanScrollNode
 from .node_base import StudioNode
+from .number_nodes import NumberConstantNode, NumberMathNode
 from .process_nodes import (
     AspectRatioNode,
     BinarizeNode,
@@ -144,6 +145,8 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     GifAnalysisNode,
     IcoAnalysisNode,
     ArtifactMetricsNode,
+    NumberConstantNode,
+    NumberMathNode,
 )
 
 # 派生缓存：声明只存在于实例上（GBT43504/TestModule 式 super().__init__ 注入），

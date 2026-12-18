@@ -17,6 +17,7 @@ from ..nodes.definitions import NodeDefinition, PortType
 _PORT_TYPE_LABELS: dict[PortType, str] = {
     PortType.MANIFEST: "格式化清单",
     PortType.SEQUENCE: "序列图片",
+    PortType.NUMBER: "数值",
 }
 
 

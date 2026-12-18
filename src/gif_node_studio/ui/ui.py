@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 import shutil
@@ -47,7 +48,7 @@ from ..nodes.backdrop import (
     TITLE_BAR_HEIGHT_MIN,
     backdrop_definition,
 )
-from ..nodes.definitions import NodeCategory, PortType
+from ..nodes.definitions import FloatParam, IntParam, NodeCategory, PortType
 from ..nodes.node_base import StudioNode
 from ..nodes.preview_clock import render_clock
 from ..nodes.registry import NODE_CLASSES, node_class_by_kind, node_definitions, node_help_by_kind
@@ -132,6 +133,57 @@ def _connection_type_mismatch(input_port, output_port):
         in_node.name(),
         input_port.name(),
     )
+
+
+def _coerce_port_number(
+    value, *, is_int: bool, minimum: float | None, maximum: float | None, label: str
+) -> float | int:
+    """把数值端口传来的值转为目标参数值（ADR-0170）：
+
+    - 非数值 / NaN / inf → 清晰中文 ValueError（不静默写坏参数）；
+    - 整数参数四舍五入取整；
+    - 超出参数声明 min/max → 钳制到范围内（「异常值回归正常」，同 trim 先例 ADR-0156）。
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"数值端口提供的「{label}」不是有效数值：{value!r}")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"数值端口提供的「{label}」不是有限数值：{value!r}")
+    result: float | int = int(round(number)) if is_int else number
+    if minimum is not None and result < minimum:
+        logger.warning("数值端口「{}」输入 {} 小于下限 {}，已钳制", label, result, minimum)
+        result = int(minimum) if is_int else float(minimum)
+    if maximum is not None and result > maximum:
+        logger.warning("数值端口「{}」输入 {} 超过上限 {}，已钳制", label, result, maximum)
+        result = int(maximum) if is_int else float(maximum)
+    return result
+
+
+def _ensure_acyclic(node_ids, edges, titles) -> None:
+    """运行前 DAG 校验：环形连接（反馈回路）抛清晰中文错误（ADR-0170）。
+
+    NodeGraphQt 0.6.44 只在交互拖拽时拒绝成环：程序化 ``connect_to`` 的 acyclic
+    条件写反、存档反序列化（PortConnectedCmd.redo）不查环。数值端口让「产物数值
+    回灌参数」的反馈环更有现实意义，故在构计划时兜底检测。
+    """
+    indegree = {node_id: 0 for node_id in node_ids}
+    adjacency: dict[str, list[str]] = {node_id: [] for node_id in node_ids}
+    for source, target in edges:
+        if source in indegree and target in indegree:
+            adjacency[source].append(target)
+            indegree[target] += 1
+    queue = [node_id for node_id, degree in indegree.items() if degree == 0]
+    visited = 0
+    while queue:
+        current = queue.pop()
+        visited += 1
+        for target in adjacency[current]:
+            indegree[target] -= 1
+            if indegree[target] == 0:
+                queue.append(target)
+    if visited != len(node_ids):
+        stuck = [titles.get(node_id, str(node_id)) for node_id, degree in indegree.items() if degree > 0]
+        raise ValueError(f"检测到环形连接（反馈回路）：{'、'.join(stuck)}；请断开环路后再运行")
 
 
 
@@ -922,6 +974,7 @@ class MainWindow(QtWidgets.QMainWindow):
         finally:
             graph.undo_stack().endMacro()
         self._mark_dirty(node)
+        self._sync_port_overrides(node)
 
 
     def _ctx_fit_to_selection(self, graph, node):
@@ -1059,6 +1112,29 @@ class MainWindow(QtWidgets.QMainWindow):
         node.panel.settings = self.settings
         # 注入预览出帧上限（ADR-0146；关闭时为 None = 不限）。
         node.panel.set_preview_fps_limit(self.settings.preview_fps_cap())
+        # 读档/导入时连线已先建好：把「被连线覆盖的参数」同步为面板置灰（ADR-0170）。
+        self._sync_port_overrides(node)
+
+    def _sync_port_overrides(self, node) -> None:
+        """把「哪些输入端口已连接」同步到参数面板：被连线驱动的参数行置灰。
+
+        调用时机覆盖全部连接变更路径：节点绑定（创建/读档/粘贴）、port_connected、
+        port_disconnected、撤销/重做（_sync_params_from_model）、清空连线、导入收尾。
+        """
+        definition = getattr(node, "definition", None)
+        if definition is None:
+            return
+        input_ports = node.inputs()
+        overridden: set[str] = set()
+        for port_def in definition.inputs:
+            if not port_def.param:
+                continue
+            port = input_ports.get(port_def.name)
+            if port is not None and port.connected_ports():
+                overridden.add(port_def.param)
+        panel = getattr(node, "panel", None)
+        if panel is not None:
+            panel.set_port_overrides(overridden)
 
 
     def _on_selected(self, node):
@@ -1408,6 +1484,8 @@ class MainWindow(QtWidgets.QMainWindow):
             if not isinstance(node, StudioNode):
                 continue
             params = {name: node.get_property(name) for name in node.params}
+            # 连线撤销/重做后同步被连线覆盖的参数置灰（ADR-0170）。
+            self._sync_port_overrides(node)
             # 模型值、node.params、面板控件三者一致才跳过：撤销/重做只改模型，
             # node.params 可能已由 _params_changed 同步而面板控件仍滞后（如手势
             # 结束的宏内路径），必须三处对齐。
@@ -1602,6 +1680,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_connection_changed(self, input_port, _output_port):
         target = input_port.node(); self._mark_dirty(target)
+        self._sync_port_overrides(target)
         if self.auto_mode: self._request_auto_run(target)
 
 
@@ -1714,16 +1793,33 @@ class MainWindow(QtWidgets.QMainWindow):
     def _execution_plan(self, order):
         planned_ids = {node.id for node in order}
         plan = []
+        edges = []
         for current in order:
             params = dict(current.params)
+            input_defs = {port.name: port for port in current.definition.inputs}
+            params_by_name = {parameter.name: parameter for parameter in current.definition.params}
             upstream = []
             for input_port in current.input_ports():
+                # 端口驱动参数声明（PortDefinition.param，ADR-0170）：把目标参数名
+                # 与类型/范围随上游条目下发给工作线程（工作线程不得反查定义/实例化
+                # 节点——那会在线程外创建 Qt 对象）。
+                port_def = input_defs.get(input_port.name())
+                override = None
+                if port_def is not None and port_def.param:
+                    parameter = params_by_name.get(port_def.param)
+                    if isinstance(parameter, (IntParam, FloatParam)):
+                        override = (
+                            port_def.param,
+                            isinstance(parameter, IntParam),
+                            parameter.minimum,
+                            parameter.maximum,
+                        )
                 connected = list(input_port.connected_ports())
                 if not connected:
                     # 未连接的输入端口生成占位条目：多输入节点（如 RGBA 通道合并
                     # 的透明度通道可空）必须能区分「未连接」与「连接了空值」——
                     # 占位条目在 _execute_step 里解析为 None 输入。
-                    upstream.append(("none", None, ""))
+                    upstream.append(("none", None, "", override))
                     continue
                 for output_port in connected:
                     mismatch = _connection_type_mismatch(input_port, output_port)
@@ -1733,8 +1829,17 @@ class MainWindow(QtWidgets.QMainWindow):
                     # 记录上游输出端口名：多输出节点（如 RGBA 通道分离）按端口名
                     # 取出对应值；单输出节点输出端口名无影响（值即整个产物）。
                     source = ("planned", node.id) if node.id in planned_ids else ("value", node.output_data)
-                    upstream.append((*source, output_port.name()))
+                    upstream.append((*source, output_port.name(), override))
+                    if node.id in planned_ids:
+                        edges.append((node.id, current.id))
             plan.append((current.id, type(current), params, upstream))
+        # 环形连接兜底（ADR-0170）：NodeGraphQt 只在交互拖拽拒绝成环，程序化
+        # 建线/存档反序列化可绕过；环会让拓扑序错位（produced 缺键/读旧缓存）。
+        _ensure_acyclic(
+            [node.id for node in order],
+            edges,
+            {node.id: node.NODE_NAME for node in order},
+        )
         return plan
 
     # --- 端口类型校验 ---
@@ -1743,17 +1848,25 @@ class MainWindow(QtWidgets.QMainWindow):
         node_id, node_class, params, upstream = step
         inputs = []
         for entry in upstream:
-            source_kind, value, port_name = entry
+            source_kind, value, port_name, override = entry
             if source_kind == "none":
                 # 未连接的输入端口占位：解析为 None（多输入节点据此判断可空输入）。
-                inputs.append(None)
-                continue
-            result = produced[value] if source_kind == "planned" else value
-            if isinstance(result, MultiOutput) and port_name:
-                # 多输出节点（RGBA 通道分离）：按上游输出端口名取出对应通道。
-                inputs.append(result.ports.get(port_name))
+                resolved = None
             else:
-                inputs.append(result)
+                result = produced[value] if source_kind == "planned" else value
+                if isinstance(result, MultiOutput) and port_name:
+                    # 多输出节点（RGBA 通道分离）：按上游输出端口名取出对应通道。
+                    resolved = result.ports.get(port_name)
+                else:
+                    resolved = result
+            inputs.append(resolved)
+            # 端口驱动参数（ADR-0170）：连线有值 → 覆盖参数副本（未连接/None
+            # 回落面板参数值；模型属性不动，断开连线即恢复）。
+            if override is not None and resolved is not None:
+                param_name, is_int, minimum, maximum = override
+                params[param_name] = _coerce_port_number(
+                    resolved, is_int=is_int, minimum=minimum, maximum=maximum, label=param_name
+                )
         backend = self.backend.for_node(node_id, progress_callback=progress)
         # 节点由脏状态重新运行：捕获上一次运行留下的缓存，成功后删除
         # （新产物的 job 目录均为随机名，不会与旧缓存冲突）。
@@ -1966,19 +2079,20 @@ class MainWindow(QtWidgets.QMainWindow):
             path = Path(output.path)
             return path if path.exists() else None
         if isinstance(output, MultiOutput):
-            # 多输出节点（RGBA 通道分离）：预览取首个可显示通道（红通道）。
+            # 多输出节点：预览取首个可显示通道（序列一帧）；无序列帧时
+            # 回退到首个清单端口（素材输入节点：清单 + 数值端口，ADR-0169）。
             for value in output.ports.values():
                 if isinstance(value, SequenceArtifact) and value.frames:
                     return Path(value.frames[0])
+            for value in output.ports.values():
+                if isinstance(value, MediaManifest):
+                    path = self._manifest_preview_path(node, value)
+                    if path is not None:
+                        return path
             return None
         if isinstance(output, SequenceArtifact) and output.frames: return Path(output.frames[0])
         if isinstance(output, MediaManifest):
-            if node.KIND == "gif_input" and output.kind is MediaKind.ANIMATED_IMAGE and output.sources:
-                # gif 输入节点的预览框直接播放 gif 本身；首帧静态预览图仍经
-                # manifest.preview 输出给下游（裁剪示意/格式化前预览）。
-                return Path(output.sources[0])
-            if output.preview: return Path(output.preview)
-            if output.sources: return Path(output.sources[0])
+            return self._manifest_preview_path(node, output)
         paths = _frame_path_list(output)
         if paths is not None:
             # 帧文件列表形态的结果（PNG 导出产物）：预览取首个存在的帧。
@@ -1989,6 +2103,18 @@ class MainWindow(QtWidgets.QMainWindow):
         if isinstance(output, Path) and output.suffix.lower() == ".gif" and output.exists(): return output
         return None
 
+
+    def _manifest_preview_path(self, node, output):
+        """清单（MediaManifest）的预览路径：GIF 输入直接播 gif，其余取首帧/首源。"""
+        if node.KIND == "gif_input" and output.kind is MediaKind.ANIMATED_IMAGE and output.sources:
+            # gif 输入节点的预览框直接播放 gif 本身；首帧静态预览图仍经
+            # manifest.preview 输出给下游（裁剪示意/格式化前预览）。
+            return Path(output.sources[0])
+        if output.preview:
+            return Path(output.preview)
+        if output.sources:
+            return Path(output.sources[0])
+        return None
 
     def _upstream_first_frame_path(self, node):
         """裁剪框类接管的源图：上游输出（未应用本节点裁剪）的首帧路径。
@@ -2239,6 +2365,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 # 默认值」触发 _params_changed，把临时值压进导入撤销宏（净效果为零的
                 # 多余命令）；模型值已由重放写好，无需回调再写一遍。
                 self._bind_node(node)
+                self._sync_port_overrides(node)
                 node.params = {k: node.get_property(k) for k in node.params}
                 node.panel.blockSignals(True)
                 try:

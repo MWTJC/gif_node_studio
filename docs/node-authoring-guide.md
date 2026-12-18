@@ -82,9 +82,10 @@ class 某Node(SequenceNode):   # 族基类只提供 require_input/sequence 校�
 - 分类模块：输入 `input_nodes` / 预格式化+格式化 `manifest_nodes` /
   序列处理 `sequence_nodes` / 画面处理（原一般处理）`process_nodes` / 动效 `motion_nodes` /
   通道 `channel_nodes` / 输出 `export_nodes` / 分析 `analysis_nodes`。
-- 端口类型 `PortType.MANIFEST`（橙色清单）/ `SEQUENCE`（蓝色序列）；多输入 /
+- 端口类型 `PortType.MANIFEST`（红橙清单）/ `SEQUENCE`（蓝序列）/ `NUMBER`（紫数值，ADR-0168）；多输入 /
   多输出端口 `PortDefinition(..., show_name=True)`；端口类型不符的连线会被
-  拒绝（`_connection_type_mismatch`），不要提供跨类型直连能力。
+  拒绝（`_connection_type_mismatch`），不要提供跨类型直连能力。输入端口可选
+  `param="fps"` 绑定同名的 `IntParam`/`FloatParam`：连线值覆盖面板参数（未连接/值为 None 回落、越界钳制、非法值报错；参数行置灰，ADR-0170）。
 - `ChoiceParam` 的选项：整组选项跨节点共享时收进 `core/options.py`（单一源头，
   `RESAMPLE` / `SCALE_STRATEGY` 等）；节点 execute 用
   `RESAMPLE.key_of(params["resample"])` **标签 → 机器键**传给后端——后端只认
@@ -139,7 +140,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")   # 模块顶部，先于 
 
 ## 6. 文档同步（四件套，缺一不可）
 
-1. `docs/nodes/<分类>.md`：在所属分类页（`NodeCategory` 9 类之一，文件名见 `docs/nodes/README.md` 总览表链接）的表里加一行——
+1. `docs/nodes/<分类>.md`：在所属分类页（`NodeCategory` 10 类之一，文件名见 `docs/nodes/README.md` 总览表链接）的表里加一行——
    列为 `kind` / `类` / `名称` / `端口（入 → 出）` / `说明`（一句话 + 直观参数效果），
    并同步更新该页标题计数、`docs/nodes/README.md` 的标题计数与分类总览表节点数；
 2. 根 `README.md`：特性列表补上节点名（一行内加词，别展开）；

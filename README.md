@@ -7,6 +7,7 @@
 <p align="center">节点式 GIF 制作器：在节点画布上把视频 / 图片序列编排成 GIF、ICO 或 PNG 序列。</p>
 
 - 技术栈：PySide6 · NodeGraphQt · PyAV（含进程内 FFmpeg 滤镜图）· Wand（ImageMagick）· Gifsicle · Pillow
+- 数值端口（2026-12 新增）：素材输入节点输出宽 / 高 / 帧率，可接「数值常数 / 数值运算」节点，也可接入 GIF 合成的「帧率」输入端口（连线覆盖参数）
 
 ![](./imgs/17fgR3.png)
 

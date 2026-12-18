@@ -25,6 +25,7 @@ from ..core.options import ChoiceGroup
 class PortType(str, Enum):
     MANIFEST = "manifest"
     SEQUENCE = "sequence"
+    NUMBER = "number"  # 数值端口（标量常数/运算结果；连线优先级见 PortDefinition.param）
 
 
 
@@ -56,6 +57,7 @@ class NodeCategory(str, Enum):
     CHANNEL = ("通道处理", ColorSpec.ring("channel"))
     OUTPUT = ("输出", ColorSpec.ring("output"))
     ANALYSIS = ("分析", ColorSpec.ring("analysis"))
+    NUMBER = ("数值", ColorSpec.ring("number"))
     # BACKDROP 用低彩度蓝灰锚点（非等距环，更低调，观感接近原 blueGrey 300）。
     BACKDROP = ("背景", ColorSpec.ring("backdrop"))
 
@@ -84,6 +86,10 @@ class PortDefinition:
     name: str
     type: PortType
     show_name: bool = False  # 是否在节点上显示端口名；多输入/输出节点置 True 便于区分端口
+    param: str | None = None
+    # 仅输入端口有效：连线时以数值端口的值覆盖同名参数（IntParam / FloatParam）。
+    # 连线优先于面板参数值；未连接或端口未给值时回落面板参数（执行计划统一处理，
+    # 节点 execute 无需特判）。构造期由 NodeDefinition 校验目标参数存在且为数值参数。
 
 
 @dataclass(frozen=True)
@@ -266,6 +272,8 @@ class PanelSpec:
     preview_1to1: bool = False
     preview_bg_param: str | None = None
     export_enabled: bool = False
+    no_preview: bool = False
+    # 纯数值节点（常数/运算）不出预览：面板不生成 200×200 预览框，避免留下一块死区。
 
 
 @dataclass(frozen=True)
@@ -381,6 +389,19 @@ class NodeDefinition:
                         f"参数 {parameter.name}: enabled_when 引用了依赖参数 {watch!r} "
                         f"的未知选项 {sorted(extra)}（可用：{watched.choices}）"
                     )
+        # 端口驱动参数（PortDefinition.param）一致性校验：目标参数必须存在且为
+        # 数值参数（IntParam / FloatParam）；漂移在节点声明期立刻报错。
+        for port in self.inputs:
+            if port.param is None:
+                continue
+            target = by_name.get(port.param)
+            if target is None:
+                raise ValueError(f"输入端口 {port.name}: param 引用的参数 {port.param!r} 不存在")
+            if not isinstance(target, (IntParam, FloatParam)):
+                raise ValueError(
+                    f"输入端口 {port.name}: param 只能绑定数值参数（IntParam / FloatParam），"
+                    f"当前 {port.param!r} 为 {type(target).__name__}"
+                )
 
     def default_params(self) -> dict[str, Any]:
         return {

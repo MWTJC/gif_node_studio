@@ -42,6 +42,7 @@ OKLCH_ANCHORS: dict[str, str] = {
     "output": "#FC7D91",      # H12  红粉
     "motion": "#F8894B",      # H48  橙
     "analysis": "#D8A100",    # H84  黄
+    "number": "#9FB835",      # H120 黄绿（原备用位；数值分类，2026-12 启用）
     "input": "#41C780",       # H156 绿
     "preformat": "#00C4BF",   # H192 青绿
     "format": "#00BBF2",      # H228 青
@@ -61,6 +62,7 @@ OKLCH_ANCHORS: dict[str, str] = {
 PORT_ANCHORS: dict[str, str] = {
     "manifest": "#DD503F",   # H30  红橙（素材流）
     "sequence": "#0089EA",   # H250 蓝（序列帧流）
+    "number": "#B45BC8",     # H320 紫（数值流/常数；与 10 分类锚点及另两端口色 ΔEOK ≥ 0.13）
 }
 
 # ---------------------------------------------------------------------------

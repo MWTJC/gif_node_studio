@@ -8,7 +8,7 @@
 
 声明层规则：
 - **纯常量**：不在构造期探测文件/媒体，声明期只描述「基础字段」——目录构建
-  （实例化 60 个节点 ≈57ms）不允许被 I/O 拖慢；
+  （原 60 个节点 ≈57ms，现 62 个同量级）不允许被 I/O 拖慢；
 - 只声明**稳定核心**：GIF 探测项、多输出端口前缀、分析节点自定义指标等动态
   字段由 ``describe_output`` 运行时追加（``extras=True`` 表示「运行后还会多」）；
 - 标签与 ``media/media_info.default_describe_output`` 的键由契约测试保持一致
@@ -91,3 +91,6 @@ EXPORT_FILE_META = MetadataSpec((MetaField("尺寸"), MetaField("文件大小"))
 GIF_EXPORT_META = MetadataSpec(
     (MetaField("尺寸"), MetaField("帧速"), MetaField("文件大小")),
 )
+
+# 数值节点 / 数值端口（常数、数值运算）：单值数值。
+NUMBER_META = MetadataSpec((MetaField("数值"),))

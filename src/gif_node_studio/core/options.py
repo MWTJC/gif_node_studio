@@ -578,3 +578,19 @@ HALFTONE_ANGLE = ChoiceGroup(
     ),
     default="0°",
 )
+
+# 数值运算节点（数值类）：运算方式（标签 → 机器键，节点 execute 按键分支）。
+# 采用 Blender Math 节点形态——单个节点 + 运算下拉，不作 N 个节点类。
+MATH_OP = ChoiceGroup(
+    "op",
+    (
+        ChoiceOption("加(A+B)", "add"),
+        ChoiceOption("减(A-B)", "sub"),
+        ChoiceOption("乘(A×B)", "mul"),
+        ChoiceOption("除以(A÷B)", "div"),
+        ChoiceOption("取模(A mod B)", "mod"),
+        ChoiceOption("最小(min)", "min"),
+        ChoiceOption("最大(max)", "max"),
+    ),
+    default="加(A+B)",
+)

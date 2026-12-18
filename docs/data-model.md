@@ -55,5 +55,6 @@ flowchart TB
 ```
 
 - `MediaManifest`（清单）只描述**从源取什么**：`sources` + 截取窗口 `start/end` + `crop` + `scale_percent` + `range_mode` + `preview`。预格式化节点只往清单里「合成」截取窗口，不解码帧。
-- `SequenceArtifact`（序列）是已解码的 RGBA PNG 帧元组 + `width / height / has_alpha / cache_dir`，**不带帧率**（关键 ADR-0036）——需要帧速的节点（GIF 合成、抽帧、WebP/APNG 导出）由用户以参数给出。
-- 输出类节点把序列写成产物文件；`GIF 合成 ×3` 与 `ICO 合成` 另有 `格式化清单` 输出端口（清单的 `sources` 指向产物文件），供 `GIF 优化（gifsicle）` 与分析节点二次消费。
+- `SequenceArtifact`（序列）是已解码的 RGBA PNG 帧元组 + `width / height / has_alpha / cache_dir`，**不带帧率**（关键 ADR-0036）——需要帧速的节点（GIF 合成、抽帧、WebP/APNG 导出）由用户以参数给出或接「帧率」数值端口（ADR-0170）。
+- 素材输入节点（视频 / 静态图片序列 / GIF）的产物是 `MultiOutput`：`格式化清单` 端口 + 数值端口（宽度 / 高度 / 帧率或基准帧率，值为 None 表示不可得，ADR-0169 / ADR-0171）。数值端口为无单位 `float`，来源是**源素材**（非格式化缩放/裁剪后的管线口径）；GIF 的「基准帧率」= 1000 ÷ 最短正帧延迟（估算口径）。
+- 输出类节点把序列写成产物文件；`GIF 合成 ×3` 与 `ICO 合成` 另有 `格式化清单` 输出端口（清单的 `sources` 指向产物文件），供 `GIF 优化（gifsicle）` 与分析节点二次消费；三个 GIF 合成节点另有「帧率」数值输入端口（`PortDefinition.param="fps"`，连线覆盖「帧速」参数）。

@@ -74,6 +74,8 @@ class ParameterPanel(QtWidgets.QWidget):
         # 对应的 bool 控件变化时只刷新预览框背景色，不触发运行。
         self._preview_bg_param = spec.preview_bg_param
         export_enabled = spec.export_enabled
+        # 纯数值节点（PanelSpec.no_preview）：不生成 200×200 预览框（ADR-0168）。
+        self._no_preview = bool(spec.no_preview)
         # 接管型组件：params 里的 TakeoverParam 声明（节点声明即唯一源头）。
         self._takeovers: list[TakeoverParam] = [
             p for p in definition.params if isinstance(p, TakeoverParam)
@@ -126,7 +128,12 @@ class ParameterPanel(QtWidgets.QWidget):
             self.preview.set_1to1(self._preview_1to1)
             self.preview.set_fit_box(self.PREVIEW_SIZE, self.PREVIEW_SIZE)
             self.preview.geometry_changed.connect(self.geometry_changed.emit)
-            form.addRow(self.preview)
+            if self._no_preview:
+                # 纯数值节点：预览框隐藏且不占行（控件对象仍保留，既有预览路径
+                # 引用它时不会 AttributeError，只是不显示）。
+                self.preview.setVisible(False)
+            else:
+                form.addRow(self.preview)
         self.node_info = QtWidgets.QLabel("上次运行耗时：—\n缓存大小：0 B")
         self.node_info.setWordWrap(True)
         self.node_info.setStyleSheet("color:#b8bdc7;background:#202329;padding:5px;border-radius:3px")
@@ -143,6 +150,9 @@ class ParameterPanel(QtWidgets.QWidget):
         form.addRow(self.node_info)
         self.run_button.clicked.connect(self.run_requested)
         self.export_button.clicked.connect(self.export_requested)
+        # 端口驱动参数的覆盖集与标题备份（set_port_overrides / _refresh_enablement 用）。
+        self._port_overrides: set[str] = set()
+        self._base_tooltips: dict[str, str] = {}
         self._wire_enablement()
         self.set_status("dirty")
 
@@ -183,12 +193,43 @@ class ParameterPanel(QtWidgets.QWidget):
         return None
 
     def _refresh_enablement(self) -> None:
-        """按当前参数值刷新各控件的启用状态（互斥时不可调整）。"""
+        """按当前参数值刷新各控件的启用状态（互斥时不可调整）。
+
+        叠加「端口驱动参数」：已被输入端口连线覆盖的参数行一并置灰（ADR-0170），
+        并在悬停提示说明原因；断开连线后恢复 enabled_when 的判定结果与原标题。
+        """
         values = self.values()
-        for name, (watch, allowed) in self._enable_rules.items():
+        managed = set(self._enable_rules) | set(self._port_overrides) | set(self._base_tooltips)
+        for name in managed:
             widget = self.widgets.get(name)
-            if widget is not None:
-                widget.setEnabled(values.get(watch) in allowed)
+            if widget is None:
+                continue
+            enabled = True
+            rule = self._enable_rules.get(name)
+            if rule is not None:
+                watch, allowed = rule
+                enabled = values.get(watch) in allowed
+            overridden = name in self._port_overrides
+            if overridden:
+                enabled = False
+            widget.setEnabled(enabled)
+            if overridden:
+                if name not in self._base_tooltips:
+                    self._base_tooltips[name] = widget.toolTip()
+                widget.setToolTip("已由输入端口连线驱动，断开连线后恢复本参数值")
+            elif name in self._base_tooltips:
+                widget.setToolTip(self._base_tooltips.pop(name))
+
+    def set_port_overrides(self, params: set[str] | None) -> None:
+        """同步「被输入端口连线覆盖」的参数集合（MainWindow 在连线/读档/撤销后调用）。
+
+        被覆盖的参数行置灰（值仍保留在模型里，断开连线即恢复并可编辑）。
+        """
+        overridden: set[str] = set(params or ())
+        if overridden == self._port_overrides:
+            return
+        self._port_overrides = overridden
+        self._refresh_enablement()
 
     def show_runtime_info(self, elapsed_seconds: float | None, cache_bytes: int) -> None:
         if elapsed_seconds is None:

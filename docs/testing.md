@@ -7,7 +7,7 @@
 ## 快速验证
 
 ```bash
-uv run pytest -q        # 345 项：节点语义、布局纯计算、预览播放/限帧、设置与存档、非法连接拦截、导入撤销、打包契约、自检冒烟
+uv run pytest -q        # 375 项：节点语义、布局纯计算、预览播放/限帧、设置与存档、非法连接拦截、导入撤销、打包契约、自检冒烟、数值端口/数值节点
 ```
 
 或直接手工自检（不经 pytest）：
@@ -50,7 +50,7 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen uv run python -m gif_node_studio --test
 
 ## 行为细节的去向（不再有测试断言的覆盖点）
 
-- 全部节点行为与参数：`docs/nodes/`（总览 + 9 个分类页）+ 源码节点 class 的 docstring/HELP。
+- 全部节点行为与参数：`docs/nodes/`（总览 + 10 个分类页）+ 源码节点 class 的 docstring/HELP。
 - 设计决策：docs/decisions/。
 - 预览/合成语义：docs/preview.md；执行管线：docs/execution-pipeline.md；已知限制：docs/limitations.md；打包：docs/packaging.md。
 - 节点库面板与参数面板的视觉形态（列表式按钮、图标、文案排版）：docs/node-authoring-guide.md + ADR-0111。
@@ -81,7 +81,7 @@ PYTHONPATH=src uv run python -m gif_node_studio        # 真实窗口
 ## 注意事项
 
 - **跨机器复测先对齐版本**：`uv run pytest -q --collect-only | tail -1` 的项数即版本证据（本机
-  345 项）；未提交的测试文件不会出现在 CI/另一台机器上，报告项数对不上时先查 `git status`。
+  375 项）；未提交的测试文件不会出现在 CI/另一台机器上，报告项数对不上时先查 `git status`。
 - offscreen 字体库**无中文字体**：qtawesome 首次 `icon()` 注册应用字体后中文度量坍缩为 0（只影响 offscreen 下的文字宽度测量，真实 Windows 有中文字体不受影响）。
 - 视频链路在开发期用 PyAV 现场生成 mp4 验证过（未固化为测试文件）；GIF 链路依赖 ImageMagick 运行时（`--test` 初始化会探测，Wand 不可用不阻塞启动，仅在真正 GIF 操作时报错）。
 - 运行前确认 `PYTHONPATH` 未被外部环境注入其它包路径（可能遮蔽本项目依赖，导致 wand/PIL 异常）。
