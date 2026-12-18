@@ -17,6 +17,10 @@ ENTRY = ROOT / "src" / "gif_node_studio" / "__main__.py"
 WORKFLOW = ROOT / ".github" / "workflows" / "win-release-gitea.yml"
 INNO = ROOT / "scripts" / "innoSetup.iss"
 
+# 公开镜像按 scripts/public_sync.py 的排除表不含私有 CI workflow 与安装器脚本，
+# 这两条契约只在私有仓可验；镜像上跳过（ADR-0174）。
+IS_PUBLIC_MIRROR = not WORKFLOW.exists() or not INNO.exists()
+
 pytestmark = pytest.mark.decision("164", "165")
 
 
@@ -65,6 +69,7 @@ def test_nuitka_header_has_pe_version_metadata() -> None:
     assert "--copyright=" in joined
 
 
+@pytest.mark.skipif(IS_PUBLIC_MIRROR, reason="私有 CI workflow 不进公开镜像（ADR-0174）")
 def test_ci_injects_tag_version_into_nuitka_header() -> None:
     workflow = WORKFLOW.read_text(encoding="utf-8")
 
@@ -74,6 +79,7 @@ def test_ci_injects_tag_version_into_nuitka_header() -> None:
     assert "--product-version=" in workflow
 
 
+@pytest.mark.skipif(IS_PUBLIC_MIRROR, reason="安装器脚本不进公开镜像（ADR-0174）")
 def test_inno_installer_has_version_info() -> None:
     inno = INNO.read_text(encoding="utf-8")
 

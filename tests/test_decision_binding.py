@@ -7,9 +7,15 @@ from __future__ import annotations
 
 import pytest
 
-from _decision_index import decision_index, decision_numbers
+from _decision_index import DECISIONS_DIR, decision_index, decision_numbers
 
-pytestmark = pytest.mark.decision("150")
+# 决策正文不随公开镜像发布，镜像上这两个绑定检查无对象可比（ADR-0174）。
+HAS_DECISIONS = any(DECISIONS_DIR.glob("[0-9][0-9][0-9][0-9].md"))
+
+pytestmark = [
+    pytest.mark.decision("150"),
+    pytest.mark.skipif(not HAS_DECISIONS, reason="决策正文不进公开镜像（ADR-0174）"),
+]
 
 
 def test_every_test_declares_a_decision(request):
