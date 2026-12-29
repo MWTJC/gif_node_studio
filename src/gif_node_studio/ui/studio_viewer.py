@@ -133,30 +133,46 @@ class StudioViewer(NodeViewer):
         self._set_viewer_pan(delta.x(), delta.y())
         self._previous_pos = pos
 
-    def mousePressEvent(self, event):
-        # 中键（未按 Alt）：任何位置直接进入平移；不把事件交给场景，
-        # 顺带消掉库的「节点 20px 内清零 MMB_state」与「中键按端口误起拖线」。
+    def _starts_pan(self, event) -> bool:
+        """该鼠标按下是否由本类接管为平移：中键（未按 Alt）或空格装填态的左键。"""
         if event.button() == QtCore.Qt.MouseButton.MiddleButton and not self.ALT_state:
-            self.MMB_state = True
-            self._middle_panning = True
-            self._origin_pos = event.pos()
-            self._previous_pos = event.pos()
-            self._refresh_pan_cursor()
-            event.accept()
-            return
-        # 空格装填时的左键：只平移，不选中 / 不拖节点 / 不起橡皮筋 / 不入撤销栈。
-        if (
+            return True
+        return (
             self._space_pan_armed
             and event.button() == QtCore.Qt.MouseButton.LeftButton
             and not self._LIVE_PIPE.isVisible()
-        ):
+        )
+
+    def _begin_pan(self, event) -> None:
+        if event.button() == QtCore.Qt.MouseButton.MiddleButton:
+            self.MMB_state = True
+            self._middle_panning = True
+        else:
             self._space_panning = True
-            self._origin_pos = event.pos()
-            self._previous_pos = event.pos()
-            self._refresh_pan_cursor()
+        self._origin_pos = event.pos()
+        self._previous_pos = event.pos()
+        self._refresh_pan_cursor()
+
+    def mousePressEvent(self, event):
+        # 中键（未按 Alt）：任何位置直接进入平移；不把事件交给场景，
+        # 顺带消掉库的「节点 20px 内清零 MMB_state」与「中键按端口误起拖线」。
+        # 空格装填时的左键：只平移，不选中 / 不拖节点 / 不起橡皮筋 / 不入撤销栈。
+        if self._starts_pan(event):
+            self._begin_pan(event)
             event.accept()
             return
         super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        """平移接管态的第二次按下：Qt 只发 ``MouseButtonDblClick``（按-松-迅速再按，
+        Windows 的 WM_LBUTTONDBLCLK 不伴随 Press）→ 按按下同款接管；否则
+        「空格 + 拖 → 松 → 迅速再拖」会丢状态拖不动（ADR-0175 补丁）。
+        """
+        if self._starts_pan(event):
+            self._begin_pan(event)
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
 
     def mouseMoveEvent(self, event):
         if self._space_panning:

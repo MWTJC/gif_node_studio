@@ -22,6 +22,7 @@
 | 中键按在端口上 | `_start_port` 置位、`_LIVE_PIPE` 显示；中键松手不结束（`sceneMouseReleaseEvent` 对中键直接返回），残留 live pipe 直到下次左键点击 | 新增缺陷 |
 | 空格（MainWindow 内） | `auto_action` 翻转 False → True → False | 空格 = 切换自动（ADR-0027） |
 | 空格自动重复 ×5 | 又翻回 True（奇数翻转） | 新增缺陷：过滤器不查 `isAutoRepeat` |
+| 空格装填：拖 → 松 → 迅速再按 → 再拖 | 第二次按下 Qt 只发 `MouseButtonDblClick`（无 Press）→ 不平移 | 用户实测缺陷，补丁 `mouseDoubleClickEvent` 已修（§4.1） |
 | 焦点在节点库输入框 + 空格 | 不被吃（放行给输入框） | 按设计 |
 | 工具栏「自动」按钮 | `shortcuts()==[]`、tooltip=`自动` | 空格绑定界面上不可见 |
 
@@ -73,13 +74,25 @@
 
 ## 4. 验证
 
-- 回归用例 `tests/test_canvas_navigation.py`（18 条，`@pytest.mark.decision("175")`）：中键在空白 / 节点体 /
+- 回归用例 `tests/test_canvas_navigation.py`（20 条，`@pytest.mark.decision("175")`）：中键在空白 / 节点体 /
   节点外 10 px 命中区平移且不动节点、不改选中、不入撤销栈；中键按端口不起 live pipe；Alt+中键仍走库的
   缩放路径；空格装填后左键拖动只平移；光标循环；松空格不打断拖动；空白处空格拖动不起橡皮筋；过滤器
   装填 / 卸下、自动重复不翻转、文本 / 按钮 / 标题编辑放行、窗口失活卸下；`auto_action` 快捷键 F5 且
-  空格不再切换自动；MainWindow 内节点上方中键拖动平移。
-- 反证：`git stash push -- studio_viewer.py ui.py actions.py` 后同文件 18 条全红，`stash pop` 后全绿。
-- `uv run pytest -q`：404 passed（基线 386 + 18）。
+  空格不再切换自动；MainWindow 内节点上方中键拖动平移；空格 / 中键「迅速再按」双击后仍能继续拖动。
+- 反证：`git stash push -- studio_viewer.py ui.py actions.py` 后同文件全红，`stash pop` 后全绿；
+  补丁另以 `git stash push -- studio_viewer.py` 单独反证两条双击用例。
+- `uv run pytest -q`：406 passed（基线 386 + 20）。
+
+### 4.1 补丁：双击窗口内再按拖不动（2026-12-29 用户实测）
+
+按住空格不松，左键拖动 → 松开 → 迅速再按 → 再拖不动。根因：Windows 对双按窗口内的第二次按下发
+`WM_LBUTTONDBLCLK` 而不发 `WM_LBUTTONDOWN`，Qt 只投递 `MouseButtonDblClick`（不伴随 `MouseButtonPress`）；
+原实现只覆盖 `mousePressEvent`，`_space_panning` 未置位。修法：`_starts_pan` / `_begin_pan` 抽出，
+`mouseDoubleClickEvent` 在接管态（中键未按 Alt / 空格装填态左键）同款接管，否则交父类（普通双击改名不变）。
+中键双击同理。探针：改前 `dblclick 后 space_panning=False、再拖 0`；改后 `True、(-60.37,-30.18)`。
+
+用例侧注意：`sendEvent` 投递的 DblClick 之后没有窗口系统隐式抓取，`QTest.mouseMove` 会被路由到活动窗口
+而不是本视图（同进程存在 MainWindow 时实测收不到）→ 这几步移动 / 松手也用 `sendEvent`（`_send_mouse`）。
 
 ## 5. 未做 / 后续
 

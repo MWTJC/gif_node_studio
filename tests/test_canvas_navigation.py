@@ -322,6 +322,80 @@ def test_space_pan_drag_from_empty_canvas_has_no_rubber_band(studio_graph, qt_ap
     assert viewer._rubber_band.isVisible() is False
 
 
+def _send_mouse(viewer, kind, pos, button=QtCore.Qt.MouseButton.LeftButton):
+    """直接投递鼠标事件到视口。
+
+    「按-松-迅速再按」的第二次按下 Qt 只发 ``MouseButtonDblClick``（Windows 的
+    WM_LBUTTONDBLCLK 不伴随 Press）；这种不经窗口系统的事件之后没有隐式抓取，
+    ``QTest.mouseMove`` 会被路由到活动窗口而不是本视图（同进程里存在 MainWindow
+    时实测收不到），所以这几步一律 sendEvent。
+    """
+    buttons = QtCore.Qt.MouseButton.NoButton if kind == QtCore.QEvent.Type.MouseButtonRelease else button
+    event = QtGui.QMouseEvent(
+        kind,
+        QtCore.QPointF(pos),
+        QtCore.QPointF(viewer.viewport().mapToGlobal(pos)),
+        button,
+        buttons,
+        QtCore.Qt.KeyboardModifier.NoModifier,
+    )
+    QtWidgets.QApplication.sendEvent(viewer.viewport(), event)
+
+
+def test_space_pan_second_drag_after_quick_repress(studio_graph, qt_app):
+    """空格按住不松：拖 → 松 → 迅速再按（只来 DblClick）→ 再拖仍要平移（用户实测缺陷）。"""
+    graph, viewer, stack = studio_graph
+    node = _add_node(graph, qt_app)
+    _center_on(viewer, qt_app, (0, 300))
+    rect = _node_rect(viewer, node)
+    start = rect.center()
+    node_before = (node.view.scenePos().x(), node.view.scenePos().y())
+    before_count = stack.count()
+    viewer.set_space_pan_armed(True)
+    mid = QtCore.QPoint(start.x() + 60, start.y() + 30)
+    first = _drag(viewer, qt_app, start, 60, 30, button=QtCore.Qt.MouseButton.LeftButton)
+    _assert_panned(first, 60, 30)
+    # 第二次按下：Windows 的 WM_LBUTTONDBLCLK 不伴随 Press，Qt 只发 MouseButtonDblClick
+    before = _view_center(viewer)
+    _send_mouse(viewer, QtCore.QEvent.Type.MouseButtonDblClick, mid)
+    _pump(qt_app, 2)
+    assert viewer._space_panning is True
+    target = QtCore.QPoint(mid.x() + 60, mid.y() + 30)
+    _send_mouse(viewer, QtCore.QEvent.Type.MouseMove, target)
+    _pump(qt_app, 2)
+    after = _view_center(viewer)
+    _assert_panned((after.x() - before.x(), after.y() - before.y()), 60, 30)
+    _send_mouse(viewer, QtCore.QEvent.Type.MouseButtonRelease, target)
+    _pump(qt_app, 2)
+    assert viewer._space_panning is False
+    assert viewer.viewport().cursor().shape() == QtCore.Qt.CursorShape.OpenHandCursor
+    assert (node.view.scenePos().x(), node.view.scenePos().y()) == node_before
+    assert stack.count() == before_count
+
+
+def test_middle_double_click_keeps_panning(studio_graph, qt_app):
+    graph, viewer, _stack = studio_graph
+    node = _add_node(graph, qt_app)
+    _center_on(viewer, qt_app, (0, 300))
+    rect = _node_rect(viewer, node)
+    start = rect.center()
+    end = QtCore.QPoint(start.x() + 60, start.y() + 30)
+    _drag(viewer, qt_app, start, 60, 30)
+    before = _view_center(viewer)
+    _send_mouse(viewer, QtCore.QEvent.Type.MouseButtonDblClick, end, button=QtCore.Qt.MouseButton.MiddleButton)
+    _pump(qt_app, 2)
+    assert viewer._middle_panning is True
+    target = QtCore.QPoint(end.x() + 60, end.y() + 30)
+    _send_mouse(viewer, QtCore.QEvent.Type.MouseMove, target, button=QtCore.Qt.MouseButton.MiddleButton)
+    _pump(qt_app, 2)
+    after = _view_center(viewer)
+    _assert_panned((after.x() - before.x(), after.y() - before.y()), 60, 30)
+    _send_mouse(viewer, QtCore.QEvent.Type.MouseButtonRelease, target, button=QtCore.Qt.MouseButton.MiddleButton)
+    _pump(qt_app, 2)
+    assert viewer._middle_panning is False
+    assert viewer.MMB_state is False
+
+
 # ---------------------------------------------------------------------------
 # 应用级过滤器 / 快捷键（MainWindow）层
 # ---------------------------------------------------------------------------
