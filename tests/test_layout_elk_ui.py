@@ -32,12 +32,6 @@ def _elk_backend(monkeypatch):
     monkeypatch.setenv("GIF_NS_LAYOUT", "elk")
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    app = QApplication.instance() or QApplication([])
-    return app
-
-
 @pytest.fixture()
 def graph(qt_app):
     from NodeGraphQt import NodeGraph

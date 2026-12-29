@@ -33,12 +33,6 @@ from gif_node_studio.nodes.registry import NODE_CLASSES, node_class_by_kind
 pytestmark = pytest.mark.decision("101", "144")
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    return app
-
-
 def _spin(ms: int) -> None:
     """跑事件循环 ms 毫秒（播放器靠 QTimer 出帧）。"""
     loop = QtCore.QEventLoop()

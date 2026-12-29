@@ -149,13 +149,6 @@ def test_rejects_bad_args(tmp_path):
         backend.levels_sequence(artifact, gamma=15.0)
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    from PySide6.QtWidgets import QApplication
-
-    return QApplication.instance() or QApplication([])
-
-
 def test_levels_node_definition(qt_app):
     """节点声明：kind / 标题 / 默认参数（恒等映射）/ 注册表可解析。"""
     node = LevelsNode()

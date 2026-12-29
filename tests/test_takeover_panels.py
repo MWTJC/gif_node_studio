@@ -32,12 +32,6 @@ from gif_node_studio.nodes.sequence_nodes import SequenceRazorNode, SequenceTrim
 pytestmark = pytest.mark.decision("109")
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    app = QApplication.instance() or QApplication([])
-    return app
-
-
 @pytest.fixture()
 def razor(qt_app):
     return SequenceRazorNode()

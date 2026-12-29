@@ -125,14 +125,6 @@ def test_invalid_edge_erode_rejected(tmp_path, call, bad):
             )
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    return app
-
-
 def test_super_key_node_definition_and_execute(qt_app, tmp_path):
     """节点声明默认值（edge_erode=0）与 execute 透传（腐蚀 1 个像素）。"""
     node = SuperKeyNode()

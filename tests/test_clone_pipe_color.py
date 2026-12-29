@@ -28,13 +28,6 @@ DEFAULT_ORANGE = tuple(PipeEnum.COLOR.value)
 pytestmark = pytest.mark.decision("119")
 
 
-def _ensure_app() -> QtWidgets.QApplication:
-    app = QtWidgets.QApplication.instance()
-    if app is None:
-        app = QtWidgets.QApplication([])
-    return app
-
-
 def _real_pipes(graph) -> list[PipeItem]:
     """场景里两端都接上的实线管线（排除拖拽幽灵管线：output_port 为 None）。"""
     return [
@@ -44,21 +37,8 @@ def _real_pipes(graph) -> list[PipeItem]:
     ]
 
 
-def _build_window():
-    from gif_node_studio.ui import ui as ui_module
-    from gif_node_studio.ui.settings_manager import SettingsManager
-
-    tmp = Path(tempfile.mkdtemp(prefix="agif_clone_"))
-    return ui_module.MainWindow(
-        workspace=str(tmp / "cache"),
-        settings=SettingsManager(str(tmp / "settings.ini")),
-    )
-
-
-def test_clone_keeps_pipe_colors():
+def test_clone_keeps_pipe_colors(window):
     """克隆带连线的节点后，新管线色 = 输出端口色，不回退库默认橙色。"""
-    _ensure_app()
-    window = _build_window()
     try:
         graph = window.graph
         video = graph.create_node("anime_gif.VideoInputNode")

@@ -7,7 +7,8 @@
 ## 快速验证
 
 ```bash
-uv run pytest -q        # 398 项：节点语义、布局纯计算、预览播放/限帧、设置与存档、非法连接拦截、导入撤销、打包契约、自检冒烟、数值端口/数值节点、节点库过滤/折叠、节点库拖放添加
+uv run pytest -q                            # 402 项，单进程：节点语义、布局纯计算、预览播放/限帧、设置与存档、非法连接拦截、导入撤销、打包契约、自检冒烟、数值端口/数值节点、节点库过滤/折叠、节点库拖放添加、测试基建契约
+uv run pytest -q -n auto --dist loadfile    # 同上，按文件分片并行（pytest-xdist；本地/CI 推荐）
 ```
 
 或直接手工自检（不经 pytest）：
@@ -20,6 +21,12 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen uv run python -m gif_node_studio --test
 - `--test` 与生产启动走**完全相同**的初始化路径：日志 → 卡死诊断 → QApplication → 主题 → `MainWindow` 全构造（节点注册表、全部 UI 构建、设置恢复、ImageMagick 运行时探测）。初始化完毕后打印 `SMOKE_OK: initialization complete` 并以 0 退出；任何未捕获异常 → 非 0 退出码。
 - 自检使用临时工作区与设置文件（`tempfile.mkdtemp`），不触碰真实 `cache/` 与 `settings.ini`。
 - pytest 侧（`tests/test_selftest.py`）以子进程运行 `python -m gif_node_studio --test`（offscreen），断言退出码 0 与 `SMOKE_OK` 标记；子进程环境显式覆盖 `PYTHONPATH=src`。
+
+## 共享 GUI fixture 与并行分片（ADR-0177）
+
+- GUI 脚手架只在 `tests/conftest.py` 一处定义：`qt_app`（session，进程唯一离屏 QApplication，并统一设 `QT_QPA_PLATFORM=offscreen`）、`settings`（module）、`window`（module 级 MainWindow）、`make_window`（function 级窗口工厂）。测试模块**不要**再自建 `qt_app` fixture，也**不要**直接 `MainWindow(...)`（`tests/test_gui_fixture_conventions.py` 会点出来）。
+- 窗口销毁统一走 `conftest.cleanup_window(win)`：清画布 / 预览 / 节点缓存 → 清撤销栈与会话状态 → `worker.shutdown()` → `close()` → `processEvents()` → `shiboken6.delete(win)`（幂等）。不把销毁留给 GC：单进程整跑 50 个 GUI 模块时残留窗口累积，曾在第 178 条构造 MainWindow 时 access violation（改动前稳定复现；落地后单进程连跑 3 次全绿）。
+- 并行：`uv run pytest -q -n auto --dist loadfile`（`pytest-xdist`，dev 依赖）。`--dist loadfile` 保证同一文件整组落同一 worker，保护 module 级 fixture；每个 worker 独立进程。CI 的「构建前测试」用同一条命令。
 
 ## 测试与决策绑定（ADR-0150）
 

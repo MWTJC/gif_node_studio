@@ -21,24 +21,6 @@ from PySide6 import QtWidgets
 pytestmark = pytest.mark.decision("111")
 
 
-def _ensure_app() -> QtWidgets.QApplication:
-    app = QtWidgets.QApplication.instance()
-    if app is None:
-        app = QtWidgets.QApplication([])
-    return app
-
-
-def _build_mainwindow():
-    from gif_node_studio.ui import ui as ui_module
-    from gif_node_studio.ui.settings_manager import SettingsManager
-
-    tmp = Path(tempfile.mkdtemp(prefix="agif_lib_"))
-    return ui_module.MainWindow(
-        workspace=str(tmp / "cache"),
-        settings=SettingsManager(str(tmp / "settings.ini")),
-    )
-
-
 def _library_buttons(window):
     for box in window.node_category_groups.values():
         layout = box.layout()
@@ -48,13 +30,11 @@ def _library_buttons(window):
                 yield widget
 
 
-def test_every_node_has_a_library_button():
+def test_every_node_has_a_library_button(window):
     """库按钮数 = NODE_CLASSES(+背景框)；每个节点 kind 都有入口，且按钮可识别（标题非空）。"""
-    _ensure_app()
     from gif_node_studio.nodes.registry import node_definitions
 
     expected = {definition.kind for definition in node_definitions()}
-    window = _build_mainwindow()
     try:
         buttons = list(_library_buttons(window))
         assert len(buttons) == len(expected) + 1, (

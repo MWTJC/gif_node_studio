@@ -46,12 +46,6 @@ pytestmark = pytest.mark.decision("144")
 
 
 @pytest.fixture(scope="module")
-def qt_app():
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    return app
-
-
-@pytest.fixture(scope="module")
 def definitions(qt_app):
     """kind → NodeDefinition（实例化一次，注册表语义与运行时一致）。"""
     return {cls().definition.kind: cls().definition for cls in NODE_CLASSES}
@@ -122,16 +116,8 @@ def test_feed_sequence_frames_accepts_frame_files(qt_app, tmp_path):
     assert not any(ch.isdigit() for ch in panel.frame_label.text()), "清空后标签不应残留帧号"
 
 
-def test_preview_path_reads_frame_list(qt_app, tmp_path):
+def test_preview_path_reads_frame_list(window, tmp_path):
     """帧文件列表形态的结果 → 预览路径取首个存在的帧（不再空白）。"""
-    from gif_node_studio.ui import ui as ui_module
-    from gif_node_studio.ui.settings_manager import SettingsManager
-
-    workspace = tmp_path / "cache"
-    window = ui_module.MainWindow(
-        workspace=str(workspace),
-        settings=SettingsManager(str(tmp_path / "settings.ini")),
-    )
     try:
         node = window.graph.create_node("anime_gif.PngExportNode")
         frames = []

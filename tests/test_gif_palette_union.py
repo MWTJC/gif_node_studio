@@ -227,9 +227,3 @@ def test_palette_view_node_gif_slider_frames(qt_app, tmp_path):
     assert result.metadata["帧数"] == 2
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    return app

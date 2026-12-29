@@ -219,13 +219,6 @@ def test_backend_rejects_unusable_inputs(tmp_path):
         )
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    from PySide6.QtWidgets import QApplication
-
-    return QApplication.instance() or QApplication([])
-
-
 def test_artifact_metrics_node_definition(qt_app):
     """节点声明：kind / 标题 / 默认参数 / 注册表解析（分析类第 5 个节点）。"""
     node = ArtifactMetricsNode()

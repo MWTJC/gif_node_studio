@@ -113,13 +113,6 @@ def test_morphology_rejects_bad_args(tmp_path):
         backend.morphology_sequence(artifact, mode="bogus")
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    from PySide6.QtWidgets import QApplication
-
-    return QApplication.instance() or QApplication([])
-
-
 def test_morph_clean_node_definition(qt_app):
     """节点声明：kind / 标题 / 默认参数（**默认方向 = 先开后闭**）。"""
     node = MorphCleanNode()

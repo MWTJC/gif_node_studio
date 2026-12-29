@@ -18,16 +18,8 @@ from PySide6.QtWidgets import QApplication
 pytestmark = pytest.mark.decision("103")
 
 
-def _ensure_app() -> QApplication:
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
-    return app
-
-
-def test_definitions_cache_build_pumps_every_n_nodes():
+def test_definitions_cache_build_pumps_every_n_nodes(qt_app):
     # 节点类实例化含 Qt 控件（嵌入式参数面板），必须先有 QApplication（见 app 引导顺序约定）。
-    _ensure_app()
     from gif_node_studio.nodes import registry
 
     # 清缓存强制首次构建（与其它测试隔离）。
@@ -47,27 +39,18 @@ def test_definitions_cache_build_pumps_every_n_nodes():
     assert pump.call_count == 0
 
 
-def test_mainwindow_construction_pumps_at_stage_boundaries(monkeypatch):
-    _ensure_app()
+def test_mainwindow_construction_pumps_at_stage_boundaries(monkeypatch, make_window):
     from gif_node_studio.nodes import registry
     from gif_node_studio.ui import ui as ui_module
-    from gif_node_studio.ui.settings_manager import SettingsManager
 
     # 清定义缓存，让节点库热点（细粒度泵动）在本次构造中真实执行。
     registry._definitions_by_class_cache = None
     registry._help_by_kind_cache = None
 
-    tmp = Path(tempfile.mkdtemp(prefix="agif_pump_"))
     pump_mock = Mock()
     monkeypatch.setattr(ui_module, "_pump_startup_events", pump_mock)
-    window = ui_module.MainWindow(
-        workspace=str(tmp / "cache"),
-        settings=SettingsManager(str(tmp / "settings.ini")),
-    )
-    try:
-        # 阶段边界（NodeGraph/撤销栈/工厂/节点库/工具栏/右键菜单/菜单栏/
-        # 信号连接 + addPermanentWidget 前后，用户实测补充）+ 节点定义缓存
-        # 热点内（每 4 节点）额外调用。
-        assert pump_mock.call_count >= 8
-    finally:
-        window.worker.shutdown()
+    make_window()
+    # 阶段边界（NodeGraph/撤销栈/工厂/节点库/工具栏/右键菜单/菜单栏/
+    # 信号连接 + addPermanentWidget 前后，用户实测补充）+ 节点定义缓存
+    # 热点内（每 4 节点）额外调用。
+    assert pump_mock.call_count >= 8

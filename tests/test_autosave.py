@@ -27,35 +27,6 @@ from PySide6 import QtWidgets
 pytestmark = pytest.mark.decision("131")
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    app = QtWidgets.QApplication.instance()
-    if app is None:
-        app = QtWidgets.QApplication([])
-    return app
-
-
-@pytest.fixture(scope="module")
-def settings():
-    from gif_node_studio.ui.settings_manager import SettingsManager
-
-    tmp = Path(tempfile.mkdtemp(prefix="agif_autosave_"))
-    return SettingsManager(str(tmp / "settings.ini"))
-
-
-@pytest.fixture(scope="module")
-def window(qt_app, settings):
-    from gif_node_studio.ui import ui as ui_module
-
-    tmp = Path(tempfile.mkdtemp(prefix="agif_autosave_win_"))
-    win = ui_module.MainWindow(
-        workspace=str(tmp / "cache"),
-        settings=settings,
-    )
-    yield win
-    win.worker.shutdown()
-
-
 @pytest.fixture(autouse=True)
 def _clean_autosave(window, settings):
     """每个用例前清理画布/自动保存副本、恢复默认间隔，避免用例间串扰。"""

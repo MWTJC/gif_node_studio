@@ -58,25 +58,9 @@ from gif_node_studio.ui.settings_manager import SettingsManager
 
 
 @pytest.fixture(scope="module")
-def qt_app():
-    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-
-
-@pytest.fixture(scope="module")
 def definitions(qt_app):
     """kind → NodeDefinition（实例化一次，注册表语义与运行时一致）。"""
     return {definition.kind: definition for definition in node_definitions()}
-
-
-@pytest.fixture(scope="module")
-def window(qt_app):
-    tmp = Path(tempfile.mkdtemp(prefix="agif_number_ports_"))
-    win = ui_module.MainWindow(
-        workspace=str(tmp / "cache"),
-        settings=SettingsManager(str(tmp / "settings.ini")),
-    )
-    yield win
-    win.worker.shutdown()
 
 
 def _make_gif(path: Path, size=(8, 6), frames=3, duration=100) -> Path:

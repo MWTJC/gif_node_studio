@@ -126,13 +126,6 @@ def test_upscale_rejects_bad_args(tmp_path):
         backend.pixel_upscale_sequence(artifact, factor=4, filter="epx")
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    from PySide6.QtWidgets import QApplication
-
-    return QApplication.instance() or QApplication([])
-
-
 def test_pixel_upscale_node_definition(qt_app):
     """节点声明：kind / 标题 / 默认参数（2× + xbr）/ 注册表解析。"""
     node = PixelUpscaleNode()

@@ -30,12 +30,6 @@ from gif_node_studio.ui import studio_viewer
 pytestmark = pytest.mark.decision("161")
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    return app
-
-
 @pytest.fixture()
 def studio_graph(qt_app):
     """带 StudioViewer 的画布：graph / viewer / undo_stack（与 MainWindow 同构）。"""

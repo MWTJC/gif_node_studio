@@ -21,23 +21,6 @@ from PySide6 import QtWidgets
 pytestmark = pytest.mark.decision("157")
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-
-
-@pytest.fixture(scope="module")
-def window(qt_app, tmp_path_factory):
-    from gif_node_studio.ui import ui as ui_module
-    from gif_node_studio.ui.settings_manager import SettingsManager
-
-    tmp = tmp_path_factory.mktemp("new_session")
-    settings = SettingsManager(str(tmp / "settings.ini"))
-    win = ui_module.MainWindow(workspace=str(tmp / "cache"), settings=settings)
-    yield win
-    win.worker.shutdown()
-
-
 def _add_node(window) -> None:
     node = window.graph.create_node("anime_gif.BrightnessNode")
     window._on_node_created(node)

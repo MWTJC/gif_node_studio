@@ -101,13 +101,6 @@ def test_edge_smooth_rejects_bad_args(tmp_path):
         backend.edge_smooth_sequence(artifact, radius=2, algorithm="bogus")
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    from PySide6.QtWidgets import QApplication
-
-    return QApplication.instance() or QApplication([])
-
-
 def test_edge_smooth_node_definition(qt_app):
     """节点声明：kind / 标题 / 默认参数 / 注册表解析（序列处理类）。"""
     node = EdgeSmoothNode()

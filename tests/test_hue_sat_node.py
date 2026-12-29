@@ -126,14 +126,6 @@ def test_hard_edge_zero_feather(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    return app
-
-
 def test_hue_sat_node_definition(qt_app):
     node = HueSaturationNode()
     assert node.definition.kind == "hue_sat"

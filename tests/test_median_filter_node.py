@@ -89,13 +89,6 @@ def test_median_filter_rejects_bad_args(tmp_path):
         backend.median_filter_sequence(artifact, size=3, algorithm="bogus")
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    from PySide6.QtWidgets import QApplication
-
-    return QApplication.instance() or QApplication([])
-
-
 def test_median_filter_node_definition(qt_app):
     """节点声明：kind / 标题 / 默认参数 / 注册表解析。"""
     node = MedianFilterNode()

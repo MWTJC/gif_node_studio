@@ -29,28 +29,6 @@ from gif_node_studio.ui.ui import _resolve_port_preview
 pytestmark = pytest.mark.decision("128")
 
 
-def _ensure_app() -> QtWidgets.QApplication:
-    app = QtWidgets.QApplication.instance()
-    if app is None:
-        app = QtWidgets.QApplication([])
-    return app
-
-
-@pytest.fixture(scope="module")
-def window():
-    from gif_node_studio.ui import ui as ui_module
-    from gif_node_studio.ui.settings_manager import SettingsManager
-
-    _ensure_app()
-    tmp = Path(tempfile.mkdtemp(prefix="agif_razor_chain_"))
-    win = ui_module.MainWindow(
-        workspace=str(tmp / "cache"),
-        settings=SettingsManager(str(tmp / "settings.ini")),
-    )
-    yield win
-    win.worker.shutdown()
-
-
 def _make_node(window, class_name: str):
     """经 NodeGraphQt 工厂创建真实节点（端口对象/连线均真实）。"""
     return window.graph.create_node(f"anime_gif.{class_name}")

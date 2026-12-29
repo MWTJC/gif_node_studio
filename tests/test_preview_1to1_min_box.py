@@ -34,11 +34,6 @@ from gif_node_studio.nodes.preview_widgets import CheckerPreviewLabel
 pytestmark = pytest.mark.decision("166")
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-
-
 def _pixmap(w: int, h: int, rgb: tuple[int, int, int]) -> QtGui.QPixmap:
     pixmap = QtGui.QPixmap(w, h)
     pixmap.fill(QtGui.QColor(*rgb))

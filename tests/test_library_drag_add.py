@@ -26,30 +26,6 @@ from PySide6 import QtCore, QtGui, QtWidgets
 pytestmark = pytest.mark.decision("176")
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-
-
-@pytest.fixture(scope="module")
-def settings():
-    from gif_node_studio.ui.settings_manager import SettingsManager
-
-    tmp = Path(tempfile.mkdtemp(prefix="agif_drag_add_"))
-    return SettingsManager(str(tmp / "settings.ini"))
-
-
-@pytest.fixture(scope="module")
-def window(qt_app, settings):
-    from gif_node_studio.ui import ui as ui_module
-
-    tmp = Path(tempfile.mkdtemp(prefix="agif_drag_add_win_"))
-    win = ui_module.MainWindow(workspace=str(tmp / "cache"), settings=settings)
-    yield win
-    win.worker.shutdown()
-    win.close()
-
-
 @pytest.fixture(autouse=True)
 def _clean_window(window):
     yield

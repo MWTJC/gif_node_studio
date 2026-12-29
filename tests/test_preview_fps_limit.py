@@ -52,11 +52,6 @@ from gif_node_studio.ui.settings_manager import (
 )
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-
-
 pytestmark = pytest.mark.decision("146")
 
 

@@ -27,26 +27,6 @@ from gif_node_studio.ui.actions import ACTIONS
 pytestmark = pytest.mark.decision("175")
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-
-
-@pytest.fixture(scope="module")
-def window(qt_app, tmp_path_factory):
-    """模块内一套 MainWindow（不显示）；模块结束确定性销毁（见模块 docstring）。"""
-    from gif_node_studio.ui import ui as ui_module
-    from gif_node_studio.ui.settings_manager import SettingsManager
-
-    tmp = tmp_path_factory.mktemp("canvas_navigation")
-    settings = SettingsManager(str(tmp / "settings.ini"))
-    win = ui_module.MainWindow(workspace=str(tmp / "cache"), settings=settings)
-    yield win
-    win.worker.shutdown()
-    win.close()
-    shiboken6.delete(win)
-
-
 def _space_key(kind, repeat=False):
     return QtGui.QKeyEvent(
         kind, QtCore.Qt.Key.Key_Space, QtCore.Qt.KeyboardModifier.NoModifier, " ", repeat, 1

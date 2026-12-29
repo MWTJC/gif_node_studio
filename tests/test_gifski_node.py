@@ -178,14 +178,6 @@ def test_real_encode(tmp_path, gifski_runtime):
         assert image.size == (32, 32)
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    return app
-
-
 def test_gifski_node_registered(qt_app):
     """注册表按稳定 kind 解析 + 目录含该节点。"""
     assert node_class_by_kind("gif_export_gifski") is GifExportGifskiNode

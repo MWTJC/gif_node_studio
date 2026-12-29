@@ -27,14 +27,6 @@ pytestmark = pytest.mark.decision("133")
 
 
 @pytest.fixture()
-def qt_app():
-    app = QtWidgets.QApplication.instance()
-    if app is None:
-        app = QtWidgets.QApplication([])
-    return app
-
-
-@pytest.fixture()
 def settings():
     from gif_node_studio.ui.settings_manager import SettingsManager
 

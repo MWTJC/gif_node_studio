@@ -69,14 +69,6 @@ def test_ico_input_requires_path(tmp_path):
         IcoInputNode.execute([], {"path": ""}, backend)
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    return app
-
-
 def test_ico_input_registered(qt_app):
     """注册表按稳定 kind 解析 + 目录含该节点。"""
     assert node_class_by_kind("ico_input") is IcoInputNode

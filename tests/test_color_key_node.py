@@ -123,14 +123,6 @@ def test_tolerance_100_bounds(tmp_path):
     assert pixels[2][3] == 255
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    return app
-
-
 def test_color_key_node_definition(qt_app):
     """节点声明：kind/标题/参数默认/注册表解析。"""
     node = ColorKeyNode()

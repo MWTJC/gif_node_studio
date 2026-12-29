@@ -34,11 +34,6 @@ from PySide6 import QtWidgets
 pytestmark = pytest.mark.decision("167")
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-
-
 def _pump(app, rounds: int = 30) -> None:
     for _ in range(rounds):
         app.processEvents()

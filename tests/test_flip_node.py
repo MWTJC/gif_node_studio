@@ -90,14 +90,6 @@ def test_flip_unknown_direction(tmp_path):
         backend.flip_sequence(_make_artifact(tmp_path), "bogus")
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    return app
-
-
 def test_flip_node_definition(qt_app):
     """节点声明：参数/默认值/注册 kind 解析。"""
     node = FlipNode()

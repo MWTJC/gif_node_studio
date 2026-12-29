@@ -25,34 +25,12 @@ from PySide6 import QtCore, QtGui, QtWidgets
 pytestmark = pytest.mark.decision("172")
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    app = QtWidgets.QApplication.instance()
-    if app is None:
-        app = QtWidgets.QApplication([])
-    return app
-
-
-def _make_window(settings_path: Path):
-    from gif_node_studio.ui import ui as ui_module
+@pytest.fixture()
+def window(make_window, tmp_path):
+    """函数级窗口（ADR-0177 共享工厂）：本模块要建第二个窗口验证折叠记忆。"""
     from gif_node_studio.ui.settings_manager import SettingsManager
 
-    workspace = settings_path.parent / "cache"
-    window = ui_module.MainWindow(
-        workspace=str(workspace),
-        settings=SettingsManager(str(settings_path)),
-    )
-    return window
-
-
-@pytest.fixture()
-def window(qt_app, tmp_path):
-    w = _make_window(tmp_path / "settings.ini")
-    try:
-        yield w
-    finally:
-        w.worker.shutdown()
-        w.close()
+    return make_window(SettingsManager(str(tmp_path / "settings.ini")))
 
 
 def _all_buttons(window):
@@ -147,25 +125,21 @@ def test_filter_expands_matching_category_and_restores_collapsed_after_clear(win
     assert section.content.isHidden()
 
 
-def test_user_toggle_writes_settings_and_new_window_restores(window, tmp_path):
+def test_user_toggle_writes_settings_and_new_window_restores(window, make_window):
+    from gif_node_studio.ui.settings_manager import SettingsManager
+
     section = _section(window, "画面处理")
     section.header.click()
     assert not section.is_expanded()
     assert window.settings.library_collapsed_categories() == {"画面处理"}
 
     # 新窗口读同一设置文件 → 按记忆恢复折叠
-    w2 = _make_window(window.settings.path)
-    try:
-        restored = _section(w2, "画面处理")
-        assert not restored.is_expanded()
-        assert restored.content.isHidden()
-        others = [
-            s for cat, s in w2.node_category_sections.items() if cat.value != "画面处理"
-        ]
-        assert all(s.is_expanded() for s in others)
-    finally:
-        w2.worker.shutdown()
-        w2.close()
+    w2 = make_window(SettingsManager(str(window.settings.path)))
+    restored = _section(w2, "画面处理")
+    assert not restored.is_expanded()
+    assert restored.content.isHidden()
+    others = [s for cat, s in w2.node_category_sections.items() if cat.value != "画面处理"]
+    assert all(s.is_expanded() for s in others)
 
 
 def test_collapse_all_button_collapses_everything_and_persists(window):
