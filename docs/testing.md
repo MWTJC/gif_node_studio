@@ -7,8 +7,9 @@
 ## 快速验证
 
 ```bash
-uv run pytest -q                            # 402 项，单进程：节点语义、布局纯计算、预览播放/限帧、设置与存档、非法连接拦截、导入撤销、打包契约、自检冒烟、数值端口/数值节点、节点库过滤/折叠、节点库拖放添加、测试基建契约
+uv run pytest -q                            # 404 项，单进程：节点语义、布局纯计算、预览播放/限帧、设置与存档、非法连接拦截、导入撤销、打包契约、自检冒烟、数值端口/数值节点、节点库过滤/折叠、节点库拖放添加、测试基建契约
 uv run pytest -q -n auto --dist loadfile    # 同上，按文件分片并行（pytest-xdist；本地/CI 推荐）
+uv run pytest -q -m "not slow"             # 390 项快回路：跳过 14 条慢测（ADR-0178，约 15 s；加 -n auto --dist loadfile 约 8 s）
 ```
 
 或直接手工自检（不经 pytest）：
@@ -27,6 +28,12 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen uv run python -m gif_node_studio --test
 - GUI 脚手架只在 `tests/conftest.py` 一处定义：`qt_app`（session，进程唯一离屏 QApplication，并统一设 `QT_QPA_PLATFORM=offscreen`）、`settings`（module）、`window`（module 级 MainWindow）、`make_window`（function 级窗口工厂）。测试模块**不要**再自建 `qt_app` fixture，也**不要**直接 `MainWindow(...)`（`tests/test_gui_fixture_conventions.py` 会点出来）。
 - 窗口销毁统一走 `conftest.cleanup_window(win)`：清画布 / 预览 / 节点缓存 → 清撤销栈与会话状态 → `worker.shutdown()` → `close()` → `processEvents()` → `shiboken6.delete(win)`（幂等）。不把销毁留给 GC：单进程整跑 50 个 GUI 模块时残留窗口累积，曾在第 178 条构造 MainWindow 时 access violation（改动前稳定复现；落地后单进程连跑 3 次全绿）。
 - 并行：`uv run pytest -q -n auto --dist loadfile`（`pytest-xdist`，dev 依赖）。`--dist loadfile` 保证同一文件整组落同一 worker，保护 module 级 fixture；每个 worker 独立进程。CI 的「构建前测试」用同一条命令。
+
+## 重测分层：`slow` marker（ADR-0178）
+
+- 口径：真实外部二进制（ffmpeg 等随包 CLI）、真实时间等待的播放 / 限帧 / 帧钟测试、子进程整启动冒烟才标 `@pytest.mark.slow`；纯计算、数据契约、普通离屏语义 / UI 测试不标。
+- 当前 14 条：`test_preview_fps_limit.py` 7 条实时播放 / 帧钟、`test_apng_preview_player.py` 4 条真实播放、`test_gif_duration_analysis.py` 2 条（ffmpeg 导出时长 / 帧元数据诊断）、`test_selftest.py` 整文件（子进程整初始化）。完整清单见 ADR-0178；`tests/test_slow_marker_conventions.py` 核对标记集合与 ADR 表完全一致（多标 / 漏标都报）。
+- 用法：本地快回路 `uv run pytest -q -m "not slow"`（+ `-n auto --dist loadfile` 约 8 s）；提交前与 CI 跑全量（不排除 slow）。实测（2026-12-29 单进程）：全量 404 条 32.1 s；`-m "not slow"` 390 条 15.4 s，并行 8.0 s；`-m slow` 14 条 19.0 s。
 
 ## 测试与决策绑定（ADR-0150）
 

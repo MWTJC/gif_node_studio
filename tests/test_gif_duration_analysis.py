@@ -59,6 +59,7 @@ def _durations(path: Path) -> list[int]:
     return parsed["durations_ms"]
 
 
+@pytest.mark.slow
 def test_export_gif_duration_matches_ffmpeg(tmp_path):
     """wand 与 FFmpeg 合成同一条序列：逐帧延迟与总时长完全一致（ADR-0121）。"""
     frames = _make_frames(tmp_path, count=60)
@@ -110,6 +111,7 @@ def test_analysis_gif_frames_uses_own_cache_copy(tmp_path):
     assert source_gif.is_file()  # 上游文件保持不动
 
 
+@pytest.mark.slow
 def test_analysis_gif_frames_metadata_duration_diagnosis(tmp_path):
     """时长诊断元数据：总时长/全局帧率/帧时间暴露「实际帧速 ≠ 参数帧速」。"""
     frames = _make_frames(tmp_path, count=30)

@@ -33,6 +33,10 @@ def pytest_configure(config):
         "markers",
         'decision(*numbers): 用例守护的决策号（docs/decisions/NNNN.md#dN），如 "146"',
     )
+    config.addinivalue_line(
+        "markers",
+        "slow: 重测：真实外部二进制 / 真实时间等待的播放与计时 / 子进程整启动（ADR-0178）",
+    )
 
 
 @pytest.hookimpl(hookwrapper=True)

@@ -206,6 +206,7 @@ def test_settings_reset_restores_preview_fps(tmp_path):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.slow
 @pytest.mark.decision("146", "147")
 def test_apng_player_fps_limit_drops_frames_keeps_timeline(qt_app, tmp_path):
     """限 30fps：每拍最多换一帧（出帧数 = 帧钟拍数），帧号仍按原生 16ms 推进。"""
@@ -235,6 +236,7 @@ def test_apng_player_fps_limit_drops_frames_keeps_timeline(qt_app, tmp_path):
     )
 
 
+@pytest.mark.slow
 @pytest.mark.decision("146", "148")
 def test_apng_player_without_limit_plays_native_rate(qt_app, tmp_path):
     """未限帧：按素材帧延迟出帧，速率不低于本机裸定时器基准（不写绝对吞吐）。"""
@@ -251,6 +253,7 @@ def test_apng_player_without_limit_plays_native_rate(qt_app, tmp_path):
     )
 
 
+@pytest.mark.slow
 @pytest.mark.decision("146", "147")
 def test_apng_player_limit_switchable_while_playing(qt_app, tmp_path):
     """播放中改上限：立即按新排程出帧（无需重建播放器），每拍最多一帧。"""
@@ -276,6 +279,7 @@ def test_apng_player_limit_switchable_while_playing(qt_app, tmp_path):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_panel_freezes_qmovie_when_cap_below_native(qt_app, tmp_path):
     """原生 50fps 的 GIF + 上限 10 → 只显示首帧（电影不 start、零换帧）。"""
     path = _rgb_gif(tmp_path / "fast.gif", count=30, duration=20)
@@ -293,6 +297,7 @@ def test_panel_freezes_qmovie_when_cap_below_native(qt_app, tmp_path):
     assert panel._movie_static_capped is False, "释放预览应复位保底标记"
 
 
+@pytest.mark.slow
 def test_panel_plays_qmovie_when_cap_above_native(qt_app, tmp_path):
     """上限（60fps）高于原生（50fps）→ 命中不了上限，照常播放。"""
     path = _rgb_gif(tmp_path / "slow.gif", count=30, duration=20)
@@ -430,6 +435,7 @@ def test_render_clock_survives_dead_target(qt_app):
     assert len(clock._limits) == 1, "死目标应被摘除"
 
 
+@pytest.mark.slow
 @pytest.mark.decision("147")
 def test_players_share_clock_when_capped(qt_app, tmp_path):
     """两个限帧播放器注册到同一帧钟：帧钟只在有在播限帧预览时运行。"""
@@ -507,6 +513,7 @@ def test_native_schedule_advances_on_fixed_timeline() -> None:
     assert due == 2016.0 and wait == 16
 
 
+@pytest.mark.slow
 @pytest.mark.decision("148", "149")
 def test_apng_player_keeps_rate_when_each_tick_costs_most_of_frame(qt_app, tmp_path):
     """每拍回调耗时 12ms 时仍按 16ms 时间轴出帧（不把回调开销叠加成 28ms）。

@@ -188,3 +188,4 @@
 - 175. 「自动」改绑 F5（空格不再绑定）；画布平移沿用 NodeGraphQt 内置 Alt+左键 / 中键，不做自定义接管（用户裁定）
 - 176. 节点库拖动添加节点：自定义 MIME + StudioViewer 接放 + 节点中心对齐落点；背景框拖动 = 默认尺寸（用户需求）
 - 177. 测试基建：GUI 脚手架收进 conftest 共享 fixture；窗口确定性销毁；pytest-xdist 按文件分片
+- 178. 重测分层：pytest `slow` marker 标出真实二进制 / 实时等待 / 子进程冒烟用例，本地快回路 `-m "not slow"`

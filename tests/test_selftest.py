@@ -19,7 +19,7 @@ import pytest
 
 PROJECT = Path(__file__).resolve().parent.parent
 
-pytestmark = pytest.mark.decision("88")
+pytestmark = [pytest.mark.decision("88"), pytest.mark.slow]
 
 
 def _run_selftest() -> subprocess.CompletedProcess[str]:

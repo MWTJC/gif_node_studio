@@ -62,6 +62,7 @@ def _animated_frames(path, count: int = 4, size=(48, 32), durations=None, fmt: s
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_apng_player_plays_frames(qt_app, tmp_path):
     path = _animated_frames(tmp_path / "a.apng", durations=[60, 70, 80, 90])
     seen = []
@@ -78,6 +79,7 @@ def test_apng_player_plays_frames(qt_app, tmp_path):
     assert raw[3] == 0
 
 
+@pytest.mark.slow
 def test_apng_player_pause_resume(qt_app, tmp_path):
     path = _animated_frames(tmp_path / "b.apng", durations=50)
     seen = []
@@ -121,6 +123,7 @@ def _make_panel(kind: str):
     return node, panel
 
 
+@pytest.mark.slow
 def test_panel_dispatches_webp_to_qmovie(qt_app, tmp_path):
     path = _animated_frames(tmp_path / "d.webp", fmt="WEBP")
     _, panel = _make_panel("webp_export")
@@ -134,6 +137,7 @@ def test_panel_dispatches_webp_to_qmovie(qt_app, tmp_path):
     assert len(frames) >= 3, f"WebP 应逐帧推进（实际 {len(frames)}）"
 
 
+@pytest.mark.slow
 def test_panel_plays_exported_apng_product(qt_app, tmp_path):
     sources = []
     for index in range(4):
