@@ -524,7 +524,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.worker.progress.connect(self._on_progress)
         self.statusBar().showMessage(f"缓存：{self.backend.workspace}")
         logger.info(f"缓存：{self.backend.workspace}")
-        # 应用级事件过滤器：空格 = 画布临时抓手平移（ADR-0175）；「自动」改绑 F5。
+        # 应用级事件过滤器：视图 Paint 计数（状态栏 fps 口径）+ 文本输入聚焦时放行快捷键；
+        # 空格不再绑定（原「空格切自动」改绑 F5，ADR-0175）。
         app = QtWidgets.QApplication.instance()
         if app is not None:
             app.installEventFilter(self)
@@ -606,15 +607,12 @@ class MainWindow(QtWidgets.QMainWindow):
         return super().event(event)
 
     def eventFilter(self, obj, event):
-        """全局事件过滤：①状态栏读数的画布刷新计数；②空格 = 画布临时抓手平移。
+        """全局事件过滤：①状态栏读数的画布刷新计数；②文本 / 数值输入聚焦时放行全局快捷键。
 
         ① ``_viewport`` 的 Paint 事件 = 界面每秒合成次数（ADR-0147 状态栏主口径），
-        只做一次整数自增，必须在事件处理最前面（后面有按键逻辑）。
-        ② 空格（ADR-0175，原「切换自动模式」改绑 F5）：按下装填画布「临时抓手」、
-        松开卸下。以下情形空格不归画布，交给 Qt / 焦点控件：文本类或按钮、下拉
-        聚焦（输入、空格按按钮、展开下拉）、弹窗或菜单层打开、场景焦点项正在就地
-        编辑标题（节点 / 背景框重命名的 QGraphicsTextItem）。长按产生的自动重复
-        KeyPress 直接吞掉但不改状态（避免来回翻转）；窗口失活时卸下装填。
+        只做一次整数自增，必须在事件处理最前面。
+        ② 空格不由本过滤器处理（原「空格切自动」改绑 F5 动作快捷键，ADR-0175；画布
+        平移沿用 NodeGraphQt 的 Alt+左键 / 中键，不做自定义事件接管）。
         """
         if event.type() == QtCore.QEvent.Type.Paint and obj is getattr(self, "_viewport", None):
             note_viewport_paint()
@@ -622,7 +620,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if event.type() == QtCore.QEvent.Type.ShortcutOverride:
             # 全局快捷键（右键菜单动作：Ctrl+C/X/V、Ctrl+A、D/F/L/H 等）在
             # 文本/数值输入组件聚焦时被拦截：接受 override 让按键落到输入框，
-            # 而不是触发节点编辑操作（与空格键放行逻辑同一原则）。
+            # 而不是触发节点编辑操作。
             if QtWidgets.QApplication.activeModalWidget() is not None:
                 return super().eventFilter(obj, event)
             if QtWidgets.QApplication.activePopupWidget() is not None:
@@ -634,68 +632,7 @@ class MainWindow(QtWidgets.QMainWindow):
             ):
                 event.accept()
                 return True
-        if event.type() in (QtCore.QEvent.Type.ApplicationStateChange, QtCore.QEvent.Type.WindowDeactivate):
-            self._set_canvas_space_pan(False)
-            return super().eventFilter(obj, event)
-        if event.type() in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease) and (
-            event.key() == QtCore.Qt.Key.Key_Space
-        ):
-            if event.type() == QtCore.QEvent.Type.KeyRelease:
-                if self._canvas_space_pan_armed():
-                    self._set_canvas_space_pan(False)
-                    return True
-                return super().eventFilter(obj, event)
-            if self._space_belongs_to_focus_widget():
-                return super().eventFilter(obj, event)
-            if not event.isAutoRepeat():
-                self._set_canvas_space_pan(True)
-            return True
         return super().eventFilter(obj, event)
-
-    def _space_belongs_to_focus_widget(self) -> bool:
-        """空格是否该归焦点控件 / 弹窗层（而不是画布抓手平移，ADR-0175）。"""
-        if QtWidgets.QApplication.activeModalWidget() is not None:
-            return True
-        if QtWidgets.QApplication.activePopupWidget() is not None:
-            return True
-        focus = QtWidgets.QApplication.focusWidget()
-        if isinstance(
-            focus,
-            (
-                QtWidgets.QAbstractSpinBox,
-                QtWidgets.QLineEdit,
-                QtWidgets.QTextEdit,
-                QtWidgets.QPlainTextEdit,
-                QtWidgets.QAbstractButton,
-                QtWidgets.QComboBox,
-            ),
-        ):
-            return True
-        graph = getattr(self, "graph", None)
-        viewer = graph.viewer() if graph is not None else None
-        return bool(getattr(viewer, "is_editing_text", lambda: False)())
-
-    def _canvas_space_pan_armed(self) -> bool:
-        graph = getattr(self, "graph", None)
-        if graph is None:
-            return False
-        try:
-            return bool(getattr(graph.viewer(), "space_pan_armed", lambda: False)())
-        except RuntimeError:
-            # 窗口 / 视图销毁过程中（C++ 侧对象已删除）保守视为未装填。
-            return False
-
-    def _set_canvas_space_pan(self, armed: bool) -> None:
-        graph = getattr(self, "graph", None)
-        if graph is None:
-            return
-        try:
-            set_armed = getattr(graph.viewer(), "set_space_pan_armed", None)
-            if set_armed is not None:
-                set_armed(armed)
-        except RuntimeError:
-            # 关闭 / 销毁路径上事件过滤器仍可能收到 WindowDeactivate。
-            pass
 
     @property
     def _session_dirty(self) -> bool:
