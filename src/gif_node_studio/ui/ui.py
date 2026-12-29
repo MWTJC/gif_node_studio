@@ -436,6 +436,8 @@ class MainWindow(QtWidgets.QMainWindow):
         undo_stack = QtGui.QUndoStack(self)
         viewer = StudioViewer(undo_stack=undo_stack)
         viewer.connection_rejected.connect(self._on_connection_rejected)
+        # 节点库拖到画布（ADR-0176）：Viewer 只报落点与 kind，创建漏斗在本窗口。
+        viewer.node_dropped.connect(self._on_node_dropped)
         self.graph = NodeGraph(undo_stack=undo_stack, viewer=viewer)
         # 节点图壳色（ADR-0117 方案 A）：画布/网格/选中描边；节点体/边框在
         # StudioNode 构造时设置（node_base.py），两者读同一 DARK 令牌。
@@ -1119,20 +1121,26 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ===== 区段 2：节点创建/绑定/选择/参数回调（原 MainWindowNodeMixin） =====
 
-    def create_node(self, kind):
+    def create_node(self, kind, scene_pos=None):
+        """创建节点并定位。
+
+        scene_pos 为 None（点击节点库按钮）：落在视口中心，并以节点尺寸 ±10% 随机
+        抖动避免连续新建完全重叠；给定 scene_pos（拖到画布落点，ADR-0176）：节点
+        中心落在该点，不加抖动。
+        """
         viewer = self.graph.viewer()
-        center = viewer.mapToScene(viewer.viewport().rect().center())
+        center = scene_pos if scene_pos is not None else viewer.mapToScene(viewer.viewport().rect().center())
         node_class = node_class_by_kind(kind)
         node = self.graph.create_node(
             f"{node_class.__identifier__}.{node_class.__name__}",
             # color='#1e1e1e'  # fution暗黑色
         )
         bounds = node.view.boundingRect()
-        # 随机位置偏移：新节点默认都落在画布中心，连续新建会完全重叠；
-        # 以节点尺寸的比例随机错开（±10%），避免多个节点堆在一起。
-        jitter_x = random.uniform(-0.10, 0.10) * bounds.width()
-        jitter_y = random.uniform(-0.10, 0.10) * bounds.height()
-        # push_undo=False：创建后居中定位不应产生撤销记录，否则第一次撤销只会
+        # 随机位置偏移：仅点击新建（scene_pos 为 None）时使用，避免连续新建完全重叠；
+        # 以节点尺寸的比例随机错开（±10%）。
+        jitter_x = random.uniform(-0.10, 0.10) * bounds.width() if scene_pos is None else 0.0
+        jitter_y = random.uniform(-0.10, 0.10) * bounds.height() if scene_pos is None else 0.0
+        # push_undo=False：创建后定位不应产生撤销记录，否则第一次撤销只会
         # 把节点移回原位而不是删除刚创建的节点。
         node.set_property(
             "pos",
@@ -1146,6 +1154,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self._selected_node = node
         self._refresh_help()
         return node
+
+    def create_node_at(self, kind, scene_pos):
+        """拖放创建漏斗：节点中心落在 scene_pos（画布场景坐标），无随机抖动（ADR-0176）。"""
+        return self.create_node(kind, scene_pos=scene_pos)
+
+    def _on_node_dropped(self, kind, scene_pos):
+        """节点库拖放到画布（ADR-0176）：背景框按默认尺寸落在落点，其余节点中心对齐落点。"""
+        if kind == backdrop_definition().kind:
+            return self.create_backdrop_at(scene_pos)
+        return self.create_node_at(kind, scene_pos)
 
 
     def create_backdrop(self):
@@ -1161,26 +1179,44 @@ class MainWindow(QtWidgets.QMainWindow):
         """
         if self.worker.busy:
             self.statusBar().showMessage("节点运行中，暂不能创建背景框")
-            return
+            return None
         selected = [n for n in self.graph.selected_nodes() if not isinstance(n, BackdropNode)]
-        node = self.graph.create_node(EditableBackdropNode.type_, name=backdrop_definition().title)
-        if selected:
-            # 覆盖选中节点的范围（BackdropNodeItem.calc_backdrop_size：节点外扩 40px）。
-            size = node.view.calc_backdrop_size([n.view for n in selected])
-        else:
+        if not selected:
             viewer = self.graph.viewer()
             center = viewer.mapToScene(viewer.viewport().rect().center())
-            bounds = node.view.boundingRect()
-            size = {
-                "pos": [center.x() - bounds.width() / 2, center.y() - bounds.height() / 2],
-                "width": bounds.width(),
-                "height": bounds.height(),
-            }
+            return self.create_backdrop_at(center)
+        node = self.graph.create_node(EditableBackdropNode.type_, name=backdrop_definition().title)
+        # 覆盖选中节点的范围（BackdropNodeItem.calc_backdrop_size：节点外扩 40px）。
+        size = node.view.calc_backdrop_size([n.view for n in selected])
         node.set_property("width", size["width"], push_undo=False)
         node.set_property("height", size["height"], push_undo=False)
         node.set_property("pos", [float(size["pos"][0]), float(size["pos"][1])], push_undo=False)
-        message = f"已创建背景框（覆盖 {len(selected)} 个选中节点）" if selected else "已创建背景框"
-        self.statusBar().showMessage(message)
+        self.statusBar().showMessage(f"已创建背景框（覆盖 {len(selected)} 个选中节点）")
+        return node
+
+    def create_backdrop_at(self, scene_pos):
+        """在 scene_pos 创建默认尺寸背景框（拖放用，ADR-0176）。
+
+        与点击按钮的区别：不看当前选中节点（不套「包裹选中」分支），尺寸取新建
+        背景框的默认尺寸，框中心对齐落点。运行中拒绝创建（与 ``create_backdrop``
+        同一守卫）。
+        """
+        if self.worker.busy:
+            self.statusBar().showMessage("节点运行中，暂不能创建背景框")
+            return None
+        node = self.graph.create_node(EditableBackdropNode.type_, name=backdrop_definition().title)
+        bounds = node.view.boundingRect()
+        node.set_property("width", bounds.width(), push_undo=False)
+        node.set_property("height", bounds.height(), push_undo=False)
+        node.set_property(
+            "pos",
+            [
+                float(scene_pos.x() - bounds.width() / 2),
+                float(scene_pos.y() - bounds.height() / 2),
+            ],
+            push_undo=False,
+        )
+        self.statusBar().showMessage("已创建背景框")
         return node
 
 

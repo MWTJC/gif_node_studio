@@ -1,4 +1,4 @@
-"""画布视图子类：在建线之前拦截非法端口连接（ADR-0161）。
+"""画布视图子类：在建线之前拦截非法端口连接（ADR-0161）；接收节点库拖放（ADR-0176）。
 
 NodeGraphQt 官方扩展点：``NodeGraph(undo_stack=..., viewer=...)``。
 拖拽路径有两道钩子：
@@ -11,6 +11,13 @@ NodeGraphQt 官方扩展点：``NodeGraph(undo_stack=..., viewer=...)``。
 
 规则本身来自 ``connection_rules.connection_type_mismatch``（与存档清洗、
 执行计划校验共用同一事实源）。
+
+节点库拖放（ADR-0176）：库的 ``dragEnterEvent``/``dragMoveEvent`` 只认
+``nodegraphqt/nodes``、``text/plain``、``text/uri-list``，自定义 MIME 会被忽略，
+故在此覆盖三件——只认 ``widgets.NODE_KIND_MIME``（负载 = 节点 kind），其它格式
+回落 ``super()`` 保留库原行为；``dropEvent`` 把落点换算为场景坐标后发
+``node_dropped(kind, scene_pos)``，本类不建节点（与应用层 ``connection_rejected``
+同款：视图只报事件，创建漏斗在 ``MainWindow``）。
 """
 
 from __future__ import annotations
@@ -22,6 +29,7 @@ from NodeGraphQt.widgets.viewer import NodeViewer
 
 from ..nodes.registry import definition_by_type_identifier
 from .connection_rules import connection_type_mismatch
+from .widgets import NODE_KIND_MIME
 
 
 def _rejection_message(from_port, to_port) -> str | None:
@@ -45,9 +53,39 @@ def _rejection_message(from_port, to_port) -> str | None:
 
 
 class StudioViewer(NodeViewer):
-    """在库的建线前校验点叠加端口语义类型检查的画布视图。"""
+    """在库的建线前校验点叠加端口语义类型检查的画布视图；接收节点库拖放（ADR-0176）。"""
 
     connection_rejected = QtCore.Signal(str)
+    node_dropped = QtCore.Signal(str, QtCore.QPointF)
+
+    @staticmethod
+    def _dragged_kind(mime) -> str:
+        """从拖放数据取节点库按钮携带的 kind；不是本应用格式返回空串。"""
+        if mime is None or not mime.hasFormat(NODE_KIND_MIME):
+            return ""
+        return bytes(mime.data(NODE_KIND_MIME)).decode("utf-8", "ignore").strip()
+
+    def dragEnterEvent(self, event):
+        if self._dragged_kind(event.mimeData()):
+            event.acceptProposedAction()
+            return
+        super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event):
+        if self._dragged_kind(event.mimeData()):
+            event.acceptProposedAction()
+            return
+        super().dragMoveEvent(event)
+
+    def dropEvent(self, event):
+        kind = self._dragged_kind(event.mimeData())
+        if not kind:
+            super().dropEvent(event)
+            return
+        scene_pos = self.mapToScene(event.position().toPoint())
+        event.setDropAction(QtCore.Qt.DropAction.CopyAction)
+        event.accept()
+        self.node_dropped.emit(kind, QtCore.QPointF(scene_pos))
 
     def _validate_accept_connection(self, from_port, to_port):
         if _rejection_message(from_port, to_port) is not None:

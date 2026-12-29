@@ -8,6 +8,10 @@ from PySide6.QtWidgets import QSpacerItem
 
 from ..media.media_info import display_metadata
 
+# 节点库拖到画布的 MIME（ADR-0176）：负载 = 节点 kind（UTF-8）。
+# 不借用库自带的 nodegraphqt/nodes（原生拖放通道）与 text/uri-list（文件拖入导入）。
+NODE_KIND_MIME = "application/x-gif-node-studio.node-kind"
+
 
 class HelpWidget(QtWidgets.QWidget):
     def __init__(self):
@@ -103,6 +107,8 @@ class LibraryButton(QtWidgets.QPushButton):
         # 列表式整行按钮：标题左对齐（默认 Fusion 按钮居中的是整块内容）。
         self.setStyleSheet("QPushButton { text-align: left; }")
         self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self._press_pos: QtCore.QPoint | None = None
+        self._dragging = False
 
     def enterEvent(self, event):
         self.hover_entered.emit(self)
@@ -111,6 +117,58 @@ class LibraryButton(QtWidgets.QPushButton):
     def leaveEvent(self, event):
         self.hover_left.emit()
         super().leaveEvent(event)
+
+    # --- 拖到画布添加（ADR-0176）：按下越过阈值才起拖，起拖后不再触发 clicked ---
+
+    def mousePressEvent(self, event):
+        if event.button() == QtCore.Qt.MouseButton.LeftButton:
+            self._press_pos = event.position().toPoint()
+            self._dragging = False
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if (
+            self._press_pos is not None
+            and not self._dragging
+            and event.buttons() & QtCore.Qt.MouseButton.LeftButton
+            and (event.position().toPoint() - self._press_pos).manhattanLength()
+            >= QtWidgets.QApplication.startDragDistance()
+        ):
+            self._dragging = True
+            self._press_pos = None
+            try:
+                self._start_drag()
+            finally:
+                # 拖放结束（含取消）后这次按下不算点击：清按下态，随后到达的
+                # 鼠标释放事件在 mouseReleaseEvent 里被吞掉。
+                self.setDown(False)
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self._dragging:
+            self._dragging = False
+            self._press_pos = None
+            self.setDown(False)
+            event.accept()
+            return
+        self._press_pos = None
+        super().mouseReleaseEvent(event)
+
+    def _start_drag(self):
+        mime = QtCore.QMimeData()
+        mime.setData(NODE_KIND_MIME, QtCore.QByteArray(self.definition.kind.encode("utf-8")))
+        drag = QtGui.QDrag(self)
+        drag.setMimeData(mime)
+        pixmap = self.icon().pixmap(QtCore.QSize(self.ICON_SIZE, self.ICON_SIZE))
+        if not pixmap.isNull():
+            drag.setPixmap(pixmap)
+            drag.setHotSpot(QtCore.QPoint(pixmap.width() // 2, pixmap.height() // 2))
+        self._exec_drag(drag)
+
+    def _exec_drag(self, drag):
+        """起拖出口（单独方法便于测试用桩替换：offscreen 不能跑平台拖放循环）。"""
+        drag.exec(QtCore.Qt.DropAction.CopyAction)
 
 
 class LibraryFilterEdit(QtWidgets.QLineEdit):

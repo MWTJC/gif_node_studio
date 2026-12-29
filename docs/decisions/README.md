@@ -186,3 +186,4 @@
 - 173. ADR 引用记号改为 ADR-NNNN（避开平台 issue 自动链接）+ 决策索引取消 10 条分块
 - 174. 公开镜像改为 append-only 重放同步（scripts/public_sync.py），取代 public_washing 目录拷贝
 - 175. 「自动」改绑 F5（空格不再绑定）；画布平移沿用 NodeGraphQt 内置 Alt+左键 / 中键，不做自定义接管（用户裁定）
+- 176. 节点库拖动添加节点：自定义 MIME + StudioViewer 接放 + 节点中心对齐落点；背景框拖动 = 默认尺寸（用户需求）

@@ -3,6 +3,8 @@
 > 触发：左侧节点库（62 个节点 + 背景框 = 63 条按钮）目前只有「点击按钮 → 视口中心新建」一种添加方式。
 > 本调研回答：在现有框架（NodeGraphQt 0.6.44 / PySide6 6.11）下，能不能做成「从节点库把节点拖到画布落点添加」。
 >
+> 决议（2026-12-29）：背景框拖动 = 默认尺寸、落位 = 节点中心对齐指针；已落地为 ADR-0176。
+>
 > 结论先行：**可行，不需要改执行 / 存档 / 渲染链路，也不引新依赖。** NodeGraphQt 本身带有整条拖放
 > 建节点通道（`NodeViewer` 已 `setAcceptDrops(True)`，`dropEvent` → `data_dropped` →
 > `NodeGraph._on_node_data_dropped` → `create_node(node_id, pos=(x, y))`），只是本项目用自建按钮
