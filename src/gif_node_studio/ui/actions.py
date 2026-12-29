@@ -125,7 +125,7 @@ ACTIONS: dict[str, ActionDef] = {
     "node.rename_backdrop": ActionDef("node.rename_backdrop", "重命名背景框", handler="_ctx_rename_backdrop"),
     "node.backdrop_title_height": ActionDef("node.backdrop_title_height", "标题栏高度…", handler="_ctx_backdrop_title_height"),
     # --- 纯工具栏动作（无菜单项；定义同样集中于此） ---
-    "auto": ActionDef("auto", "自动", "msc.run-all", icon_color="green", handler="_on_auto_toggled", alias="auto_action", checkable=True),
+    "auto": ActionDef("auto", "自动", "msc.run-all", icon_color="green", shortcut="F5", handler="_on_auto_toggled", alias="auto_action", checkable=True),
     "stop": ActionDef("stop", "停止", "msc.stop-circle", icon_color="red", handler="_on_stop_clicked", alias="stop_action"),
     "undo": ActionDef("undo", "撤销", "mdi.undo", shortcut="Ctrl+Z", handler="undo", alias="undo_action"),
     "redo": ActionDef("redo", "重做", "mdi.redo", shortcut=["Ctrl+Y", "Ctrl+Shift+Z"], handler="redo", alias="redo_action"),

@@ -65,6 +65,7 @@
 | [用 py-visactor-elk 替换 compound_layout 的可行性研究](research/elk-migration-feasibility.md) | ELK 移植包保真度实测（与 elkjs 逐坐标一致）、端口序/顶部基准的实现路径与代价、语义代价量化；**ADR-0152 的数字来源**（B 路线经 §12.1 证否） |
 | [开放问题调研记录：交互打磨、打包裁剪与方案资源化（2026-12-17）](research/open-issues-2026-12.md) | 7 条开放问题：非法连接前置拦截、导入选中/撤销、布局与选中、Nuitka 裁剪、SmartScreen 与签名/元数据、方案存档资源打包（只调研未改码） |
 | [节点库检索调研（2026-12-18）](research/node-library-search.md) | 63 条库按钮全展开的检索问题：同类产品先例、机制路线、落地档位（档位 1 → ADR-0172）；Tab 搜索中文输入法根因 |
+| [画布平移交互评估（2026-12-29）](research/canvas-navigation-evaluation.md) | 中键任意处平移 + 空格临时抓手 +「自动」改绑 F5：同类先例、现状探针、根因与落地（ADR-0175） |
 
 ---
 
