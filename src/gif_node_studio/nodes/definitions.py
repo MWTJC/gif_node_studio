@@ -259,6 +259,14 @@ class CropOverlayParam(TakeoverParam):
 
 
 @dataclass(frozen=True)
+class CurveParam(TakeoverParam):
+    """曲线接管声明（ADR-0181）：``curve`` 参数值 = 归一化控制点列表
+    ``[[x, y], ...]``（0..1，x 严格递增、首尾 x=0/1）；面板用曲线编辑画布
+    （``curve_editor.make_curve_editor``）接管，带默认值参与存档。
+    """
+
+
+@dataclass(frozen=True)
 class PanelSpec:
     """面板显示/装饰声明（与 Qt 无关）：替代 ParameterPanel 构造标志（ADR-0109）。
 
@@ -369,6 +377,9 @@ class NodeDefinition:
     # 面板显示/装饰声明（scrub 滑条/1:1/透明背景/导出按钮）；接管型组件
     # 由 params 里的 TakeoverParam 声明，面板按类型统一处理（ADR-0109）。
     panel: PanelSpec = PanelSpec()
+    # 检索关键词（ADR-0180）：同义词 / 英文名 / 算法名，仅用于节点库检索；不显示、
+    # 不进存档、不参与执行。规则：不得是标题的子串（标题本身已在语料里）。
+    keywords: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         # 互斥规则（enabled_when）一致性校验：被依赖参数必须存在，且允许取值
@@ -402,6 +413,26 @@ class NodeDefinition:
                     f"输入端口 {port.name}: param 只能绑定数值参数（IntParam / FloatParam），"
                     f"当前 {port.param!r} 为 {type(target).__name__}"
                 )
+        # 检索关键词校验（ADR-0180）：非空字符串、已去空白、全小写、无重复、
+        # 且不得是标题的子串（标题已在检索语料里，写进来没有意义）。
+        seen_keywords: set[str] = set()
+        for keyword in self.keywords:
+            if not isinstance(keyword, str) or not keyword.strip():
+                raise ValueError(
+                    f"节点 {self.kind}: 检索关键词必须是非空字符串（当前 {keyword!r}）"
+                )
+            if keyword != keyword.strip() or keyword != keyword.lower():
+                raise ValueError(
+                    f"节点 {self.kind}: 检索关键词 {keyword!r} 必须已去首尾空白且全小写"
+                )
+            if keyword in seen_keywords:
+                raise ValueError(f"节点 {self.kind}: 检索关键词 {keyword!r} 重复")
+            if keyword in self.title.lower():
+                raise ValueError(
+                    f"节点 {self.kind}: 检索关键词 {keyword!r} 已包含在标题 {self.title!r} 里"
+                    "（标题已在检索语料中，不要重复写）"
+                )
+            seen_keywords.add(keyword)
 
     def default_params(self) -> dict[str, Any]:
         return {
@@ -411,3 +442,16 @@ class NodeDefinition:
             # 有默认值的接管声明（如剃刀切割下标）照常参与属性/存档/执行取参。
             if not (isinstance(parameter, TakeoverParam) and parameter.default is None)
         }
+
+
+def matches_query(definition: NodeDefinition, query: str) -> bool:
+    """节点是否命中检索词（ADR-0180，节点库过滤框与后续搜索入口共用）。
+
+    语料 = 节点标题 + ``keywords``；口径沿用 ADR-0172：空白分隔多词 = 全部命中
+    （AND）、子串匹配、忽略大小写；空查询（或全空白）恒真。
+    """
+    tokens = [token for token in query.lower().split() if token]
+    if not tokens:
+        return True
+    corpus = (definition.title.lower(), *definition.keywords)
+    return all(any(token in text for text in corpus) for token in tokens)

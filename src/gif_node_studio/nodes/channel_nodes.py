@@ -38,6 +38,7 @@ class ChannelSplitNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "channel_split", self.NODE_NAME, NodeCategory.CHANNEL,
+                keywords=('拆分', '分通道', 'split', '拆开'),
                 # icon=category_icon(NodeCategory.CHANNEL),
                 icon=qta.icon(  # 手动规定icon 手动icon
                     "fa6s.square-full", "mdi.call-split","mdi.square", "mdi.square", "mdi.square",
@@ -94,6 +95,7 @@ class ChannelMergeNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "channel_merge", self.NODE_NAME, NodeCategory.CHANNEL,
+                keywords=('拼合', '组装', 'merge'),
                 icon=qta.icon(  # 手动规定icon
                     "fa6s.square-full", "mdi.call-merge", "mdi.square", "mdi.square", "mdi.square",
                     rotated=90,
@@ -148,6 +150,7 @@ class AlphaSplitNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "alpha_split", self.NODE_NAME, NodeCategory.CHANNEL,
+                keywords=('alpha', '透明', 'split', '蒙版'),
                 icon=qta.icon(  # 手动规定icon
                     "fa6s.square-full", "mdi.call-split", "mdi.square", "mdi.square-outline",
                     rotated=90,
@@ -190,6 +193,7 @@ class AlphaMergeNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "alpha_merge", self.NODE_NAME, NodeCategory.CHANNEL,
+                keywords=('alpha', '透明', 'merge', '蒙版'),
                 icon=qta.icon(  # 手动规定icon
                     "fa6s.square-full", "mdi.call-merge", "mdi.square", "mdi.square-outline",
                     rotated=90,

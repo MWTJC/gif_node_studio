@@ -66,6 +66,7 @@ class IconComposeNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "ico_compose", self.NODE_NAME, NodeCategory.OUTPUT,
+                keywords=('图标', 'icon', '导出', '生成'),
                 # icon=category_icon(NodeCategory.OUTPUT),  # mdi6.checkbox-blank
                 icon=qta.icon(  # 手动规定icon
                     "fa6s.square-full", "mdi6.checkbox-blank", "mdi.alpha-i", "mdi.alpha-c", "mdi.alpha-o",
@@ -159,6 +160,7 @@ class GifExportNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "gif_export", self.NODE_NAME, NodeCategory.OUTPUT,
+                keywords=('导出', '动图', '编码', 'export'),
                 icon=category_icon(NodeCategory.OUTPUT, "mdi6.file-gif-box"),
                 inputs=(
                     PortDefinition("序列图片", PortType.SEQUENCE),
@@ -254,6 +256,7 @@ class GifExportFfmpegNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "gif_export_ffmpeg", self.NODE_NAME, NodeCategory.OUTPUT,
+                keywords=('导出', '编码', 'export', 'palettegen'),
                 icon=category_icon(NodeCategory.OUTPUT, "mdi6.file-gif-box"),
                 inputs=(
                     PortDefinition("序列图片", PortType.SEQUENCE),
@@ -363,6 +366,7 @@ class GifExportGifskiNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "gif_export_gifski", self.NODE_NAME, NodeCategory.OUTPUT,
+                keywords=('导出', '编码', 'export', '质量'),
                 icon=category_icon(NodeCategory.OUTPUT, "mdi6.file-gif-box"),
                 inputs=(
                     PortDefinition("序列图片", PortType.SEQUENCE),
@@ -479,6 +483,7 @@ class GifOptimizeNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "gif_optimize", self.NODE_NAME, NodeCategory.OUTPUT,
+                keywords=('压缩', '体积', '压缩率', 'lossy', 'optimize'),
                 icon=qta.icon(  # 手动规定icon
                     "fa6s.square-full", "mdi6.file-gif-box", "fa6s.circle", "msc.sparkle-filled",
                     options=[
@@ -596,6 +601,7 @@ class PngExportNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "png_export", self.NODE_NAME, NodeCategory.OUTPUT,
+                keywords=('导出', '帧图片', 'export', '无损'),
                 icon=category_icon(NodeCategory.OUTPUT, "mdi6.file-png-box"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 # 产物是帧目录（不可播放）→ 帧滑条逐帧查看（ADR-0144）。
@@ -652,6 +658,7 @@ class WebpExportNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "webp_export", self.NODE_NAME, NodeCategory.OUTPUT,
+                keywords=('动图', 'export', '透明'),
                 icon=category_icon(NodeCategory.OUTPUT),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -743,6 +750,7 @@ class ApngExportNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "apng_export", self.NODE_NAME, NodeCategory.OUTPUT,
+                keywords=('动图', 'export', '透明', '动画'),
                 icon=category_icon(NodeCategory.OUTPUT),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),

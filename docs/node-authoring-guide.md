@@ -91,6 +91,10 @@ class 某Node(SequenceNode):   # 族基类只提供 require_input/sequence 校�
   `RESAMPLE.key_of(params["resample"])` **标签 → 机器键**传给后端——后端只认
   机器键，显示标签改名不漂移。
 - 参数标签尽量带上单位风格（「容差 %」「羽化 %」「缩放百分比 %」）。
+- **检索关键词 `keywords`（可选，非必要项，ADR-0180）**：`NodeDefinition(..., keywords=(...))` ——
+  用户可能说出口的别名 / 同义词 / 英文名 / 算法名，供节点库检索框命中（如「开闭」搜到形态学运算）；
+  规则：全小写、无重复、**不得是标题的子串**（标题已在语料里，构造期校验会拦）、不写其它节点标题；
+  只用于检索，不进存档 / 不显示 / 不参与执行；每条 2–10 个。
 - 类 docstring 必须按三行自述（node-conventions.md「docstring 自述约定」）：
   处理 / 参数 / 组件，复杂语义补在后方。
 - 输出元数据基础字段（ADR-0142）：族基类已给默认（`SequenceNode` /

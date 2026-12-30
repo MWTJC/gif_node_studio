@@ -55,7 +55,7 @@
 
 ## 注册表与目录派生
 
-- 唯一有序注册表：`NODE_CLASSES`（当前 62 个具体类）。
+- 唯一有序注册表：`NODE_CLASSES`（当前 66 个具体类）。
 - 由于声明只在实例上，目录按 `TestModuleLib.get_all_test()` 的方式**实例化每个类一次**并记忆化
   （`_definitions_by_class()`），再派生：
   - `node_definitions()` — 目录（类别分组、按钮标题）；
@@ -69,7 +69,7 @@
 
 - `ManifestNode` / `SequenceNode` 只拥有共享的**输入校验**（`require_input` /
   `manifest` / `sequence`），无自身 `__init__`，**不承载 execute**——ADR-0112 后
-  全部 62 个具体节点类的 `execute` 都在自身类体内直接调用后端处理函数
+  全部 66 个具体节点类的 `execute` 都在自身类体内直接调用后端处理函数
   （`backend.xxx`），单看类代码即可确认处理链路。
 
 ## 空白节点基线

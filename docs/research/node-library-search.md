@@ -57,6 +57,8 @@
 | 3 | 收藏 / 最近使用置顶区；画布内「查找节点」 | 待决策 |
 | 不做 | 换 `QTreeView` 重写整个库；双列方形网格；拖线即搜索 | — |
 
+> **2026-12-30 更新（拍板）**：档位 2 的「自建非 Popup 搜索弹窗替换 Tab」**取消**——改为**废弃 NodeGraphQt Tab 弹窗**、`Tab` 键改绑侧栏检索框并把检索框补齐到可全程键盘添加节点（↑↓ / Enter / Esc）；搜索语料 = 标题 + 节点 `keywords`。设计见 [节点「检索关键词」属性与 Tab 检索改绑设计](node-search-keywords-design.md)。档位 3（收藏 / 最近使用 / 画布内查找）仍待定。
+
 ## 5. 来源
 
 - Node-RED Palette 文档：<https://nodered.org/docs/user-guide/editor/palette/>（分类折叠、全部折叠/展开、顶部过滤输入框）

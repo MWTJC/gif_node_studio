@@ -49,6 +49,7 @@ class TimeTrimNode(ManifestNode):
         super().__init__(
             definition=NodeDefinition(
                 "time_trim", self.NODE_NAME, NodeCategory.PREFORMAT,
+                keywords=('裁剪', 'trim', '时长', '起点', '终点', '秒'),
                 icon=category_icon(NodeCategory.PREFORMAT, "mdi6.timeline-clock"),
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
@@ -113,6 +114,7 @@ class FrameTrimNode(ManifestNode):
         super().__init__(
             definition=NodeDefinition(
                 "frame_trim", self.NODE_NAME, NodeCategory.PREFORMAT,
+                keywords=('帧范围', '起止', 'trim', '帧号', '范围'),
                 icon=category_icon(NodeCategory.PREFORMAT, "mdi6.timeline"),
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
@@ -181,6 +183,7 @@ class FormatNode(ManifestNode):
         super().__init__(
             definition=NodeDefinition(
                 "format", self.NODE_NAME, NodeCategory.FORMAT,
+                keywords=('解码', '解帧', 'decode', '转换', '序列化'),
                 icon=category_icon(NodeCategory.FORMAT, "mdi6.format-list-group"),  # mdi.buffer
                 inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),

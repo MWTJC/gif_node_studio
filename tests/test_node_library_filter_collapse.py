@@ -54,15 +54,18 @@ def test_initial_state_shows_every_button_expanded(window):
     assert window.library_filter.text() == ""
     assert len(window.node_category_sections) == len(NodeCategory)
     assert all(section.is_expanded() for section in window.node_category_sections.values())
-    assert len(_all_buttons(window)) == 63
-    assert len(_visible_titles(window)) == 63
+    assert len(_all_buttons(window)) == 67
+    assert len(_visible_titles(window)) == 67
     assert window.library_empty_label.isHidden()
     assert window.library_collapse_all_button.text() == "全部折叠"
 
 
 def test_filter_keeps_only_title_matches(window):
+    # ADR-0180 起语料 = 标题 + keywords：期望集按 matches_query 计算（口径唯一实现）。
+    from gif_node_studio.nodes.definitions import matches_query
+
     window.library_filter.setText("合成")
-    expected = {button.text() for button in _all_buttons(window) if "合成" in button.text()}
+    expected = {button.text() for button in _all_buttons(window) if matches_query(button.definition, "合成")}
     assert _visible_titles(window) == expected
     assert 0 < len(expected) < len(_all_buttons(window))
     # 无命中的分类整组隐藏，有命中的分类保持可见且展开
@@ -95,9 +98,9 @@ def test_filter_no_match_shows_empty_state(window):
 
 def test_clearing_filter_restores_every_button(window):
     window.library_filter.setText("合成")
-    assert len(_visible_titles(window)) < 63
+    assert len(_visible_titles(window)) < 67
     window.library_filter.clear()
-    assert len(_visible_titles(window)) == 63
+    assert len(_visible_titles(window)) == 67
     assert not any(section.isHidden() for section in window.node_category_sections.values())
     assert window.library_empty_label.isHidden()
 
@@ -176,12 +179,15 @@ def test_esc_clears_the_filter(window):
     )
     window.library_filter.keyPressEvent(event)
     assert window.library_filter.text() == ""
-    assert len(_visible_titles(window)) == 63
+    assert len(_visible_titles(window)) == 67
 
 
 def test_filter_resets_hover_tracking_when_hovered_button_hidden(window):
+    """过滤后隐藏的旧当前项必须被换掉：ADR-0180 起当前项重置为第一个可见按钮。"""
     target = next(button for button in _all_buttons(window) if button.text() == "GIF 合成")
     window._hovered_button = target
     window.library_filter.setText("视频输入")
     assert target.isHidden()
-    assert window._hovered_button is None
+    assert window._hovered_button is not None
+    assert not window._hovered_button.isHidden()
+    assert window._hovered_button.text() == "视频输入"

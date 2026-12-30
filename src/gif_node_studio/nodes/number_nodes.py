@@ -56,6 +56,7 @@ class NumberConstantNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "number_constant", self.NODE_NAME, NodeCategory.NUMBER,
+                keywords=('数字', '常量', '参数', 'number', 'value'),
                 icon=category_icon(NodeCategory.NUMBER, "mdi6.numeric"),
                 outputs=(PortDefinition("数值", PortType.NUMBER, show_name=True),),
                 params=(
@@ -99,6 +100,7 @@ class NumberMathNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "number_math", self.NODE_NAME, NodeCategory.NUMBER,
+                keywords=('计算', '加减乘除', 'math', '表达式'),
                 icon=category_icon(NodeCategory.NUMBER, "mdi6.calculator-variant"),
                 inputs=(
                     PortDefinition("A", PortType.NUMBER, show_name=True),

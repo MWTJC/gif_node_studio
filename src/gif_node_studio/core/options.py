@@ -511,19 +511,39 @@ MEDIAN_SIZE = ChoiceGroup(
     default="3×3",
 )
 
-# 形态学清理节点：开闭方向（**本节点最容易用错的一处**，help/文档必须明说）。
-# 实测（同源序列，基线过冲 6.38 级）：
+# 形态学运算节点：算法（ADR-0138 起前 3 项为旧存档标签，**必须逐字符保留**；ADR-0179 扩到 9 项）。
+# 前 3 项实测（同源序列，基线过冲 6.38 级）：
 # - open（先腐蚀后膨胀）：去亮边（白边）最有效——过冲 → ≈0 级；
 # - close（先膨胀后腐蚀）：**反向加重白边**——过冲 → 8.93 级；
 # - lulu（先开后闭，默认）：过冲 → 1.72 级且平坦区噪声最低，最均衡。
+# 新增 6 项：erode/dilate（腐蚀/膨胀）、close_open（先闭后开，与 lulu 对偶）、
+# gradient（形态学梯度 = 膨胀−腐蚀，IM Edge）、tophat/bottom_hat（白/黑顶帽，提取类）。
 MORPH_MODE = ChoiceGroup(
     "mode",
     (
         ChoiceOption("先开后闭(LULU)", "lulu"),
         ChoiceOption("仅开(去亮边)", "open"),
         ChoiceOption("仅闭(去暗边)", "close"),
+        ChoiceOption("仅腐蚀(亮区变细)", "erode"),
+        ChoiceOption("仅膨胀(亮区变粗)", "dilate"),
+        ChoiceOption("先闭后开(去暗点)", "close_open"),
+        ChoiceOption("形态学梯度(取轮廓)", "gradient"),
+        ChoiceOption("白顶帽(取亮细节)", "tophat"),
+        ChoiceOption("黑顶帽(取暗细节)", "blackhat"),
     ),
     default="先开后闭(LULU)",
+)
+
+# 形态学运算节点：结构元形状（键 = 机器键，传参值 = ImageMagick 内建核名）。
+# 半径 1 时 Octagon 与 Diamond 同形（IM 文档），半径 ≥2 才分道；默认 Diamond = 旧行为。
+MORPH_SHAPE = ChoiceGroup(
+    "shape",
+    (
+        ChoiceOption("菱形 Diamond", "diamond", "Diamond"),
+        ChoiceOption("方形 Square", "square", "Square"),
+        ChoiceOption("八边形 Octagon", "octagon", "Octagon"),
+    ),
+    default="菱形 Diamond",
 )
 
 # 像素放大节点：整数放大倍数（传参值 = 整数倍数）。
@@ -593,4 +613,25 @@ MATH_OP = ChoiceGroup(
         ChoiceOption("最大(max)", "max"),
     ),
     default="加(A+B)",
-)
+)
+
+# 序列叠加节点：混合模式（ADR-0181）。标签 = PS/AE 用户熟悉的命名，机器键 = 后端分支用；
+# 默认「正常（覆盖）」= 旧行为（Image.alpha_composite），旧存档缺该参数走默认 → 逐像素不变。
+BLEND_MODE = ChoiceGroup(
+    "blend",
+    (
+        ChoiceOption("正常（覆盖）", "over"),
+        ChoiceOption("正片叠底", "multiply"),
+        ChoiceOption("滤色", "screen"),
+        ChoiceOption("叠加", "overlay"),
+        ChoiceOption("柔光", "soft_light"),
+        ChoiceOption("强光", "hard_light"),
+        ChoiceOption("差值", "difference"),
+        ChoiceOption("排除", "exclusion"),
+        ChoiceOption("变亮", "lighten"),
+        ChoiceOption("变暗", "darken"),
+        ChoiceOption("相加（线性减淡）", "plus"),
+    ),
+    default="正常（覆盖）",
+)
+

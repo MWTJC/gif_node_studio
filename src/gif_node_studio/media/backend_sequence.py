@@ -6,12 +6,14 @@ from __future__ import annotations
 
 from ..core.domain import CropSpec
 from ..core.domain import SequenceArtifact
+from ..core.options import BLEND_MODE
 from ..core.options import EDGE_SMOOTH_ALGORITHM
 from ..core.options import HALFTONE_ANGLE
 from ..core.options import HALFTONE_SHAPE
 from ..core.options import MEDIAN_FILTER_ALGORITHM
 from ..core.options import MEDIAN_SIZE
 from ..core.options import MORPH_MODE
+from ..core.options import MORPH_SHAPE
 from ..core.options import PAN_DIRECTION
 from ..core.options import PAN_INTERPOLATION
 from ..core.options import PIXEL_UPSCALE_FACTOR
@@ -307,11 +309,11 @@ def median_filter_sequence(workspace, imagemagick, progress, artifact: SequenceA
         apply_frame=lambda frame: frame.statistic("median", size, size),
     )
 
-def morphology_sequence(workspace, imagemagick, progress, artifact: SequenceArtifact, *, mode: str='lulu', radius: int=1):
-    """形态学清理（序列 → 序列）：按结构元对亮/暗细节做开闭运算（ADR-0138）。
+def morphology_sequence(workspace, imagemagick, progress, artifact: SequenceArtifact, *, mode: str='lulu', radius: int=1, shape: str='diamond'):
+    """形态学运算（序列 → 序列）：按结构元对亮/暗细节做形态学运算（ADR-0138、ADR-0179）。
 
     ⚠️ **方向必须选对**——这是本节点最容易用错的一处（下表为同源序列实测，
-    基线振铃过冲 6.38 级、平坦区噪声 1.22）：
+    基线振铃过冲 6.38 级、平坦区噪声 1.22，ADR-0138）：
 
     - ``open``（先腐蚀后膨胀）：**去亮边（白边）最有效**——过冲 → ≈0 级；
     - ``close``（先膨胀后腐蚀）：**反向加重白边**——过冲 → 8.93 级（close 把
@@ -319,32 +321,64 @@ def morphology_sequence(workspace, imagemagick, progress, artifact: SequenceArti
     - ``lulu``（先开后闭，默认）：两者串联——过冲 → 1.72 级且平坦区噪声最低
       （1.22 → 0.02），最均衡的一档。
 
-    - ``mode``（机器键，``options.MORPH_MODE``）：``open`` / ``close`` / ``lulu``；
-    - ``radius``（1–3，默认 1）：结构元（Diamond）迭代次数——IM
-      ``-morphology <method> Diamond:<radius>``；越大清理越强、细节损失越多。
+    - ``mode``（机器键，``options.MORPH_MODE``）：
+      ``open`` / ``close`` / ``lulu``（ADR-0138）；
+      新增 ``erode`` / ``dilate``（腐蚀 / 膨胀）、``close_open``（先闭后开，与 lulu 对偶）、
+      ``gradient``（形态学梯度，IM ``edge`` = 膨胀 − 腐蚀）、``tophat``（白顶帽，
+      原图 − 开）、``blackhat``（黑顶帽，IM ``bottom_hat`` = 闭 − 原图）——后三项是
+      **提取类**：输出黑底蒙版，不是清理画面（ADR-0179）；
+    - ``radius``（1–3，默认 1）：结构元（核）半径——IM `-morphology <method> <Kernel>:<radius>`
+      （iterations=1）；越大作用越强、细节损失越多。半径写进核名而不是靠 iterations：
+      三种核形状的半径语义因此一致（Octagon 不带半径时 IM 默认半径是 2）；
+      对 Diamond 与旧公式（Diamond + iterations=radius）逐像素等价（实测 0 差）。
+    - ``shape``（机器键，``options.MORPH_SHAPE``）：结构元形状
+      ``diamond``（默认，旧行为）/ ``square`` / ``octagon`` → IM 核名
+      ``Diamond`` / ``Square`` / ``Octagon``（Octagon 半径 1 与 Diamond 同形，IM 文档）。
 
-    Alpha 原样保留；帧数、尺寸不变。
+    wand 的 morphology method **必须小写**（"Open"/"Close" 会抛
+    ``ValueError: tuple.index(x): x not in tuple``，实测）；核名大写走 IM 自带解析
+    （wand 的 ``KERNEL_INFO_TYPES`` 全小写，"Diamond" 不在其中，由 AcquireKernelInfo 解析，
+    ADR-0138 起一直如此）。
+
+    Alpha 原样保留（``_wand_alpha_safe_filter``）；帧数、尺寸不变。
     """
     radius = int(radius)
     if radius < 1:
-        raise ValueError(f"形态学清理：半径必须 ≥ 1（当前 {radius}）")
+        raise ValueError(f"形态学运算：半径必须 ≥ 1（当前 {radius}）")
     if mode not in MORPH_MODE.key_set:
-        raise ValueError(f"形态学清理：未知方向 {mode!r}（可选：{sorted(MORPH_MODE.key_set)}）")
+        raise ValueError(f"形态学运算：未知算法 {mode!r}（可选：{sorted(MORPH_MODE.key_set)}）")
+    if shape not in MORPH_SHAPE.key_set:
+        raise ValueError(f"形态学运算：未知结构元形状 {shape!r}（可选：{sorted(MORPH_SHAPE.key_set)}）")
+    # 核半径写进核名（``<Kernel>:<radius>``）+ iterations=1：半径语义对三种形状
+    # 一致（Octagon 不写半径时 IM 默认半径是 2，会与 Diamond/Square 的 1 错位）；
+    # 对 Diamond 与旧公式（Diamond + iterations=radius）逐像素等价（实测 radius 2/3 ×
+    # open/close/lulu/erode/dilate 全 0 差），旧存档结果零变化。
+    kernel = f"{MORPH_SHAPE.value_for_key(shape)}:{radius}"
 
     def open_then_close(frame) -> None:
-        frame.morphology(method="open", kernel="Diamond", iterations=radius)
-        frame.morphology(method="close", kernel="Diamond", iterations=radius)
+        frame.morphology(method="open", kernel=kernel, iterations=1)
+        frame.morphology(method="close", kernel=kernel, iterations=1)
+
+    def close_then_open(frame) -> None:
+        frame.morphology(method="close", kernel=kernel, iterations=1)
+        frame.morphology(method="open", kernel=kernel, iterations=1)
 
     # wand 的 morphology method **必须小写**（"Open"/"Close" 会抛
     # ValueError: tuple.index(x): x not in tuple，实测）。
     appliers: dict[str, Callable[[object], None]] = {
-        "open": lambda frame: frame.morphology(method="open", kernel="Diamond", iterations=radius),
-        "close": lambda frame: frame.morphology(method="close", kernel="Diamond", iterations=radius),
+        "open": lambda frame: frame.morphology(method="open", kernel=kernel, iterations=1),
+        "close": lambda frame: frame.morphology(method="close", kernel=kernel, iterations=1),
         "lulu": open_then_close,
+        "erode": lambda frame: frame.morphology(method="erode", kernel=kernel, iterations=1),
+        "dilate": lambda frame: frame.morphology(method="dilate", kernel=kernel, iterations=1),
+        "close_open": close_then_open,
+        "gradient": lambda frame: frame.morphology(method="edge", kernel=kernel, iterations=1),
+        "tophat": lambda frame: frame.morphology(method="tophat", kernel=kernel, iterations=1),
+        "blackhat": lambda frame: frame.morphology(method="bottom_hat", kernel=kernel, iterations=1),
     }
     return _wand_alpha_safe_filter(
         workspace, imagemagick, progress, artifact,
-        prefix="morph_clean", operation="形态学清理",
+        prefix="morph_clean", operation="形态学运算",
         apply_frame=appliers[mode],
     )
 
@@ -629,7 +663,7 @@ def merge_channels(workspace, progress, red: SequenceArtifact | None, green: Seq
     paths = _parallel_pil_export(progress, total, output, "RGBA 通道合并", process)
     return SequenceArtifact(paths, width, height, True, str(output))
 
-def overlay_sequences(workspace, progress, a: SequenceArtifact, b: SequenceArtifact, *, resample: str='lanczos', strategy: str='fit'):
+def overlay_sequences(workspace, progress, a: SequenceArtifact, b: SequenceArtifact, *, resample: str='lanczos', strategy: str='fit', blend: str='over'):
     """序列叠加（序列A/序列B → 序列）：以 A 的画布与长度为基准，把 B 层叠到 A 上。
 
     - 逐帧合成：输出第 i 帧 = ``alpha_composite(A[i], B[i])``——B 作为
@@ -641,12 +675,18 @@ def overlay_sequences(workspace, progress, a: SequenceArtifact, b: SequenceArtif
       一致（``options.RESAMPLE`` / ``options.SCALE_STRATEGY``，语义见
       ``concat_sequences``）；``none``（不缩放）时 B 保持原尺寸、单轴
       超出画布居中裁剪、未覆盖区域透明；
-    - 输出分辨率 = A 的分辨率，``has_alpha`` 恒为 True。
+    - 输出分辨率 = A 的分辨率，``has_alpha`` 恒为 True；
+    - ``blend``（机器键，``options.BLEND_MODE``，默认 ``over`` = 旧行为
+      ``Image.alpha_composite``）：其余 10 种为图像混合模式（ADR-0181）。非 over 模式下
+      输出 RGB = 底图 × (1 − B 的 Alpha) + 混合结果 × B 的 Alpha（B 透明处保持 A），
+      输出 Alpha = A 的 Alpha（与 over 的 alpha 合成语义不同）。
     """
     if strategy not in SCALE_STRATEGY.key_set:
         raise ValueError(f"未知缩放策略：{strategy}")
     if resample not in RESAMPLE.key_set:
         raise ValueError(f"未知缩放算法：{resample}")
+    if blend not in BLEND_MODE.key_set:
+        raise ValueError(f"未知混合模式：{blend}（可选：{sorted(BLEND_MODE.key_set)}）")
     if not a.frames:
         raise ValueError("序列A为空，无法叠加")
     if not b.frames:
@@ -662,7 +702,9 @@ def overlay_sequences(workspace, progress, a: SequenceArtifact, b: SequenceArtif
         with Image.open(b.frames[index % len(b.frames)]) as image:
             overlay = image.convert("RGBA")
         top = _scale_to_canvas(overlay, target_w, target_h, strategy, resampler)
-        return Image.alpha_composite(base, top)
+        if blend == "over":
+            return Image.alpha_composite(base, top)
+        return _blend_frames(base, top, blend)
 
     paths = _parallel_pil_export(progress, total, output, "序列叠加", process)
     return SequenceArtifact(paths, target_w, target_h, True, str(output))
@@ -1300,3 +1342,199 @@ def _wrap_shift_array(array: np.ndarray, shift: float, axis: int, mode: str) -> 
     shifted = shifted.astype(np.float32)
     blended = (1.0 - fraction) * shifted + fraction * np.roll(shifted, 1, axis=axis)
     return np.clip(blended, 0, 255).astype(np.uint8)
+
+def _blend_frames(base: Image.Image, top: Image.Image, mode: str) -> Image.Image:
+    """混合模式合成两帧（straight alpha，ADR-0181）。
+
+    out_rgb = base_rgb × (1 − alpha_top) + blend(base_rgb, top_rgb) × alpha_top；
+    out_alpha = base 的 Alpha（B 只按自身 Alpha 权重参与混色，不改输出透明度）。
+    """
+    base_arr = np.asarray(base, dtype=np.float64) / 255.0
+    top_arr = np.asarray(top, dtype=np.float64) / 255.0
+    a = base_arr[..., :3]
+    b = top_arr[..., :3]
+    if mode == "multiply":
+        mixed = a * b
+    elif mode == "screen":
+        mixed = 1.0 - (1.0 - a) * (1.0 - b)
+    elif mode == "overlay":
+        mixed = np.where(a < 0.5, 2.0 * a * b, 1.0 - 2.0 * (1.0 - a) * (1.0 - b))
+    elif mode == "hard_light":
+        mixed = np.where(b < 0.5, 2.0 * a * b, 1.0 - 2.0 * (1.0 - a) * (1.0 - b))
+    elif mode == "soft_light":
+        # W3C 复合：b ≤ 0.5 用变暗分支，否则用亮分支（g 为分段的类 gamma 函数）
+        g = np.where(a <= 0.25, ((16.0 * a - 12.0) * a + 4.0) * a, np.sqrt(a))
+        mixed = np.where(
+            b <= 0.5,
+            a - (1.0 - 2.0 * b) * a * (1.0 - a),
+            a + (2.0 * b - 1.0) * (g - a),
+        )
+    elif mode == "difference":
+        mixed = np.abs(a - b)
+    elif mode == "exclusion":
+        mixed = a + b - 2.0 * a * b
+    elif mode == "lighten":
+        mixed = np.maximum(a, b)
+    elif mode == "darken":
+        mixed = np.minimum(a, b)
+    elif mode == "plus":
+        mixed = np.minimum(1.0, a + b)
+    else:  # pragma: no cover - 调用前已按 BLEND_MODE.key_set 校验
+        raise ValueError(f"未知混合模式：{mode}")
+    alpha_top = top_arr[..., 3:4]
+    out_rgb = a * (1.0 - alpha_top) + mixed * alpha_top
+    out = np.concatenate([out_rgb, base_arr[..., 3:4]], axis=-1)
+    return Image.fromarray(np.clip(np.round(out * 255.0), 0, 255).astype(np.uint8), "RGBA")
+
+
+def gaussian_blur_sequence(workspace, imagemagick, progress, artifact: SequenceArtifact, *, sigma: float = 1.0):
+    """高斯模糊（序列 → 序列）：普通低通模糊，可调半径（ADR-0181）。
+
+    - ``sigma``（0.1–20.0，默认 1.0）：模糊半径 px（IM ``-gaussian-blur 0x<sigma>``，
+      wand ``gaussian_blur(radius=0.0, sigma=sigma)``）；越大越虚。
+    与「保边平滑」（Kuwahara / 双边，边缘保持）不同：本节点会糊掉边缘。
+    Alpha 走 ``_wand_alpha_safe_filter`` 原样保留；帧数、尺寸不变。
+    """
+    sigma = float(sigma)
+    if not 0.1 <= sigma <= 20.0:
+        raise ValueError(f"高斯模糊：模糊半径必须在 0.1–20 之间（当前 {sigma}）")
+    return _wand_alpha_safe_filter(
+        workspace, imagemagick, progress, artifact,
+        prefix="gaussian_blur", operation="高斯模糊",
+        apply_frame=lambda frame: frame.gaussian_blur(radius=0.0, sigma=sigma),
+    )
+
+
+def unsharp_mask_sequence(workspace, imagemagick, progress, artifact: SequenceArtifact, *, amount: float = 100.0, radius: float = 1.0, threshold: int = 0):
+    """USM 锐化（序列 → 序列）：非锐化掩模（数量 / 半径 / 阈值，ADR-0181）。
+
+    ⚠️ 先清理画面再锐化：研究存档（源侧伪影调查 §5）实测裸锐化会放大已有过冲
+    （FFmpeg unsharp 过冲 +121%）；本节点 help 已写明。
+
+    - ``amount``（0–300 %，默认 100）：锐化强度 → IM amount = amount/100；
+    - ``radius``（0.1–20.0 px，默认 1.0）：影响半径 → IM sigma；
+    - ``threshold``（0–255，默认 0）：只有差异超过阈值的边缘才参与锐化。
+    实现：wand ``unsharp_mask(radius=0.0, sigma=radius, amount=amount/100, threshold=threshold)``；
+    Alpha 走 ``_wand_alpha_safe_filter`` 原样保留；帧数、尺寸不变。
+    """
+    amount = float(amount)
+    radius = float(radius)
+    threshold = int(threshold)
+    if not 0.0 <= amount <= 300.0:
+        raise ValueError(f"锐化：数量必须在 0–300 之间（当前 {amount}）")
+    if not 0.1 <= radius <= 20.0:
+        raise ValueError(f"锐化：半径必须在 0.1–20 之间（当前 {radius}）")
+    if not 0 <= threshold <= 255:
+        raise ValueError(f"锐化：阈值必须在 0–255 之间（当前 {threshold}）")
+    return _wand_alpha_safe_filter(
+        workspace, imagemagick, progress, artifact,
+        prefix="unsharp_mask", operation="锐化",
+        apply_frame=lambda frame: frame.unsharp_mask(
+            radius=0.0, sigma=radius, amount=amount / 100.0, threshold=float(threshold),
+        ),
+    )
+
+
+def high_pass_sequence(workspace, progress, artifact: SequenceArtifact, *, radius: float = 1.0):
+    """高反差保留（序列 → 序列）：输出 = 128 + (原图 − 高斯模糊)（ADR-0181）。
+
+    - ``radius``（0.1–20.0 px，默认 1.0）：高斯模糊半径——越小只留越细的细节；
+    - 输出为**中灰 128 为基线**的高频细节图（PS「高反差保留」同款）；叠回原图做锐化
+      需配合「序列叠加」的混合模式（叠加 / 柔光）；
+    - 低通（= 高斯模糊）由「高斯模糊」节点承担，不单独建节点；
+    - 只在 RGB 上运算（PIL ``ImageFilter.GaussianBlur``，radius 即标准差），
+      Alpha 原样保留；帧数、尺寸不变。
+    """
+    radius = float(radius)
+    if not 0.1 <= radius <= 20.0:
+        raise ValueError(f"高反差保留：半径必须在 0.1–20 之间（当前 {radius}）")
+    if not artifact.frames:
+        raise ValueError("高反差保留：输入序列为空")
+    output = _job_dir(workspace, "high_pass")
+    total = len(artifact.frames)
+
+    def process(index: int) -> Image.Image:
+        from PIL import ImageFilter
+
+        with Image.open(artifact.frames[index]) as image:
+            rgba = image.convert("RGBA")
+        rgb = rgba.convert("RGB")
+        blurred = rgb.filter(ImageFilter.GaussianBlur(radius=radius))
+        original_arr = np.asarray(rgb, dtype=np.int16)
+        blurred_arr = np.asarray(blurred, dtype=np.int16)
+        detail_arr = np.clip(128 + (original_arr - blurred_arr), 0, 255).astype(np.uint8)
+        detail_img = Image.fromarray(detail_arr, "RGB").convert("RGBA")
+        detail_img.putalpha(rgba.getchannel("A"))
+        return detail_img
+
+    paths = _parallel_pil_export(progress, total, output, "高反差保留", process)
+    return SequenceArtifact(paths, artifact.width, artifact.height, artifact.has_alpha, str(output))
+
+
+def _pchip_lut(points) -> np.ndarray:
+    """单调三次 Hermite（PCHIP）插值出 256 级 LUT（uint8），不过冲。
+
+    ``points``：归一化控制点 ``[[x, y], ...]``（x 严格递增、首尾 x = 0 与 1、值域 0..1）。
+    """
+    xs = np.array([float(p[0]) for p in points], dtype=np.float64)
+    ys = np.array([float(p[1]) for p in points], dtype=np.float64)
+    if len(xs) < 2 or xs[0] != 0.0 or xs[-1] != 1.0 or np.any(np.diff(xs) <= 0):
+        raise ValueError("曲线：控制点 x 必须严格递增且首尾为 0 与 1")
+    if np.any(ys < 0.0) or np.any(ys > 1.0):
+        raise ValueError("曲线：控制点 y 必须在 0–1 之间")
+    h = np.diff(xs)
+    delta = np.diff(ys) / h
+    n = len(xs)
+    slopes = np.zeros(n)
+    for k in range(1, n - 1):
+        if delta[k - 1] * delta[k] > 0:
+            w1 = 2.0 * h[k] + h[k - 1]
+            w2 = h[k] + 2.0 * h[k - 1]
+            slopes[k] = (w1 + w2) / (w1 / delta[k - 1] + w2 / delta[k])
+    if n > 2:
+        def edge(h0, h1, d0, d1):
+            dd = ((2.0 * h0 + h1) * d0 - h0 * d1) / (h0 + h1)
+            if dd * d0 <= 0:
+                return 0.0
+            if d0 * d1 < 0 and abs(dd) > 3.0 * abs(d0):
+                return 3.0 * d0
+            return dd
+        slopes[0] = edge(h[0], h[1], delta[0], delta[1])
+        slopes[-1] = edge(h[-1], h[-2], delta[-1], delta[-2])
+    else:
+        slopes[0] = slopes[-1] = delta[0]
+    samples = np.linspace(0.0, 1.0, 256)
+    idx = np.clip(np.searchsorted(xs, samples, side="right") - 1, 0, n - 2)
+    x0 = xs[idx]
+    span = xs[idx + 1] - x0
+    s_loc = (samples - x0) / span
+    h00 = 2.0 * s_loc**3 - 3.0 * s_loc**2 + 1.0
+    h10 = s_loc**3 - 2.0 * s_loc**2 + s_loc
+    h01 = -2.0 * s_loc**3 + 3.0 * s_loc**2
+    h11 = s_loc**3 - s_loc**2
+    values = h00 * ys[idx] + h10 * span * slopes[idx] + h01 * ys[idx + 1] + h11 * span * slopes[idx + 1]
+    return np.clip(np.round(values * 255.0), 0, 255).astype(np.uint8)
+
+
+def curves_sequence(workspace, progress, artifact: SequenceArtifact, *, points):
+    """曲线（序列 → 序列）：按控制点 LUT 重映射每帧 RGB（ADR-0181）。
+
+    - ``points``：归一化控制点列表 ``[[x, y], ...]``（0..1，x 严格递增，首尾 x = 0/1）；
+      恒等曲线 = ``[[0, 0], [1, 1]]``；插值用单调三次（PCHIP，不过冲）成 256 级 LUT；
+    - RGB 三通道共用一条曲线（v1 不做分通道），Alpha 原样保留；帧数、尺寸不变。
+    """
+    if not artifact.frames:
+        raise ValueError("曲线：输入序列为空")
+    lut = _pchip_lut(points)
+    output = _job_dir(workspace, "curves")
+    total = len(artifact.frames)
+
+    def process(index: int) -> Image.Image:
+        with Image.open(artifact.frames[index]) as image:
+            rgba = image.convert("RGBA")
+        array = np.asarray(rgba, dtype=np.uint8).copy()
+        array[..., :3] = lut[array[..., :3]]
+        return Image.fromarray(array, "RGBA")
+
+    paths = _parallel_pil_export(progress, total, output, "曲线", process)
+    return SequenceArtifact(paths, artifact.width, artifact.height, artifact.has_alpha, str(output))

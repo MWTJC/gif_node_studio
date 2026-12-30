@@ -53,6 +53,7 @@ from .process_nodes import (
     ColorKeyNode,
     ColorQuantizeNode,
     ContrastNode,
+    CurvesNode,
     DitherNode,
     FlipNode,
     GrayscaleNode,
@@ -68,6 +69,8 @@ from .process_nodes import (
 from .sequence_nodes import (
     EdgeSmoothNode,
     FrameFreezeNode,
+    GaussianBlurNode,
+    HighPassNode,
     HalftoneNode,
     LengthAlignNode,
     MedianFilterNode,
@@ -81,6 +84,7 @@ from .sequence_nodes import (
     SequenceRazorNode,
     SequenceTrimNode,
     StaticHoldNode,
+    UnsharpNode,
 )
 
 # 唯一的有序具体类注册表：目录与按 kind 查找一律由它派生，不再维护平行全局映射。
@@ -103,6 +107,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     ContrastNode,
     InvertNode,
     LevelsNode,
+    CurvesNode,
     SuperKeyNode,
     ColorKeyNode,
     RotateNode,
@@ -120,6 +125,9 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     EdgeSmoothNode,
     MedianFilterNode,
     MorphCleanNode,
+    GaussianBlurNode,
+    UnsharpNode,
+    HighPassNode,
     PixelUpscaleNode,
     HalftoneNode,
     IconComposeNode,

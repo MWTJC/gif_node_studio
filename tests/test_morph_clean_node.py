@@ -109,7 +109,7 @@ def test_morphology_rejects_bad_args(tmp_path):
     backend = MediaBackend(tmp_path)
     with pytest.raises(ValueError, match="半径必须 ≥ 1"):
         backend.morphology_sequence(artifact, radius=0)
-    with pytest.raises(ValueError, match="未知方向"):
+    with pytest.raises(ValueError, match="未知算法"):
         backend.morphology_sequence(artifact, mode="bogus")
 
 
@@ -117,8 +117,8 @@ def test_morph_clean_node_definition(qt_app):
     """节点声明：kind / 标题 / 默认参数（**默认方向 = 先开后闭**）。"""
     node = MorphCleanNode()
     assert node.definition.kind == "morph_clean"
-    assert node.NODE_NAME == "形态学清理"
-    assert node.params == {"mode": "先开后闭(LULU)", "radius": 1}
+    assert node.NODE_NAME == "形态学运算"
+    assert node.params == {"mode": "先开后闭(LULU)", "shape": "菱形 Diamond", "radius": 1}
     assert node.definition.panel.scrub_frames is True
     assert node_class_by_kind("morph_clean") is MorphCleanNode
     assert MorphCleanNode in NODE_CLASSES
@@ -135,9 +135,9 @@ def test_morph_clean_node_execute_maps_params(tmp_path):
 
     artifact, _source = _halo_artifact(tmp_path)
     result = MorphCleanNode.execute(
-        [artifact], {"mode": "仅开(去亮边)", "radius": 2}, _FakeBackend()
+        [artifact], {"mode": "仅开(去亮边)", "shape": "方形 Square", "radius": 2}, _FakeBackend()
     )
     assert result == "RESULT"
     passed, kwargs = calls[0]
     assert passed is artifact
-    assert kwargs == {"mode": "open", "radius": 2}
+    assert kwargs == {"mode": "open", "radius": 2, "shape": "square"}

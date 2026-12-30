@@ -48,7 +48,7 @@ from ..nodes.backdrop import (
     TITLE_BAR_HEIGHT_MIN,
     backdrop_definition,
 )
-from ..nodes.definitions import FloatParam, IntParam, NodeCategory, PortType
+from ..nodes.definitions import FloatParam, IntParam, NodeCategory, PortType, matches_query
 from ..nodes.node_base import StudioNode
 from ..nodes.preview_clock import render_clock
 from ..nodes.registry import NODE_CLASSES, node_class_by_kind, node_definitions, node_help_by_kind
@@ -619,6 +619,10 @@ class MainWindow(QtWidgets.QMainWindow):
         if event.type() == QtCore.QEvent.Type.Paint and obj is getattr(self, "_viewport", None):
             note_viewport_paint()
             return False
+        if event.type() == QtCore.QEvent.Type.FocusOut and obj is getattr(self, "library_filter", None):
+            # 焦点离开检索框（点了画布等）：清当前项高亮，过滤文字保留（ADR-0180）。
+            self._set_library_active(None)
+            return False
         if event.type() == QtCore.QEvent.Type.ShortcutOverride:
             # 全局快捷键（右键菜单动作：Ctrl+C/X/V、Ctrl+A、D/F/L/H 等）在
             # 文本/数值输入组件聚焦时被拦截：接受 override 让按键落到输入框，
@@ -682,9 +686,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.node_category_buttons: dict[NodeCategory, list[LibraryButton]] = {}
 
         self.library_filter = LibraryFilterEdit()
-        self.library_filter.setPlaceholderText("输入关键字过滤节点")
+        self.library_filter.setPlaceholderText("输入关键字过滤节点（Tab 聚焦，↑↓ 选择，Enter 添加）")
         self.library_filter.setClearButtonEnabled(True)
         self.library_filter.textChanged.connect(self._apply_library_filter)
+        # 键盘检索（ADR-0180）：↑↓ 移动当前项、Enter 添加、空态 Esc 退出并还焦画布。
+        self.library_filter.navigate_requested.connect(self._move_library_active)
+        self.library_filter.submit_requested.connect(self._submit_library_active)
+        self.library_filter.escape_requested.connect(self._leave_library_search)
+        self.library_filter.installEventFilter(self)
         self.library_collapse_all_button = QtWidgets.QToolButton()
         self.library_collapse_all_button.setAutoRaise(True)
         self.library_collapse_all_button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
@@ -733,6 +742,7 @@ class MainWindow(QtWidgets.QMainWindow):
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(container)
+        self.library_scroll = scroll
         # 共用进度条：运行行为决定了同一时刻只会执行一个节点，因此节点库底部只需一根进度条即可反映全部节点的执行进度。
         self.progress_bar = QtWidgets.QProgressBar()
         self.progress_bar.setTextVisible(True)
@@ -771,7 +781,8 @@ class MainWindow(QtWidgets.QMainWindow):
         for category, section in self.node_category_sections.items():
             hits = 0
             for button in self.node_category_buttons[category]:
-                matched = (not filtering) or all(token in button.text().lower() for token in tokens)
+                # 语料 = 节点标题 + keywords（ADR-0180，matches_query 是唯一口径实现）。
+                matched = (not filtering) or matches_query(button.definition, text)
                 button.setVisible(matched)
                 hits += int(matched)
             if filtering:
@@ -784,9 +795,77 @@ class MainWindow(QtWidgets.QMainWindow):
         self.library_empty_label.setVisible(filtering and not any_match)
         self.library_collapse_all_button.setEnabled(not filtering)
         self._sync_library_collapse_all_button()
-        if self._hovered_button is not None and self._hovered_button.isHidden():
-            self._hovered_button = None
+        # 过滤结果变化后当前项重置为第一个可见按钮（无命中/清空则清空当前项）。
+        visible = self._visible_library_buttons()
+        self._set_library_active(visible[0] if (filtering and any_match and visible) else None)
+
+    def _visible_library_buttons(self) -> list:
+        """当前真正可见的库按钮（按分类枚举顺序、跳过隐藏与折叠分类），键盘当前项的遍历域。"""
+        buttons = []
+        for category in NodeCategory:
+            section = self.node_category_sections.get(category)
+            if section is None or section.isHidden() or not section.is_expanded():
+                continue
+            for button in self.node_category_buttons.get(category, []):
+                if not button.isHidden():
+                    buttons.append(button)
+        return buttons
+
+    def _set_library_active(self, button) -> None:
+        """节点库「当前项」：鼠标 hover 与键盘 ↑↓ 共用同一个指针（ADR-0180）。
+
+        说明面板跟随当前项（hover 过 > 当前项，等价于原来的 hovered 指针），
+        按钮高亮走 ``LibraryButton.set_search_active``（焦点留在检索框，拿不到 :focus）。
+        """
+        previous = self._hovered_button
+        if previous is button:
+            if button is not None:
+                self.help.show_definition(button.definition, button.help_text)
+            return
+        if previous is not None:
+            previous.set_search_active(False)
+        self._hovered_button = button
+        if button is None:
             self._refresh_help()
+            return
+        button.set_search_active(True)
+        scroll = getattr(self, "library_scroll", None)
+        if scroll is not None:
+            scroll.ensureWidgetVisible(button)
+        self.help.show_definition(button.definition, button.help_text)
+
+    def _move_library_active(self, step: int) -> None:
+        """↑ / ↓：在可见按钮之间移动当前项（不跨隐藏项、首尾不回绕）。"""
+        buttons = self._visible_library_buttons()
+        if not buttons:
+            return
+        if self._hovered_button in buttons:
+            index = buttons.index(self._hovered_button) + step
+            index = max(0, min(len(buttons) - 1, index))
+        else:
+            index = 0 if step >= 0 else len(buttons) - 1
+        self._set_library_active(buttons[index])
+
+    def _submit_library_active(self) -> None:
+        """Enter：添加当前项节点（等价于点该库按钮）。无当前项（无命中）时无操作。"""
+        button = self._hovered_button
+        if button is None or button.isHidden():
+            return
+        button.click()
+
+    def _focus_library_search(self) -> None:
+        """Tab 入口（node.search，ADR-0180）：聚焦节点库检索框并全选当前文字。"""
+        dock = self.node_library_dock
+        if not dock.isVisible():
+            dock.show()
+        dock.raise_()
+        self.library_filter.setFocus(QtCore.Qt.FocusReason.ShortcutFocusReason)
+        self.library_filter.selectAll()
+
+    def _leave_library_search(self) -> None:
+        """检索框已空时再按 Esc：清当前项并把焦点还给画布（取消键盘检索）。"""
+        self._set_library_active(None)
+        self.graph.viewer().setFocus()
 
     def _on_library_category_toggled(self, category, expanded: bool) -> None:
         """用户点击组头：更新折叠记忆并持久化。"""
@@ -1274,13 +1353,13 @@ class MainWindow(QtWidgets.QMainWindow):
 
 
     def _on_library_hover(self, button):
-        self._hovered_button = button
-        self.help.show_definition(button.definition, button.help_text)
+        self._set_library_active(button)
 
 
     def _on_library_leave(self):
-        self._hovered_button = None
-        self._refresh_help()
+        # 鼠标离开库按钮：仅当光标不在任何库按钮上时才清当前项——键盘当前项
+        # 可能仍在使用（焦点在检索框），这里清掉不影响键盘，只是回到「无当前项」。
+        self._set_library_active(None)
 
 
     def _refresh_help(self):

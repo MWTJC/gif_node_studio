@@ -36,7 +36,6 @@ from .hotkeys.hotkey_functions import (
     layout_h_mode,
     layout_v_mode,
     show_undo_view,
-    toggle_node_search,
     zoom_in,
     zoom_out,
 )
@@ -109,7 +108,7 @@ ACTIONS: dict[str, ActionDef] = {
     "graph.layout.h": ActionDef("graph.layout.h", "水平", shortcut="Shift+1", handler=layout_h_mode),
     "graph.layout.v": ActionDef("graph.layout.v", "垂直", shortcut="Shift+2", handler=layout_v_mode),
     # --- 节点 ---
-    "node.search": ActionDef("node.search", "节点搜索", "mdi6.magnify", shortcut="Tab", handler=toggle_node_search),
+    "node.search": ActionDef("node.search", "节点搜索", "mdi6.magnify", shortcut="Tab", handler="_focus_library_search"),
     "node.layout.up": ActionDef("node.layout.up", "上游自动布局", shortcut="L", handler=layout_graph_up),
     "node.layout.down": ActionDef("node.layout.down", "下游自动布局", "mdi.arrow-down-bold", shortcut="Ctrl+L", handler="layout_graph_down", alias="layout_down_action"),
     "node.layout.smart": ActionDef("node.layout.smart", "智能布局", "mdi.auto-fix", shortcut="Ctrl+Shift+L", handler=layout_graph_smart, alias="smart_layout_action"),

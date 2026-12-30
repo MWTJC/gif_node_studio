@@ -41,6 +41,7 @@ class PaletteViewNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "palette_view", self.NODE_NAME, NodeCategory.ANALYSIS,
+                keywords=("palette", "颜色表", "查看器", "色表"),
                 icon=category_icon(NodeCategory.ANALYSIS, "mdi6.checkerboard"),
                 inputs=(
                     PortDefinition("格式化清单", PortType.MANIFEST),
@@ -90,6 +91,7 @@ class ResolutionViewNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "res1to1_view", self.NODE_NAME, NodeCategory.ANALYSIS,
+                keywords=('像素级', '原尺寸', 'zoom', '细节'),
                 icon=category_icon(NodeCategory.ANALYSIS, "mdi.eye-check"),
                 inputs=(
                     PortDefinition("格式化清单", PortType.MANIFEST),
@@ -163,6 +165,7 @@ class GifAnalysisNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "gif_analysis_view", self.NODE_NAME, NodeCategory.ANALYSIS,
+                keywords=('体积', '帧数', '统计', '报告'),
                 # icon=category_icon(NodeCategory.ANALYSIS),
                 icon=qta.icon(  # 手动规定icon
                     "fa6s.square-full", "ph.magnifying-glass", "fa6s.circle", "msc.sparkle",
@@ -221,6 +224,7 @@ class IcoAnalysisNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "ico_analysis_view", self.NODE_NAME, NodeCategory.ANALYSIS,
+                keywords=('图标', '尺寸', 'icon'),
                 # icon=category_icon(NodeCategory.ANALYSIS),
                 icon=qta.icon(  # 手动规定icon
                     "fa6s.square-full", "ph.magnifying-glass", "fa6s.circle", "mdi.alpha-i", "mdi.alpha-c", "mdi.alpha-o",
@@ -273,6 +277,7 @@ class ArtifactMetricsNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "artifact_metrics", self.NODE_NAME, NodeCategory.ANALYSIS,
+                keywords=('指标', '过冲', '噪点', '白边', 'metrics', '质量'),
                 icon=category_icon(NodeCategory.ANALYSIS, "mdi.chart-line"),
                 inputs=(
                     PortDefinition("格式化清单", PortType.MANIFEST),

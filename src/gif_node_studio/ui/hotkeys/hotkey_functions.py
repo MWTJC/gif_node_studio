@@ -340,8 +340,3 @@ def layout_graph_smart(graph):
         graph.end_undo()
 
 
-def toggle_node_search(graph):
-    """
-    show/hide the node search widget.
-    """
-    graph.toggle_node_search()

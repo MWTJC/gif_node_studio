@@ -34,6 +34,7 @@ class PanScrollNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "pan_scroll", self.NODE_NAME, NodeCategory.MOTION,
+                keywords=('跑马灯', '移动', 'pan', 'scroll'),
                 icon=category_icon(NodeCategory.MOTION, "mdi.arrow-all"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),

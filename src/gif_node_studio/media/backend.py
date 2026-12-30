@@ -160,8 +160,8 @@ class MediaBackend:
     def scale_percent_sequence(self, artifact: SequenceArtifact, *, percent: int = 100, resample: str = 'lanczos'):
         return backend_sequence.scale_percent_sequence(self.workspace, self._progress, artifact, percent=percent, resample=resample)
 
-    def overlay_sequences(self, a: SequenceArtifact, b: SequenceArtifact, *, resample: str='lanczos', strategy: str='fit'):
-        return backend_sequence.overlay_sequences(self.workspace, self._progress, a, b, resample=resample, strategy=strategy)
+    def overlay_sequences(self, a: SequenceArtifact, b: SequenceArtifact, *, resample: str='lanczos', strategy: str='fit', blend: str='over'):
+        return backend_sequence.overlay_sequences(self.workspace, self._progress, a, b, resample=resample, strategy=strategy, blend=blend)
 
     def split_channels(self, artifact: SequenceArtifact):
         return backend_sequence.split_channels(self.workspace, self._progress, artifact)
@@ -212,8 +212,20 @@ class MediaBackend:
     def median_filter_sequence(self, artifact: SequenceArtifact, *, size: int=3, algorithm: str='median'):
         return backend_sequence.median_filter_sequence(self.workspace, self.imagemagick, self._progress, artifact, size=size, algorithm=algorithm)
 
-    def morphology_sequence(self, artifact: SequenceArtifact, *, mode: str='lulu', radius: int=1):
-        return backend_sequence.morphology_sequence(self.workspace, self.imagemagick, self._progress, artifact, mode=mode, radius=radius)
+    def morphology_sequence(self, artifact: SequenceArtifact, *, mode: str='lulu', radius: int=1, shape: str='diamond'):
+        return backend_sequence.morphology_sequence(self.workspace, self.imagemagick, self._progress, artifact, mode=mode, radius=radius, shape=shape)
+
+    def gaussian_blur_sequence(self, artifact: SequenceArtifact, *, sigma: float = 1.0):
+        return backend_sequence.gaussian_blur_sequence(self.workspace, self.imagemagick, self._progress, artifact, sigma=sigma)
+
+    def unsharp_mask_sequence(self, artifact: SequenceArtifact, *, amount: float = 100.0, radius: float = 1.0, threshold: int = 0):
+        return backend_sequence.unsharp_mask_sequence(self.workspace, self.imagemagick, self._progress, artifact, amount=amount, radius=radius, threshold=threshold)
+
+    def high_pass_sequence(self, artifact: SequenceArtifact, *, radius: float = 1.0):
+        return backend_sequence.high_pass_sequence(self.workspace, self._progress, artifact, radius=radius)
+
+    def curves_sequence(self, artifact: SequenceArtifact, *, points):
+        return backend_sequence.curves_sequence(self.workspace, self._progress, artifact, points=points)
 
     def pixel_upscale_sequence(self, artifact: SequenceArtifact, *, factor: int=2, filter: str='xbr'):
         return backend_sequence.pixel_upscale_sequence(self.workspace, self._progress, artifact, factor=factor, filter=filter)

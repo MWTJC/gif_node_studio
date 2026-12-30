@@ -50,7 +50,7 @@
 
 | 页面 | 内容 |
 |---|---|
-| [节点清单](nodes/README.md) | 62 个节点：总览 + 高频节点参数对照图 + 10 个分类页（`nodes/*.md`，`NodeCategory` 顺序） |
+| [节点清单](nodes/README.md) | 66 个节点：总览 + 高频节点参数对照图 + 10 个分类页（`nodes/*.md`，`NodeCategory` 顺序） |
 | [运存缓存可行性评估](research/memory-cache-evaluation.md) | 中间产物磁盘缓存改运存的收益/风险/分档方案/工作量 |
 | [缓存管理增强可行性评估](research/cache-management-evaluation.md) | 缓存总大小限制 + 可调缓存路径 |
 | [PS 颜色深度对齐研究存档](research/ps-color-reduction.md) | 已回退实验；2026-08 黑盒差分结论 |
@@ -67,6 +67,9 @@
 | [节点库检索调研（2026-12-18）](research/node-library-search.md) | 63 条库按钮全展开的检索问题：同类产品先例、机制路线、落地档位（档位 1 → ADR-0172）；Tab 搜索中文输入法根因 |
 | [画布平移交互评估（2026-12-29）](research/canvas-navigation-evaluation.md) | 沿用 NodeGraphQt 内置 Alt+左键 / 中键平移（不做自定义接管）、「自动」改绑 F5：同类先例、现状探针、回退经过（ADR-0175） |
 | [节点库拖动添加可行性调研（2026-12-29）](research/drag-add-node-feasibility.md) | 从节点库拖到画布落点添加：NodeGraphQt 自带拖放通道实测、同类产品先例、路线与代价（落地 ADR-0176） |
+| [形态学运算节点设计（已落地 ADR-0179，2026-12-30）](research/morphology-ops-design.md) | 现有 `morph_clean` 扩为「形态学运算」：9 种算法（腐蚀/膨胀/开/闭/先开后闭/先闭后开/梯度/白顶帽/黑顶帽）+ 结构元形状下拉、半径 1–3；口径取证、旧存档零迁移、验收断言（未改码） |
+| [节点「检索关键词」属性与 Tab 检索改绑设计（已落地 ADR-0180，2026-12-30）](research/node-search-keywords-design.md) | `NodeDefinition.keywords` 检索别名（62 节点一次补齐、标题已含的词不写、指南非必要项）；废弃 Tab 弹窗、Tab 键改绑侧栏检索框并补齐键盘化（↑↓/Enter/Esc）；匹配口径 = 标题+关键词、多词 AND（未改码） |
+| [基本图形算法缺口与首批 5 项设计（前 5 项已落地 ADR-0181，2026-12-30）](research/basic-algorithm-gaps.md) | 62 节点盘点后的缺口清单；首批 5 项：高斯模糊 / 混合模式（扩序列叠加）/ 曲线 / 锐化 USM / 高反差保留；其余 12 条待定；实现顺序与验收（未改码） |
 
 ---
 

@@ -12,11 +12,13 @@ from ..core.domain import CropSpec, SequenceArtifact
 from ..core.options import COLOR_REDUCE_ALGORITHM, CROP_ASPECT, DITHER, FLIP_DIRECTION, HUE_SAT_TARGET, QUANTIZE_COLORSPACE, QUANTIZE_DITHER, RESAMPLE
 from ..media.palettes import POSTERIZE_LEVELS, ordered_dither_map_names
 from .crop_overlay import make_crop_panel
+from .curve_editor import make_curve_editor
 from .definitions import (
     BoolParam,
     ChoiceParam,
     ColorParam,
     CropOverlayParam,
+    CurveParam,
     FloatParam,
     IntParam,
     NodeCategory,
@@ -43,6 +45,7 @@ class BrightnessNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "brightness", self.NODE_NAME, NodeCategory.PROCESS,
+                keywords=('曝光', 'brightness', '亮暗', '提亮', '变暗'),
                 icon=category_icon(NodeCategory.PROCESS, "mdi.brightness-6"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -77,6 +80,7 @@ class SaturationNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "saturation", self.NODE_NAME, NodeCategory.PROCESS,
+                keywords=('颜色浓度', 'saturation', '艳', '彩度'),
                 icon=category_icon(NodeCategory.PROCESS, "ri.contrast-2-fill"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -129,6 +133,7 @@ class HueSaturationNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "hue_sat", self.NODE_NAME, NodeCategory.PROCESS,
+                keywords=('颜色', '换色', '调色', 'hue', 'hsl', '着色'),
                 icon=category_icon(NodeCategory.PROCESS, "mdi6.palette-swatch"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -193,6 +198,7 @@ class ColorBalanceNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "color_balance", self.NODE_NAME, NodeCategory.PROCESS,
+                keywords=('白平衡', '色偏', '通道', 'rgb', '偏色', 'color balance'),
                 icon=category_icon(NodeCategory.PROCESS, ),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -245,6 +251,7 @@ class BinarizeNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "binarize", self.NODE_NAME, NodeCategory.PROCESS,
+                keywords=('阈值', '黑白', 'threshold', '阈值化'),
                 icon=category_icon(NodeCategory.PROCESS, "ph.square-half-fill"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -279,6 +286,7 @@ class GrayscaleNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "grayscale", self.NODE_NAME, NodeCategory.PROCESS,
+                keywords=('去色', '黑白', 'gray', '单色'),
                 icon=category_icon(NodeCategory.PROCESS, "mdi6.texture-box"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -312,6 +320,7 @@ class ContrastNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "contrast", self.NODE_NAME, NodeCategory.PROCESS,
+                keywords=('反差', 'contrast'),
                 icon=category_icon(NodeCategory.PROCESS, "ri.contrast-2-line"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -346,6 +355,7 @@ class InvertNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "invert", self.NODE_NAME, NodeCategory.PROCESS,
+                keywords=('负片', '反色', 'invert', 'negate'),
                 icon=category_icon(NodeCategory.PROCESS, "mdi.invert-colors"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -383,6 +393,7 @@ class LevelsNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "levels", self.NODE_NAME, NodeCategory.PROCESS,
+                keywords=('黑场', '白场', '伽马', 'gamma', 'levels'),
                 icon=category_icon(NodeCategory.PROCESS, "mdi.chart-bell-curve"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -419,6 +430,50 @@ class LevelsNode(SequenceNode):
 
 
 
+
+class CurvesNode(SequenceNode):
+    """曲线：按控制点 LUT 重映射每帧 RGB（色调曲线，做 S 曲线 / 局部拉对比）。
+
+    处理：backend.curves_sequence(points=...)
+    参数：curve（CurveParam 接管型曲线编辑画布，值 = 控制点列表 [[x,y],...]）
+    组件：曲线编辑画布（接管预览区，ADR-0181）
+
+    与「色阶」互补：色阶只有黑白场 + 单一伽马，做不出 S 曲线；曲线用单调三次
+    插值（PCHIP，不过冲），RGB 共用一条曲线，Alpha 原样保留。
+    """
+
+    NODE_NAME = "曲线"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "curves", self.NODE_NAME, NodeCategory.PROCESS,
+                keywords=("色调", "lut", "curves", "s曲线", "对比", "重映射"),
+                icon=category_icon(NodeCategory.PROCESS, "mdi.chart-bell-curve"),
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    CurveParam(
+                        "curve", "曲线",
+                        default=((0.0, 0.0), (1.0, 1.0)),
+                        owned=("curve",),
+                        widget_factory=make_curve_editor,
+                    ),
+                ),
+                panel=PanelSpec(),
+            ),
+            help=(
+                "输入图片序列\n"
+                "曲线：在曲线画布上点击加点、拖动改形、右键删点（端点可上下移动）；\n"
+                "曲线把每个亮度值重映射到新的亮度（默认恒等不改画面）\n"
+                "输出图片序列"
+            ),
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.curves_sequence(cls.sequence(inputs), points=params["curve"])
+
 class SuperKeyNode(SequenceNode):
     """超级键：按用户选取的背景色抠像（PR 颜色键/超级键式），边缘处理强弱可调。
 
@@ -434,6 +489,7 @@ class SuperKeyNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "super_key", self.NODE_NAME, NodeCategory.PROCESS,
+                keywords=('抠像', '去背', '透明', '绿幕', 'key', 'chroma'),
                 # icon=category_icon(NodeCategory.PROCESS, "mdi.opacity"),  # mdi6.square-opacity
                 icon=qta.icon(  # 手动规定icon 手动icon 自定义icon
                     "fa6s.square-full", "mdi.opacity",
@@ -498,6 +554,7 @@ class ColorKeyNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "color_key", self.NODE_NAME, NodeCategory.PROCESS,
+                keywords=('抠像', '去背', '透明', '容差', 'key', 'chroma'),
                 # 与「超级键」同款双层图标（色块底 + 键出色圆点），
                 # 形式与超级键类似（图标一致，靠标题区分）。
                 icon=category_icon(NodeCategory.PROCESS, "mdi.opacity"),
@@ -559,6 +616,7 @@ class RotateNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "rotate", self.NODE_NAME, NodeCategory.PROCESS,
+                keywords=('角度', '摆正', '倾斜', 'rotate', 'rotation'),
                 icon=category_icon(NodeCategory.PROCESS, "fa6s.rotate"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -677,6 +735,7 @@ class AspectRatioNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "aspect_squeeze", self.NODE_NAME, NodeCategory.PROCESS,
+                keywords=('拉伸', '缩窄', '压扁', 'aspect', 'squeeze', '变形'),
                 icon=category_icon(NodeCategory.PROCESS, "mdi.aspect-ratio"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -718,6 +777,7 @@ class PercentScaleNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "percent_scale", self.NODE_NAME, NodeCategory.PROCESS,
+                keywords=('缩放比例', '改尺寸', '放大缩小', 'scale', 'resize'),
                 icon=category_icon(NodeCategory.PROCESS, "mdi.resize"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -761,6 +821,7 @@ class FlipNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "flip", self.NODE_NAME, NodeCategory.PROCESS,
+                keywords=('镜像', '对称', 'mirror', 'flip'),
                 icon=category_icon(NodeCategory.PROCESS, "mdi.flip-horizontal"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -806,6 +867,7 @@ class SequenceCropNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "sequence_crop", self.NODE_NAME, NodeCategory.PROCESS,
+                keywords=('裁切', '剪裁', '框选', 'crop'),
                 icon=category_icon(NodeCategory.PROCESS, "mdi.crop"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -859,6 +921,7 @@ class DitherNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "dither", self.NODE_NAME, NodeCategory.PROCESS,
+                keywords=("dither", "仿色", "调色板", "位深"),
                 icon=category_icon(NodeCategory.PROCESS),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -922,6 +985,7 @@ class ColorQuantizeNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "color_quantize", self.NODE_NAME, NodeCategory.PROCESS,
+                keywords=('减色', '调色板', '仿色', '抖动', '颜色数', 'quantize', 'palette', 'dither'),
                 icon=category_icon(NodeCategory.PROCESS, "fa6s.wand-magic-sparkles"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),

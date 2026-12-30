@@ -105,10 +105,20 @@ class LibraryButton(QtWidgets.QPushButton):
             self.setIcon(icon)
             self.setIconSize(QtCore.QSize(self.ICON_SIZE, self.ICON_SIZE))
         # 列表式整行按钮：标题左对齐（默认 Fusion 按钮居中的是整块内容）。
-        self.setStyleSheet("QPushButton { text-align: left; }")
+        self._base_style = "QPushButton { text-align: left; }"
+        self._active_style = (
+            "QPushButton { text-align: left; background-color: #3d5a80; "
+            "border: 1px solid #7aa2d6; border-radius: 4px; }"
+        )
+        self.setStyleSheet(self._base_style)
         self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self._press_pos: QtCore.QPoint | None = None
         self._dragging = False
+
+    def set_search_active(self, active: bool) -> None:
+        """键盘检索当前项高亮（ADR-0180）：焦点留在检索框里，按钮拿不到 :focus，
+        由主窗口按当前项切换本按钮样式（与鼠标 hover 共用同一个当前项指针）。"""
+        self.setStyleSheet(self._active_style if active else self._base_style)
 
     def enterEvent(self, event):
         self.hover_entered.emit(self)
@@ -172,11 +182,57 @@ class LibraryButton(QtWidgets.QPushButton):
 
 
 class LibraryFilterEdit(QtWidgets.QLineEdit):
-    """节点库过滤输入框：Esc 清空当前关键字（textChanged 由外部接管过滤）。"""
+    """节点库过滤输入框：键盘检索入口（ADR-0180）。
+
+    - 文本变化由外部接管过滤（``textChanged``）；
+    - Esc：有文字 → 清空（ADR-0172 既有行为）；无文字 → 发 ``escape_requested``
+      （主窗口把焦点还给画布）；
+    - ↑ / ↓：发 ``navigate_requested``（±1），由主窗口在可见按钮间移动当前项；
+    - Enter / Return：发 ``submit_requested``（添加当前项节点）；
+    - Tab：本地吃掉（不重聚焦、不换焦点）。
+
+    Tab 键的拦截按 Qt 官方机制走 ``ShortcutOverride``（QEvent::ShortcutOverride：
+    快捷键即将触发时会发给聚焦控件，控件 ``accept()`` 即表示自己处理该键，
+    随后收到普通 KeyPress；QLineEdit 的默认实现只对 ``< Qt::Key_Escape`` 的
+    可打印键 accept，Tab/回车/方向键不在其内，所以这里显式补 Tab）。
+    """
+
+    navigate_requested = QtCore.Signal(int)
+    submit_requested = QtCore.Signal()
+    escape_requested = QtCore.Signal()
+
+    def event(self, event):
+        if (
+            event.type() == QtCore.QEvent.Type.ShortcutOverride
+            and event.key() == QtCore.Qt.Key.Key_Tab
+        ):
+            event.accept()
+            return True
+        return super().event(event)
 
     def keyPressEvent(self, event):
-        if event.key() == QtCore.Qt.Key.Key_Escape and self.text():
-            self.clear()
+        key = event.key()
+        if key == QtCore.Qt.Key.Key_Down:
+            self.navigate_requested.emit(1)
+            event.accept()
+            return
+        if key == QtCore.Qt.Key.Key_Up:
+            self.navigate_requested.emit(-1)
+            event.accept()
+            return
+        if key in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter):
+            self.submit_requested.emit()
+            event.accept()
+            return
+        if key == QtCore.Qt.Key.Key_Tab:
+            # 焦点已在检索框内：不重复聚焦、不让 QLineEdit 当制表符处理。
+            event.accept()
+            return
+        if key == QtCore.Qt.Key.Key_Escape:
+            if self.text():
+                self.clear()
+            else:
+                self.escape_requested.emit()
             event.accept()
             return
         super().keyPressEvent(event)

@@ -6,6 +6,7 @@ from typing import Any
 
 from ..core.domain import MultiOutput, SequenceArtifact
 from ..core.options import (
+    BLEND_MODE,
     EDGE_SMOOTH_ALGORITHM,
     FREEZE_END,
     HALFTONE_ANGLE,
@@ -14,6 +15,7 @@ from ..core.options import (
     MEDIAN_FILTER_ALGORITHM,
     MEDIAN_SIZE,
     MORPH_MODE,
+    MORPH_SHAPE,
     PIXEL_UPSCALE_FACTOR,
     PIXEL_UPSCALE_FILTER,
     RESAMPLE,
@@ -22,6 +24,7 @@ from ..core.options import (
 )
 from .definitions import (
     ChoiceParam,
+    FloatParam,
     IntParam,
     NodeCategory,
     NodeDefinition,
@@ -65,6 +68,7 @@ class PingPongNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "ping_pong", self.NODE_NAME, NodeCategory.SEQUENCE,
+                keywords=('倒放', '往复', '反放', 'reverse', '回文'),
                 icon=category_icon(NodeCategory.SEQUENCE, "ri.arrow-left-right-line"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -101,6 +105,7 @@ class SequenceAddNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "sequence_add", self.NODE_NAME, NodeCategory.SEQUENCE,
+                keywords=('拼接', '追加', '合并', 'concat', 'append', '连接'),
                 icon=category_icon(NodeCategory.SEQUENCE,"ri.file-add-fill"),
                 inputs=(
                     PortDefinition("序列A", PortType.SEQUENCE, show_name=False),
@@ -146,8 +151,8 @@ class SequenceAddNode(SequenceNode):
 class SequenceOverlayNode(SequenceNode):
     """序列叠加：输入基础序列A/叠加序列B，把 B 层叠到 A 上（平面叠加，逐帧合成）。
 
-    处理：backend.overlay_sequences(a, b, resample, strategy)
-    参数：resample/strategy（ChoiceParam 下拉）
+    处理：backend.overlay_sequences(a, b, resample, strategy, blend)
+    参数：resample/strategy/blend（ChoiceParam 下拉）
     组件：帧滑条（PanelSpec.scrub_frames）
 
     端口位约定：第一端口 = 基础序列 A（不显示端口名，决定画布/输出长度）；
@@ -160,6 +165,7 @@ class SequenceOverlayNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "sequence_overlay", self.NODE_NAME, NodeCategory.SEQUENCE,
+                keywords=('合成', '覆盖', '图层', 'overlay', '混合'),
                 icon=category_icon(NodeCategory.SEQUENCE,"mdi.layers-plus"),
                 inputs=(
                     PortDefinition("序列A", PortType.SEQUENCE, show_name=False),
@@ -170,6 +176,8 @@ class SequenceOverlayNode(SequenceNode):
                     # 与「序列相加」完全一致的缩放选项（单一源头 options.py）。
                     ChoiceParam("resample", "缩放算法", options=RESAMPLE),
                     ChoiceParam("strategy", "缩放策略", options=SCALE_STRATEGY),
+                    # 混合模式（ADR-0181）；默认「正常（覆盖）」= 旧行为。
+                    ChoiceParam("blend", "混合模式", options=BLEND_MODE),
                 ),
                 panel=PanelSpec(scrub_frames=True),
             ),
@@ -179,6 +187,7 @@ class SequenceOverlayNode(SequenceNode):
                 "叠加物帧数不足时循环重复，多于输出长度时取前面部分\n"
                 "缩放算法：放大/缩小时的画面重采样方式\n"
                 "缩放策略：叠加画面不满画布/超出画布时的摆放方式\n"
+                "混合模式：两层怎么混（正常=直接覆盖；其余为正片叠底/滤色/叠加等混合公式）\n"
                 "输出图片序列"
             ),
         )
@@ -196,6 +205,7 @@ class SequenceOverlayNode(SequenceNode):
             b,
             resample=RESAMPLE.key_of(params["resample"]),
             strategy=SCALE_STRATEGY.key_of(params["strategy"]),
+            blend=BLEND_MODE.key_of(params["blend"]),
         )
 
 
@@ -219,6 +229,7 @@ class SequenceTrimNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "sequence_trim", self.NODE_NAME, NodeCategory.SEQUENCE,
+                keywords=('裁剪', '区间', 'trim', '片段', '截断'),
                 icon=category_icon(NodeCategory.SEQUENCE, "mdi.view-column"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -285,6 +296,7 @@ class SequenceRazorNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "sequence_razor", self.NODE_NAME, NodeCategory.SEQUENCE,
+                keywords=('切割', '切分', '分两段', 'split', 'razor'),
                 icon=category_icon(NodeCategory.SEQUENCE, "mdi6.razor-double-edge"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(
@@ -337,6 +349,7 @@ class ResolutionAlignNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "resolution_align", self.NODE_NAME, NodeCategory.SEQUENCE,
+                keywords=('对齐', '尺寸', 'align', 'resize'),
                 icon=category_icon(NodeCategory.SEQUENCE, "mdi.move-resize-variant"),
                 inputs=(
                     PortDefinition("序列B", PortType.SEQUENCE, show_name=False),
@@ -394,6 +407,7 @@ class LengthAlignNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "length_align", self.NODE_NAME, NodeCategory.SEQUENCE,
+                keywords=('对齐', '帧数', 'align', '补帧', '循环'),
                 icon=category_icon(NodeCategory.SEQUENCE, "fa6s.diagram-next"),
                 inputs=(
                     PortDefinition("序列B", PortType.SEQUENCE, show_name=False),
@@ -446,6 +460,7 @@ class EdgeSmoothNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "edge_smooth", self.NODE_NAME, NodeCategory.SEQUENCE,
+                keywords=('模糊', '降噪', '去噪', '双边', '磨皮', 'kuwahara', 'bilateral'),
                 icon=category_icon(NodeCategory.SEQUENCE, "mdi.blur"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -493,6 +508,7 @@ class MedianFilterNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "median_filter", self.NODE_NAME, NodeCategory.SEQUENCE,
+                keywords=('降噪', '噪点', '杂点', '滤波', 'median', 'despeckle'),
                 icon=category_icon(NodeCategory.SEQUENCE, "mdi.grain"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -524,18 +540,19 @@ class MedianFilterNode(SequenceNode):
 
 
 class MorphCleanNode(SequenceNode):
-    """形态学清理：按结构元对亮/暗细节做开闭运算（去亮边/去暗边）。
+    """形态学运算：按结构元对亮/暗细节做形态学运算（清理与提取）。
 
-    处理：backend.morphology_sequence(mode=..., radius=...)
-    参数：mode（ChoiceParam 下拉）、radius（IntParam 滑条+数值框，1..3，默认 1）
+    处理：backend.morphology_sequence(mode=..., radius=..., shape=...)
+    参数：mode（ChoiceParam 下拉）、shape（ChoiceParam 下拉）、radius（IntParam 滑条+数值框，1..3，默认 1）
     组件：帧滑条（PanelSpec.scrub_frames）
 
     ⚠️ 方向是本节点最容易用错的一处：只开最能去掉亮边（白边，实测过冲 →≈0），
     只闭会**反向加重**白边（6.38 → 8.93 级）；默认「先开后闭」最均衡
-    （过冲 1.72 且平坦区噪声最低）——见 ADR-0138。
+    （过冲 1.72 且平坦区噪声最低）——见 ADR-0138。9 项算法与结构元形状、
+    提取类（梯度 / 顶帽 / 黑帽，黑底输出）见 ADR-0179。
     """
 
-    NODE_NAME = "形态学清理"
+    NODE_NAME = "形态学运算"
 
     def __init__(self):
         super().__init__(
@@ -544,18 +561,23 @@ class MorphCleanNode(SequenceNode):
                 icon=category_icon(NodeCategory.SEQUENCE, "mdi.vector-square"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                keywords=("开闭", "开运算", "闭运算", "腐蚀", "膨胀", "结构元", "形态学梯度", "白边", "morphology"),
                 params=(
-                    # 选项唯一源头：options.MORPH_MODE
-                    ChoiceParam("mode", "方向", options=MORPH_MODE),
+                    # 选项唯一源头：options.MORPH_MODE / MORPH_SHAPE
+                    ChoiceParam("mode", "算法", options=MORPH_MODE),
+                    ChoiceParam("shape", "结构元形状", options=MORPH_SHAPE),
                     IntParam("radius", "半径", default=1, minimum=1, maximum=3),
                 ),
                 panel=PanelSpec(scrub_frames=True),
             ),
             help=(
                 "输入图片序列\n"
-                "按结构元清理亮边/暗边（色块交界处的白边、细碎亮暗点）：\n"
-                "方向：先开后闭最均衡；只开最能压掉亮边（白边）；只闭会加重亮边\n"
-                "半径：越大清理越强（1–3，默认 1）\n"
+                "按结构元处理亮/暗细节（色块交界白边、细碎亮暗点、轮廓）：\n"
+                "算法：先开后闭最均衡；只开最能压掉亮边（白边）；只闭会加重亮边；"
+                "腐蚀让亮区变细、膨胀让亮区变粗、先闭后开去暗点；"
+                "梯度/顶帽/黑帽输出的是提取结果（黑底），不是清理画面\n"
+                "结构元形状：菱形 / 方形 / 八边形（方形更照顾直角，八边形大半径时才更圆滑）\n"
+                "半径：越大作用越强（1–3，默认 1）\n"
                 "输出图片序列"
             ),
         )
@@ -566,7 +588,136 @@ class MorphCleanNode(SequenceNode):
             cls.sequence(inputs),
             mode=MORPH_MODE.key_of(params["mode"]),
             radius=int(params["radius"]),
+            shape=MORPH_SHAPE.key_of(params["shape"]),
         )
+
+
+
+class GaussianBlurNode(SequenceNode):
+    """高斯模糊：普通低通模糊，可调半径（会糊边）。
+
+    处理：backend.gaussian_blur_sequence(sigma=...)
+    参数：sigma（FloatParam 滑条+数值框，0.1..20，默认 1.0）
+    组件：帧滑条（PanelSpec.scrub_frames）
+
+    与「保边平滑」（Kuwahara / 双边，保边缘去噪）分工：本节点是纯模糊，
+    用在柔化 / 做高反差保留的底图（ADR-0181）。
+    """
+
+    NODE_NAME = "高斯模糊"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "gaussian_blur", self.NODE_NAME, NodeCategory.SEQUENCE,
+                keywords=("虚化", "柔化", "低通", "gaussian", "blur"),
+                icon=category_icon(NodeCategory.SEQUENCE, "mdi.blur"),
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    FloatParam("sigma", "模糊半径 px", default=1.0, minimum=0.1, maximum=20.0),
+                ),
+                panel=PanelSpec(scrub_frames=True),
+            ),
+            help=(
+                "输入图片序列\n"
+                "高斯模糊（普通模糊，边缘也会糊掉）：\n"
+                "模糊半径：越大越虚\n"
+                "输出图片序列"
+            ),
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.gaussian_blur_sequence(cls.sequence(inputs), sigma=float(params["sigma"]))
+
+
+class UnsharpNode(SequenceNode):
+    """锐化（USM）：非锐化掩模（数量 / 半径 / 阈值）。
+
+    处理：backend.unsharp_mask_sequence(amount=..., radius=..., threshold=...)
+    参数：amount（FloatParam 滑条+数值框，0..300 %，默认 100）、
+          radius（FloatParam 滑条+数值框，0.1..20 px，默认 1.0）、
+          threshold（IntParam 滑条+数值框，0..255，默认 0）
+    组件：帧滑条（PanelSpec.scrub_frames）
+
+    ⚠️ 先清理再锐化：研究存档已实测裸锐化放大过冲（ADR-0181）。
+    """
+
+    NODE_NAME = "锐化（USM）"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "unsharp_mask", self.NODE_NAME, NodeCategory.SEQUENCE,
+                keywords=("清晰", "sharpen", "unsharp", "反差", "边缘锐化"),
+                icon=category_icon(NodeCategory.SEQUENCE, "mdi.auto-fix"),
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    FloatParam("amount", "数量 %", default=100.0, minimum=0.0, maximum=300.0),
+                    FloatParam("radius", "半径 px", default=1.0, minimum=0.1, maximum=20.0),
+                    IntParam("threshold", "阈值", default=0, minimum=0, maximum=255),
+                ),
+                panel=PanelSpec(scrub_frames=True),
+            ),
+            help=(
+                "输入图片序列\n"
+                "锐化画面（先做去白边 / 去噪再锐化，否则原有白边会被放大）：\n"
+                "数量：越大越锐\n"
+                "半径：越大沿边缘影响范围越宽\n"
+                "阈值：只有差异大于阈值的边缘才锐化（越大越只锐强边）\n"
+                "输出图片序列"
+            ),
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.unsharp_mask_sequence(
+            cls.sequence(inputs),
+            amount=float(params["amount"]),
+            radius=float(params["radius"]),
+            threshold=int(params["threshold"]),
+        )
+
+
+class HighPassNode(SequenceNode):
+    """高反差保留：128 + (原图 − 高斯模糊)，只留高频细节（中灰 128 基线）。
+
+    处理：backend.high_pass_sequence(radius=...)
+    参数：radius（FloatParam 滑条+数值框，0.1..20 px，默认 1.0）
+    组件：帧滑条（PanelSpec.scrub_frames）
+
+    叠回原图做锐化需配合「序列叠加」的混合模式（叠加 / 柔光）——低通由
+    「高斯模糊」节点承担，本节点只做高通（ADR-0181）。
+    """
+
+    NODE_NAME = "高反差保留"
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "high_pass", self.NODE_NAME, NodeCategory.SEQUENCE,
+                keywords=("高通", "细节", "highpass", "high pass", "线稿"),
+                icon=category_icon(NodeCategory.SEQUENCE, "mdi.image-filter-hdr"),
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                params=(
+                    FloatParam("radius", "半径 px", default=1.0, minimum=0.1, maximum=20.0),
+                ),
+                panel=PanelSpec(scrub_frames=True),
+            ),
+            help=(
+                "输入图片序列\n"
+                "高反差保留（输出中灰为底的高频细节图；要叠回原图做锐化请接「序列叠加」的混合模式）：\n"
+                "半径：越大保留的细节越粗、越小只留越细的细节\n"
+                "输出图片序列"
+            ),
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        return backend.high_pass_sequence(cls.sequence(inputs), radius=float(params["radius"]))
 
 
 
@@ -589,6 +740,7 @@ class PixelUpscaleNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "pixel_upscale", self.NODE_NAME, NodeCategory.SEQUENCE,
+                keywords=('放大镜', 'upscale', '整数倍', '像素画', 'epx', 'xbr', '插值'),
                 icon=category_icon(NodeCategory.SEQUENCE, "mdi.magnify-plus-outline"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -639,6 +791,7 @@ class HalftoneNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "halftone", self.NODE_NAME, NodeCategory.SEQUENCE,
+                keywords=('加网', '网屏', 'halftone', '丝印', '阻焊', '印刷'),
                 icon=category_icon(NodeCategory.SEQUENCE, "mdi.dots-hexagon"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -684,6 +837,7 @@ class SamplingNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "sampling", self.NODE_NAME, NodeCategory.SEQUENCE,
+                keywords=('降帧', '帧率', 'fps', 'sample', '采样'),
                 icon=category_icon(NodeCategory.SEQUENCE, "mdi.view-split-horizontal"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -733,6 +887,7 @@ class StaticHoldNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "static_hold", self.NODE_NAME, NodeCategory.SEQUENCE,
+                keywords=('hold', '去抖动', '时域降噪', '闪烁'),
                 icon=category_icon(NodeCategory.SEQUENCE, "mdi.pulse"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
@@ -785,6 +940,7 @@ class FrameFreezeNode(SequenceNode):
         super().__init__(
             definition=NodeDefinition(
                 "frame_freeze", self.NODE_NAME, NodeCategory.SEQUENCE,
+                keywords=('定格', '停留', 'freeze', 'hold', '片头'),
                 icon=category_icon(NodeCategory.SEQUENCE, "mdi.camera-burst"),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),

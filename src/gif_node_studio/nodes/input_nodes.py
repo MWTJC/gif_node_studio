@@ -86,6 +86,7 @@ class VideoInputNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "video_input", self.NODE_NAME, NodeCategory.INPUT,
+                keywords=('素材', 'mp4', 'mov', 'video', '导入'),
                 icon=category_icon(NodeCategory.INPUT, "mdi.file-video"),
                 outputs=(
                     PortDefinition("格式化清单", PortType.MANIFEST),
@@ -144,6 +145,7 @@ class ImageSequenceInputNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "image_sequence_input", self.NODE_NAME, NodeCategory.INPUT,
+                keywords=('png', 'jpg', '帧序列', 'image', 'sequence'),
                 icon=category_icon(NodeCategory.INPUT, "mdi6.image-multiple"),
                 outputs=(
                     PortDefinition("格式化清单", PortType.MANIFEST),
@@ -209,6 +211,7 @@ class GifInputNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "gif_input", self.NODE_NAME, NodeCategory.INPUT,
+                keywords=('动画', '动图', '导入', '素材', 'animation'),
                 icon=category_icon(NodeCategory.INPUT, "ri.file-gif-fill"),
                 outputs=(
                     PortDefinition("格式化清单", PortType.MANIFEST),
@@ -266,6 +269,7 @@ class IcoInputNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "ico_input", self.NODE_NAME, NodeCategory.INPUT,
+                keywords=('图标', 'icon', '导入'),
                 icon=category_icon(NodeCategory.INPUT, "mdi6.microsoft-windows"),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(IcoFileParam("path", "ICO 文件", default=""),),
@@ -309,6 +313,7 @@ class BlankSequenceNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "blank_sequence", self.NODE_NAME, NodeCategory.INPUT,
+                keywords=('画布', '占位', 'blank', '白板', '空序列'),
                 icon=category_icon(NodeCategory.INPUT, "mdi6.checkbox-multiple-blank"),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
@@ -361,6 +366,7 @@ class GradientSequenceNode(StudioNode):
         super().__init__(
             definition=NodeDefinition(
                 "gradient_sequence", self.NODE_NAME, NodeCategory.INPUT,
+                keywords=("gradient", "背景", "色带", "渐层"),
                 icon=category_icon(NodeCategory.INPUT, "mdi.gradient"),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
