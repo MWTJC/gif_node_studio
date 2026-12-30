@@ -613,25 +613,25 @@ MATH_OP = ChoiceGroup(
         ChoiceOption("最大(max)", "max"),
     ),
     default="加(A+B)",
-)
-
-# 序列叠加节点：混合模式（ADR-0181）。标签 = PS/AE 用户熟悉的命名，机器键 = 后端分支用；
-# 默认「正常（覆盖）」= 旧行为（Image.alpha_composite），旧存档缺该参数走默认 → 逐像素不变。
-BLEND_MODE = ChoiceGroup(
-    "blend",
-    (
-        ChoiceOption("正常（覆盖）", "over"),
-        ChoiceOption("正片叠底", "multiply"),
-        ChoiceOption("滤色", "screen"),
-        ChoiceOption("叠加", "overlay"),
-        ChoiceOption("柔光", "soft_light"),
-        ChoiceOption("强光", "hard_light"),
-        ChoiceOption("差值", "difference"),
-        ChoiceOption("排除", "exclusion"),
-        ChoiceOption("变亮", "lighten"),
-        ChoiceOption("变暗", "darken"),
-        ChoiceOption("相加（线性减淡）", "plus"),
-    ),
-    default="正常（覆盖）",
-)
+)
+
+# 序列叠加节点：混合模式（ADR-0181）。标签 = PS/AE 用户熟悉的命名，机器键 = 后端分支用；
+# 默认「正常（覆盖）」= 旧行为（Image.alpha_composite），旧存档缺该参数走默认 → 逐像素不变。
+BLEND_MODE = ChoiceGroup(
+    "blend",
+    (
+        ChoiceOption("正常（覆盖）", "over"),
+        ChoiceOption("正片叠底", "multiply"),
+        ChoiceOption("滤色", "screen"),
+        ChoiceOption("叠加", "overlay"),
+        ChoiceOption("柔光", "soft_light"),
+        ChoiceOption("强光", "hard_light"),
+        ChoiceOption("差值", "difference"),
+        ChoiceOption("排除", "exclusion"),
+        ChoiceOption("变亮", "lighten"),
+        ChoiceOption("变暗", "darken"),
+        ChoiceOption("相加（线性减淡）", "plus"),
+    ),
+    default="正常（覆盖）",
+)
 
