@@ -4,7 +4,7 @@
 - 高斯模糊：纯色不变、亮点扩散、sigma 越大扩散越广、Alpha 保留；
 - 混合模式（序列叠加 blend）：正常=旧 alpha_composite；正片叠底+白=A；滤色+黑=A；
   差值+同图=0；变亮/变暗；B 透明处保持 A；输出 Alpha=A；
-- 曲线：恒等不变、控制点提亮中间调、两端不动、PCHIP 不过冲、坏点报错；
+- 曲线：恒等不变、控制点提亮中间调、两端不动、GIMP 式贝塞尔 LUT、坏点报错；
 - 锐化 USM：数量 0 恒等、边缘两侧对比上升、阈值过滤平坦区、参数校验；
 - 高反差保留：纯色=全 128、强边两侧一侧 <128 / 一侧 >128、Alpha 保留；
 - 节点声明 / 默认参数 / 标签→机器键映射 / 曲线编辑画布交互契约。
@@ -206,8 +206,8 @@ def test_curves_identity_and_mid_tone_boost(tmp_path):
     assert boosted[0, 0, 0] == 0 and boosted[0, 255, 0] == 255      # 两端不动
     assert 185 <= boosted[0, 128, 0] <= 195                          # 中间调提亮（≈ 192）
     assert boosted[0, 128, 0] > 128
-    # 单调曲线：输出随输入不下降
-    assert np.all(np.diff(boosted[0, :, 0].astype(int)) >= 0)
+    # GIMP 式三次贝塞尔：穿过控制点且各段光滑（允许过冲，不强制单调）
+    assert boosted[0, 128, 0] == 192 or abs(int(boosted[0, 128, 0]) - 191) <= 1
 
     with pytest.raises(ValueError, match="控制点 x 必须严格递增"):
         backend.curves_sequence(ramp, points=[[0, 0], [0.5, 0.5], [0.5, 0.6], [1, 1]])
@@ -314,7 +314,8 @@ def test_curve_editor_widget_contract(qt_app):
     px = CurveEditorWidget.PAD + 0.5 * span
     py = CurveEditorWidget.SIZE - CurveEditorWidget.PAD - 0.75 * span
     widget.mousePressEvent(_Event(px, py, left))
-    assert events == ["begin"]
+    # 加点即生效（ADR-0182）：press 立刻 changed（节点参数同步）+ begin，无需拖动
+    assert events == ["changed", "begin"]
     widget.mouseMoveEvent(_Event(px, py - 10, left))  # 上拖 → y 变大
     widget.mouseReleaseEvent(_Event(px, py - 10, left))
     assert events[-1] == "end" and "changed" in events

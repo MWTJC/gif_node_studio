@@ -1,7 +1,8 @@
 """曲线编辑画布（接管型参数控件，ADR-0181）。
 
 值模型：归一化控制点列表 ``[[x, y], ...]``（0..1，x 严格递增、首尾 x 固定 0 与 1）。
-交互：点击空白加点并拖动；拖控制点调整；右键控制点（非端点）删除；端点只能上下移动。
+交互：点击空白加点并拖动（双击同样加点）；拖控制点调整；右键控制点（非端点）删除；端点只能上下移动。
+画布内底部有小字提示；右键菜单事件被控件吞掉、不冒泡到画布菜单。
 控件契约：``values()`` / ``set_values(dict)`` / ``changed`` / ``gesture_begin`` / ``gesture_end``。
 """
 
@@ -89,7 +90,7 @@ class CurveEditorWidget(QtWidgets.QWidget):
         painter.drawLine(
             self._to_widget((0.0, 0.0)), self._to_widget((1.0, 1.0))
         )
-        # 曲线：采样 128 段画折线（PCHIP 在同一 LUT 函数上算，与后端一致）
+        # 曲线：采样 128 段画折线（与后端同一 LUT 函数 curves_lut）
         curve_pen = QtGui.QPen(QtGui.QColor("#8ab4f8"))
         curve_pen.setWidthF(2.0)
         painter.setPen(curve_pen)
@@ -98,6 +99,17 @@ class CurveEditorWidget(QtWidgets.QWidget):
             [self._to_widget((index / 127.0, float(lut[index]))) for index in range(128)]
         )
         painter.drawPolyline(polyline)
+        # 操作提示（底部小字）
+        hint_pen = QtGui.QPen(QtGui.QColor("#9aa0aa"))
+        painter.setPen(hint_pen)
+        hint_font = painter.font()
+        hint_font.setPointSizeF(max(6.0, hint_font.pointSizeF() - 2.0))
+        painter.setFont(hint_font)
+        painter.drawText(
+            QtCore.QRectF(0, self.SIZE - self.PAD + 1, self.SIZE, self.PAD - 1),
+            QtCore.Qt.AlignmentFlag.AlignHCenter | QtCore.Qt.AlignmentFlag.AlignVCenter,
+            "点击加点 · 拖动改形 · 右键删点",
+        )
         # 控制点
         painter.setPen(QtGui.QPen(QtGui.QColor("#e8eaed")))
         painter.setBrush(QtGui.QBrush(QtGui.QColor("#8ab4f8")))
@@ -105,10 +117,10 @@ class CurveEditorWidget(QtWidgets.QWidget):
             painter.drawEllipse(self._to_widget(point), 4.0, 4.0)
 
     def _sample_curve(self, count: int) -> list[float]:
-        from ..media.backend_sequence import _pchip_lut
+        from ..media.backend_sequence import curves_lut
 
         try:
-            lut = _pchip_lut(self._points)
+            lut = curves_lut(self._points)
         except ValueError:
             return [index / (count - 1) for index in range(count)]
         return [float(lut[int(round(index / (count - 1) * 255))]) / 255.0 for index in range(count)]
@@ -137,8 +149,20 @@ class CurveEditorWidget(QtWidgets.QWidget):
             self._points.append([x, y])
             self._points.sort(key=lambda point: point[0])
             index = next(i for i, point in enumerate(self._points) if point[0] == x and point[1] == y)
+            # 新增点立即重绘并通知参数变化（原先只在拖动时 update/changed →
+            # 单击/双击加点后看不到点、要跑一次节点才刷新，ADR-0182）。
+            self.update()
+            self.changed.emit()
         self._drag_index = index
         self.gesture_begin.emit()
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        """双击 = 加点（与单击同逻辑；双击的第二下是 DblClick 事件而非 Press）。"""
+        self.mousePressEvent(event)
+
+    def contextMenuEvent(self, event) -> None:
+        """吞掉右键菜单事件：不冒泡到画布右键菜单（右键在控制点上=删点，见 mousePressEvent）。"""
         event.accept()
 
     def mouseMoveEvent(self, event) -> None:

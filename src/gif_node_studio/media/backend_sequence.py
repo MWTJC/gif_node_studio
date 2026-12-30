@@ -1471,8 +1471,14 @@ def high_pass_sequence(workspace, progress, artifact: SequenceArtifact, *, radiu
     return SequenceArtifact(paths, artifact.width, artifact.height, artifact.has_alpha, str(output))
 
 
-def _pchip_lut(points) -> np.ndarray:
-    """单调三次 Hermite（PCHIP）插值出 256 级 LUT（uint8），不过冲。
+def curves_lut(points) -> np.ndarray:
+    """曲线 LUT（256 级 uint8）：GIMP 式分段三次贝塞尔（Catmull-Rom 切线），允许过冲。
+
+    与 GIMP ``app/base/curves.c`` 的 ``curves_plot_curve`` 同一构造：每段以两端控制点
+    为贝塞尔端点、内控制点 x 固定在 1/3 与 2/3（x 随 t 线性），y 由相邻点弦斜率决定
+    （内部点斜率 = 左右邻点弦斜率，端点用单侧弦斜率）；因此曲线**穿过所有控制点**
+    且光滑，但像 GIMP / Photoshop 一样**不强制单调、允许过冲**（结果按 0–1 裁剪）。
+    先前用的 PCHIP（单调三次，强制极值处斜率为 0）会把曲线压平、手感不自然，已弃用。
 
     ``points``：归一化控制点 ``[[x, y], ...]``（x 严格递增、首尾 x = 0 与 1、值域 0..1）。
     """
@@ -1482,37 +1488,26 @@ def _pchip_lut(points) -> np.ndarray:
         raise ValueError("曲线：控制点 x 必须严格递增且首尾为 0 与 1")
     if np.any(ys < 0.0) or np.any(ys > 1.0):
         raise ValueError("曲线：控制点 y 必须在 0–1 之间")
-    h = np.diff(xs)
-    delta = np.diff(ys) / h
     n = len(xs)
+    # 各点切线斜率（弦斜率）：内部点用左右邻点，端点用单侧
     slopes = np.zeros(n)
     for k in range(1, n - 1):
-        if delta[k - 1] * delta[k] > 0:
-            w1 = 2.0 * h[k] + h[k - 1]
-            w2 = h[k] + 2.0 * h[k - 1]
-            slopes[k] = (w1 + w2) / (w1 / delta[k - 1] + w2 / delta[k])
-    if n > 2:
-        def edge(h0, h1, d0, d1):
-            dd = ((2.0 * h0 + h1) * d0 - h0 * d1) / (h0 + h1)
-            if dd * d0 <= 0:
-                return 0.0
-            if d0 * d1 < 0 and abs(dd) > 3.0 * abs(d0):
-                return 3.0 * d0
-            return dd
-        slopes[0] = edge(h[0], h[1], delta[0], delta[1])
-        slopes[-1] = edge(h[-1], h[-2], delta[-1], delta[-2])
-    else:
-        slopes[0] = slopes[-1] = delta[0]
+        slopes[k] = (ys[k + 1] - ys[k - 1]) / (xs[k + 1] - xs[k - 1])
+    slopes[0] = (ys[1] - ys[0]) / (xs[1] - xs[0])
+    slopes[-1] = (ys[-1] - ys[-2]) / (xs[-1] - xs[-2])
     samples = np.linspace(0.0, 1.0, 256)
-    idx = np.clip(np.searchsorted(xs, samples, side="right") - 1, 0, n - 2)
-    x0 = xs[idx]
-    span = xs[idx + 1] - x0
-    s_loc = (samples - x0) / span
-    h00 = 2.0 * s_loc**3 - 3.0 * s_loc**2 + 1.0
-    h10 = s_loc**3 - 2.0 * s_loc**2 + s_loc
-    h01 = -2.0 * s_loc**3 + 3.0 * s_loc**2
-    h11 = s_loc**3 - s_loc**2
-    values = h00 * ys[idx] + h10 * span * slopes[idx] + h01 * ys[idx + 1] + h11 * span * slopes[idx + 1]
+    seg = np.clip(np.searchsorted(xs, samples, side="right") - 1, 0, n - 2)
+    x0 = xs[seg]
+    x3 = xs[seg + 1]
+    y0 = ys[seg]
+    y3 = ys[seg + 1]
+    dx = x3 - x0
+    # 贝塞尔内控制点的 y（x 固定 1/3、2/3 → x 随 t 线性，可用像素位置直接当 t）
+    y1 = y0 + slopes[seg] * dx / 3.0
+    y2 = y3 - slopes[seg + 1] * dx / 3.0
+    t = (samples - x0) / dx
+    om = 1.0 - t
+    values = om**3 * y0 + 3.0 * om**2 * t * y1 + 3.0 * om * t**2 * y2 + t**3 * y3
     return np.clip(np.round(values * 255.0), 0, 255).astype(np.uint8)
 
 
@@ -1520,12 +1515,13 @@ def curves_sequence(workspace, progress, artifact: SequenceArtifact, *, points):
     """曲线（序列 → 序列）：按控制点 LUT 重映射每帧 RGB（ADR-0181）。
 
     - ``points``：归一化控制点列表 ``[[x, y], ...]``（0..1，x 严格递增，首尾 x = 0/1）；
-      恒等曲线 = ``[[0, 0], [1, 1]]``；插值用单调三次（PCHIP，不过冲）成 256 级 LUT；
+      恒等曲线 = ``[[0, 0], [1, 1]]``；插值用 GIMP 式分段三次贝塞尔（Catmull-Rom 切线，
+      允许过冲，结果按 0–1 裁剪）成 256 级 LUT；
     - RGB 三通道共用一条曲线（v1 不做分通道），Alpha 原样保留；帧数、尺寸不变。
     """
     if not artifact.frames:
         raise ValueError("曲线：输入序列为空")
-    lut = _pchip_lut(points)
+    lut = curves_lut(points)
     output = _job_dir(workspace, "curves")
     total = len(artifact.frames)
 

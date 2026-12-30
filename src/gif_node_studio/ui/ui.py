@@ -623,6 +623,21 @@ class MainWindow(QtWidgets.QMainWindow):
             # 焦点离开检索框（点了画布等）：清当前项高亮，过滤文字保留（ADR-0180）。
             self._set_library_active(None)
             return False
+        if event.type() in (QtCore.QEvent.Type.MouseButtonPress, QtCore.QEvent.Type.FocusIn):
+            # 点击节点内嵌组件（参数面板 / 接管画布 / 下拉菜单等）时把节点选中：
+            # 内嵌组件是独立 QWidget、事件被它吃掉、画布场景收不到点击，节点选中态
+            # （及右侧说明面板）不会跟着切 → 这里按祖先链找带 ``studio_node_id`` 属性
+            # 的面板，选中对应节点（ADR-0182）。
+            widget = obj if isinstance(obj, QtWidgets.QWidget) else None
+            while widget is not None:
+                node_id = widget.property("studio_node_id")
+                if node_id:
+                    node = self.graph.get_node_by_id(node_id)
+                    if isinstance(node, StudioNode):
+                        self._select_node_from_panel(node)
+                    break
+                widget = widget.parentWidget()
+            return False
         if event.type() == QtCore.QEvent.Type.ShortcutOverride:
             # 全局快捷键（右键菜单动作：Ctrl+C/X/V、Ctrl+A、D/F/L/H 等）在
             # 文本/数值输入组件聚焦时被拦截：接受 override 让按键落到输入框，
@@ -686,7 +701,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.node_category_buttons: dict[NodeCategory, list[LibraryButton]] = {}
 
         self.library_filter = LibraryFilterEdit()
-        self.library_filter.setPlaceholderText("输入关键字过滤节点（Tab 聚焦，↑↓ 选择，Enter 添加）")
+        self.library_filter.setPlaceholderText("输入关键字过滤节点")
         self.library_filter.setClearButtonEnabled(True)
         self.library_filter.textChanged.connect(self._apply_library_filter)
         # 键盘检索（ADR-0180）：↑↓ 移动当前项、Enter 添加、空态 Esc 退出并还焦画布。
@@ -853,7 +868,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         button.click()
 
-    def _focus_library_search(self) -> None:
+    def _focus_library_search(self, *_args) -> None:
         """Tab 入口（node.search，ADR-0180）：聚焦节点库检索框并全选当前文字。"""
         dock = self.node_library_dock
         if not dock.isVisible():
@@ -1308,6 +1323,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if not isinstance(node, StudioNode) or node.id in self.panels:
             return
         self.panels[node.id] = node.panel
+        # 点击节点内嵌组件时选中该节点（事件过滤按祖先链查这个属性，见 eventFilter）。
+        node.panel.setProperty("studio_node_id", node.id)
         node.panel.changed.connect(lambda values, n=node: self._params_changed(n, values))
         node.panel.gesture_begin.connect(lambda n=node: self._param_gesture_begin(n))
         node.panel.gesture_end.connect(lambda n=node: self._param_gesture_end(n))
@@ -1346,6 +1363,21 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_selected(self, node):
         self._selected_node = node if isinstance(node, StudioNode) else None
+        self._refresh_help()
+
+    def _select_node_from_panel(self, node) -> None:
+        """点击节点内嵌组件（参数控件 / 接管控件 / 下拉）时，把画布选中态切到该节点。
+
+        用 view 级选择（``node.view.setSelected``）而不是 ``node.set_selected`` /
+        ``graph.clear_selection``：后者走 ``set_property('selected')`` → 撤销栈会多出
+        一条「selected」记录、弄脏方案（撤销栈 dirty 追踪，ADR-0085）。
+        """
+        for other in self.graph.all_nodes():
+            if other is not node and hasattr(other, "view") and other.view.isSelected():
+                other.view.setSelected(False)
+        if not node.view.isSelected():
+            node.view.setSelected(True)
+        self._selected_node = node
         self._refresh_help()
         # node.panel.show_preview(self.preview_path_for_node(node))  # 拟废弃，点击节点时，无需刷新prev
 

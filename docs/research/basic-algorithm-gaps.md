@@ -85,9 +85,9 @@
 - **参数**：接管型参数 `curve`（`TakeoverParam` 子类 `CurveParam`，值 = 归一化控制点列表
   `[[x, y], ...]`，`0..1`；带默认值参与存档，先例：`RazorCutParam`/`CropOverlayParam`）+ 面板 `PanelSpec`。
   曲线画布控件 `CurveEditorWidget`（新文件 `nodes/curve_editor.py`，`widget_factory` 工厂）：网格 + 控制点折线
-  （单调三次 Hermite（PCHIP）插值，**不过冲**）+ 点击加点 / 拖拽 / 右键（或双击）删点 + `values()/set_values()` /
+  （GIMP 式分段三次贝塞尔，允许过冲——ADR-0182 由 PCHIP 改）+ 点击/双击加点 / 拖拽 / 右键删点 + `values()/set_values()` /
   `changed` / `gesture_begin/end` 接管契约。端点 x 固定 0 与 1（y 可调＝黑白场），中间点 x 严格递增。
-- **实现**：`curves_sequence(workspace, progress, artifact, *, points)`：把控制点插值成 256 级 LUT →
+- **实现**：`curves_sequence(workspace, progress, artifact, *, points)`：把控制点插值成 256 级 LUT（GIMP 式分段三次贝塞尔，允许过冲；ADR-0182 修订）→
   numpy 查表（RGB 三通道共用一条曲线；Alpha 不动）→ `_parallel_pil_export`；v1 不做分通道曲线。
 - **验收**：恒等曲线 `[(0,0),(1,1)]` 逐像素不变；单点 `(0.5, 0.75)`：中间调提亮、0 与 1 两端不动、LUT 单调；
   拖拽折叠为一条撤销（`gesture_begin/end` 契约）；旧存档缺 `curve` → 恒等曲线；Alpha 逐像素不变；
