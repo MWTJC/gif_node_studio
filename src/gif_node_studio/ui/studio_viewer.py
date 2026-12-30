@@ -22,7 +22,7 @@ NodeGraphQt 官方扩展点：``NodeGraph(undo_stack=..., viewer=...)``。
 
 from __future__ import annotations
 
-from PySide6 import QtCore
+from PySide6 import QtCore, QtGui, QtWidgets
 from NodeGraphQt.constants import PortTypeEnum
 from NodeGraphQt.qgraphics.port import PortItem
 from NodeGraphQt.widgets.viewer import NodeViewer
@@ -64,6 +64,54 @@ class StudioViewer(NodeViewer):
         if mime is None or not mime.hasFormat(NODE_KIND_MIME):
             return ""
         return bytes(mime.data(NODE_KIND_MIME)).decode("utf-8", "ignore").strip()
+
+    # --- 内嵌组件右键菜单优先（ADR-0184） ---
+
+    @staticmethod
+    def _belongs_to_studio_panel(widget) -> bool:
+        """widget 是否属于某个节点的内嵌面板（祖先链带 studio_node_id 属性）。"""
+        current = widget
+        while current is not None:
+            if current.property("studio_node_id"):
+                return True
+            current = current.parentWidget()
+        return False
+
+    @classmethod
+    def _embedded_context_target(cls, global_pos, widget=None):
+        """光标下属于节点内嵌面板的最深子控件；不在内嵌面板上返回 None。
+
+        右键落在内嵌组件上时不弹 NodeGraphQt 的节点/画布菜单（库的
+        ``contextMenuEvent`` 在 view 级无条件弹菜单，不看子控件是否已处理），
+        改为把 QContextMenuEvent 转派给光标下的子控件：曲线画布 accept（删点不弹
+        菜单）、文本框弹自带编辑菜单。
+        """
+        if widget is None:
+            widget = QtWidgets.QApplication.widgetAt(global_pos)
+        if widget is None or not cls._belongs_to_studio_panel(widget):
+            return None
+        local = widget.mapFromGlobal(global_pos)
+        target = widget
+        while True:
+            inner = target.childAt(local)
+            if inner is None or inner is target:
+                break
+            local = inner.mapFromParent(local)
+            target = inner
+        return target
+
+    def contextMenuEvent(self, event):
+        target = self._embedded_context_target(event.globalPos())
+        if target is not None:
+            forwarded = QtGui.QContextMenuEvent(
+                QtGui.QContextMenuEvent.Reason(event.reason()),
+                target.mapFromGlobal(event.globalPos()),
+                event.globalPos(),
+            )
+            target.contextMenuEvent(forwarded)
+            event.accept()
+            return
+        super().contextMenuEvent(event)
 
     def dragEnterEvent(self, event):
         if self._dragged_kind(event.mimeData()):

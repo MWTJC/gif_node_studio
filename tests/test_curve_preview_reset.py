@@ -110,4 +110,4 @@ def test_panel_show_preview_feeds_curve_widget(make_window, tmp_path):
     source = tmp_path / "frame.png"
     Image.new("RGB", (64, 64), (10, 20, 30)).save(source)
     node.panel.show_preview(str(source))
-    assert widget._image_array is not None
+    assert widget._frame_rgba is not None

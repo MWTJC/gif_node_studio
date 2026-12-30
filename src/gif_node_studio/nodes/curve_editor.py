@@ -15,6 +15,8 @@ import numpy as np
 from PIL import Image as PILImage
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..core.color_tokens import DARK
+
 
 def make_curve_editor(panel, param):
     """接管型控件工厂（ParameterPanel 调用）：返回曲线编辑画布。"""
@@ -40,7 +42,7 @@ class CurveEditorWidget(QtWidgets.QWidget):
         default = param.default or ((0.0, 0.0), (1.0, 1.0))
         self._points: list[list[float]] = [[float(x), float(y)] for x, y in default]
         self._drag_index: int | None = None
-        self._image_array: np.ndarray | None = None
+        self._frame_rgba: np.ndarray | None = None  # SIZE×SIZE×4（底图，含 Alpha）
         self.setFixedSize(self.SIZE, self.SIZE)
         self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
         self._reset_button = QtWidgets.QToolButton(self)
@@ -50,7 +52,8 @@ class CurveEditorWidget(QtWidgets.QWidget):
         self._reset_button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self._reset_button.clicked.connect(self.reset)
         self._reset_button.adjustSize()
-        self._reset_button.move(self.SIZE - self._reset_button.width() - 4, 4)
+        # 左上角放置（右上角是节点状态角标/端口区，放右上角会遮挡不可点，ADR-0184）
+        self._reset_button.move(4, 4)
 
     # --- 控件契约 ---
 
@@ -66,21 +69,37 @@ class CurveEditorWidget(QtWidgets.QWidget):
         self.update()
 
     def set_image(self, path) -> None:
-        """喂入上游首帧（``data_source="first_frame"``，ADR-0183）：缩放缓存为底图。"""
+        """喂入上游首帧（``data_source="first_frame"``，ADR-0183）：缩放缓存为 RGBA 底图。
+
+        保留 Alpha（ADR-0184）：抠像类上游（超级键等）把背景变透明、透明像素的 RGB
+        仍是原色——必须按 Alpha 合成到棋盘格上，否则预览看起来像「处理前」。
+        """
         if not path:
-            self._image_array = None
+            self._frame_rgba = None
             self.update()
             return
         try:
             with PILImage.open(path) as image:
-                rgb = image.convert("RGB")
-                rgb.thumbnail((self.SIZE, self.SIZE))
-                canvas_img = PILImage.new("RGB", (self.SIZE, self.SIZE), self.BG_COLOR)
-                canvas_img.paste(rgb, ((self.SIZE - rgb.width) // 2, (self.SIZE - rgb.height) // 2))
-                self._image_array = np.asarray(canvas_img, dtype=np.uint8).copy()
+                rgba = image.convert("RGBA")
+                rgba.thumbnail((self.SIZE, self.SIZE))
+                canvas_img = PILImage.new("RGBA", (self.SIZE, self.SIZE), (0, 0, 0, 0))
+                canvas_img.paste(rgba, ((self.SIZE - rgba.width) // 2, (self.SIZE - rgba.height) // 2))
+                self._frame_rgba = np.asarray(canvas_img, dtype=np.uint8).copy()
         except Exception:
-            self._image_array = None
+            self._frame_rgba = None
         self.update()
+
+    @classmethod
+    def _checker_rgb(cls) -> np.ndarray:
+        """棋盘格透明底（配色同预览控件 DARK.checker：亮格 / 暗格），按 8px 方格。"""
+        bright = np.array([int(DARK.checker[0][i:i + 2], 16) for i in (1, 3, 5)], dtype=np.uint8)
+        dark = np.array([int(DARK.checker[1][i:i + 2], 16) for i in (1, 3, 5)], dtype=np.uint8)
+        yy, xx = np.mgrid[0:cls.SIZE, 0:cls.SIZE]
+        mask = ((xx // 8 + yy // 8) % 2 == 0)
+        checker = np.empty((cls.SIZE, cls.SIZE, 3), dtype=np.uint8)
+        checker[mask] = bright
+        checker[~mask] = dark
+        return checker
 
     def reset(self) -> None:
         """回到默认（恒等）曲线（右上角「重置」按钮）。"""
@@ -101,13 +120,21 @@ class CurveEditorWidget(QtWidgets.QWidget):
             return None
 
     def processed_array(self) -> np.ndarray | None:
-        """首帧底图套用当前曲线后的 RGB 数组（无底图 / 曲线非法时 None）。"""
-        if self._image_array is None:
+        """首帧底图套用当前曲线、并按 Alpha 合成到棋盘格后的展示用 RGB（ADR-0184）。
+
+        无底图 / 曲线非法时返回 None；Alpha=0 的区域显示棋盘格而不是底图里的隐藏 RGB
+        （否则超级键抠掉的区域看起来像没抠）。
+        """
+        if self._frame_rgba is None:
             return None
         lut = self._lut()
         if lut is None:
             return None
-        return lut[self._image_array]
+        rgb = lut[self._frame_rgba[..., :3]]
+        alpha = self._frame_rgba[..., 3:4].astype(np.float64) / 255.0
+        checker = self._checker_rgb().astype(np.float64)
+        out = checker * (1.0 - alpha) + rgb.astype(np.float64) * alpha
+        return np.clip(np.round(out), 0, 255).astype(np.uint8)
 
     # --- 坐标映射 ---
 

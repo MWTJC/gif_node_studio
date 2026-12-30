@@ -1325,6 +1325,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.panels[node.id] = node.panel
         # 点击节点内嵌组件时选中该节点（事件过滤按祖先链查这个属性，见 eventFilter）。
         node.panel.setProperty("studio_node_id", node.id)
+        # 内嵌组件是独立顶层窗口（_NodeGroupBox）：widgetAt 可能返回它而非面板，
+        # 一并打属性，事件链上任何一层都能认出来（ADR-0184）。
+        node.panel.window().setProperty("studio_node_id", node.id)
         node.panel.changed.connect(lambda values, n=node: self._params_changed(n, values))
         node.panel.gesture_begin.connect(lambda n=node: self._param_gesture_begin(n))
         node.panel.gesture_end.connect(lambda n=node: self._param_gesture_end(n))
