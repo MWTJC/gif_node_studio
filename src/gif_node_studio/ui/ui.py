@@ -623,6 +623,35 @@ class MainWindow(QtWidgets.QMainWindow):
             # 焦点离开检索框（点了画布等）：清当前项高亮，过滤文字保留（ADR-0180）。
             self._set_library_active(None)
             return False
+        if event.type() == QtCore.QEvent.Type.ContextMenu:
+            # 右键菜单事件在 app 级先判内嵌组件（ADR-0185）：内嵌组件是独立的顶层
+            # 窗口（_NodeGroupBox），事件路由可能落在子控件 / 面板，也可能落到画布
+            # view 上（NodeViewer.contextMenuEvent 在 view 级无条件弹节点菜单）。
+            # 无论谁收到：光标下属于节点面板 → 转派给最深子控件并吞掉事件，不弹
+            # 节点/画布菜单（曲线画布：右键删点；文本框：自带编辑菜单）。
+            receiver = obj if isinstance(obj, QtWidgets.QWidget) else None
+            if self._studio_panel_owner(receiver) or self._studio_panel_owner(
+                QtWidgets.QApplication.widgetAt(event.globalPos())
+            ):
+                target = QtWidgets.QApplication.widgetAt(event.globalPos())
+                if target is None or not self._studio_panel_owner(target):
+                    target = receiver
+                local = target.mapFromGlobal(event.globalPos())
+                node = target
+                while True:
+                    inner = node.childAt(local)
+                    if inner is None or inner is node:
+                        break
+                    local = inner.mapFromParent(local)
+                    node = inner
+                forwarded = QtGui.QContextMenuEvent(
+                    QtGui.QContextMenuEvent.Reason(event.reason()),
+                    node.mapFromGlobal(event.globalPos()),
+                    event.globalPos(),
+                )
+                node.contextMenuEvent(forwarded)
+                event.accept()
+                return True
         if event.type() in (QtCore.QEvent.Type.MouseButtonPress, QtCore.QEvent.Type.FocusIn):
             # 点击节点内嵌组件（参数面板 / 接管画布 / 下拉菜单等）时把节点选中：
             # 内嵌组件是独立 QWidget、事件被它吃掉、画布场景收不到点击，节点选中态
@@ -1367,6 +1396,16 @@ class MainWindow(QtWidgets.QMainWindow):
     def _on_selected(self, node):
         self._selected_node = node if isinstance(node, StudioNode) else None
         self._refresh_help()
+
+    @staticmethod
+    def _studio_panel_owner(widget):
+        """widget 是否属于某个节点的内嵌面板（自身或祖先带 studio_node_id 属性）。"""
+        current = widget
+        while current is not None:
+            if current.property("studio_node_id"):
+                return True
+            current = current.parentWidget()
+        return False
 
     def _select_node_from_panel(self, node) -> None:
         """点击节点内嵌组件（参数控件 / 接管控件 / 下拉）时，把画布选中态切到该节点。

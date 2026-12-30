@@ -261,7 +261,7 @@ class CropOverlayParam(TakeoverParam):
 @dataclass(frozen=True)
 class CurveParam(TakeoverParam):
     """曲线接管声明（ADR-0181）：``curve`` 参数值 = 归一化控制点列表
-    ``[[x, y], ...]``（0..1，x 严格递增、首尾 x=0/1）；面板用曲线编辑画布
+    ``[[x, y], ...]``（0..1，x 严格递增，端点可自由移动）；面板用曲线编辑画布
     （``curve_editor.make_curve_editor``）接管，带默认值参与存档。
     """
 

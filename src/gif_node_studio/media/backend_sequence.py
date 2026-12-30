@@ -1478,14 +1478,16 @@ def curves_lut(points) -> np.ndarray:
     为贝塞尔端点、内控制点 x 固定在 1/3 与 2/3（x 随 t 线性），y 由相邻点弦斜率决定
     （内部点斜率 = 左右邻点弦斜率，端点用单侧弦斜率）；因此曲线**穿过所有控制点**
     且光滑，但像 GIMP / Photoshop 一样**不强制单调、允许过冲**（结果按 0–1 裁剪）。
-    先前用的 PCHIP（单调三次，强制极值处斜率为 0）会把曲线压平、手感不自然，已弃用。
 
-    ``points``：归一化控制点 ``[[x, y], ...]``（x 严格递增、首尾 x = 0 与 1、值域 0..1）。
+    端点可自由移动（与 Photoshop 对齐，ADR-0185）：x 不再要求首尾正好 0 与 1，
+    x < 首个控制点的样本取首个控制点的 y（暗中裁切），x > 最后控制点的样本取最后的 y。
+
+    ``points``：归一化控制点 ``[[x, y], ...]``（x ∈ [0,1] 严格递增；y ∈ [0,1]）。
     """
     xs = np.array([float(p[0]) for p in points], dtype=np.float64)
     ys = np.array([float(p[1]) for p in points], dtype=np.float64)
-    if len(xs) < 2 or xs[0] != 0.0 or xs[-1] != 1.0 or np.any(np.diff(xs) <= 0):
-        raise ValueError("曲线：控制点 x 必须严格递增且首尾为 0 与 1")
+    if len(xs) < 2 or np.any(np.diff(xs) <= 0) or xs[0] < 0.0 or xs[-1] > 1.0:
+        raise ValueError("曲线：控制点 x 必须在 0–1 之间且严格递增（至少 2 个点）")
     if np.any(ys < 0.0) or np.any(ys > 1.0):
         raise ValueError("曲线：控制点 y 必须在 0–1 之间")
     n = len(xs)
@@ -1505,16 +1507,20 @@ def curves_lut(points) -> np.ndarray:
     # 贝塞尔内控制点的 y（x 固定 1/3、2/3 → x 随 t 线性，可用像素位置直接当 t）
     y1 = y0 + slopes[seg] * dx / 3.0
     y2 = y3 - slopes[seg + 1] * dx / 3.0
-    t = (samples - x0) / dx
+    t = np.clip((samples - x0) / dx, 0.0, 1.0)
     om = 1.0 - t
     values = om**3 * y0 + 3.0 * om**2 * t * y1 + 3.0 * om * t**2 * y2 + t**3 * y3
+    # 端点外区间：取端点的 y（PS 行为：曲线外的亮度压到端点输出）
+    values = np.where(samples < xs[0], ys[0], values)
+    values = np.where(samples > xs[-1], ys[-1], values)
     return np.clip(np.round(values * 255.0), 0, 255).astype(np.uint8)
 
 
 def curves_sequence(workspace, progress, artifact: SequenceArtifact, *, points):
     """曲线（序列 → 序列）：按控制点 LUT 重映射每帧 RGB（ADR-0181）。
 
-    - ``points``：归一化控制点列表 ``[[x, y], ...]``（0..1，x 严格递增，首尾 x = 0/1）；
+    - ``points``：归一化控制点列表 ``[[x, y], ...]``（0..1，x 严格递增；端点可自由移动，
+      端点外区间取端点 y，见 curves_lut）；
       恒等曲线 = ``[[0, 0], [1, 1]]``；插值用 GIMP 式分段三次贝塞尔（Catmull-Rom 切线，
       允许过冲，结果按 0–1 裁剪）成 256 级 LUT；
     - RGB 三通道共用一条曲线（v1 不做分通道），Alpha 原样保留；帧数、尺寸不变。

@@ -1,7 +1,7 @@
 """曲线编辑画布（接管型参数控件，ADR-0181 / ADR-0182 / ADR-0183）。
 
-值模型：归一化控制点列表 ``[[x, y], ...]``（0..1，x 严格递增、首尾 x 固定 0 与 1）。
-交互：点击/双击空白加点并拖动；拖控制点调整；右键控制点（非端点）删除；端点只能上下移动。
+值模型：归一化控制点列表 ``[[x, y], ...]``（0..1，x 严格递增；端点可自由移动，ADR-0185）。
+交互：点击/双击空白加点并拖动；拖控制点调整；右键控制点（非端点）删除。
 背景：``data_source="first_frame"`` 喂入上游首帧（``set_image``）——按当前曲线实时套 LUT
 渲染成「处理后效果图」作底图（控件内 numpy 查表，独立于节点执行系统，拖动即刷新）。
 右上角「重置」：回到默认（恒等）曲线。
@@ -270,15 +270,17 @@ class CurveEditorWidget(QtWidgets.QWidget):
         x, y = self._to_normalized(event.position())
         index = self._drag_index
         last = len(self._points) - 1
+        margin = 1e-4
+        # 端点 x 可自由移动（与 Photoshop 对齐，ADR-0185）：只保持严格递增与 0..1 边界
         if index == 0:
-            x = 0.0
+            x = min(x, self._points[1][0] - margin) if last >= 1 else x
         elif index == last:
-            x = 1.0
+            x = max(x, self._points[last - 1][0] + margin)
         else:
             lower = self._points[index - 1][0]
             upper = self._points[index + 1][0]
-            margin = 1e-4
             x = min(upper - margin, max(lower + margin, x))
+        x = min(1.0, max(0.0, x))
         self._points[index] = [x, y]
         self.update()
         self.changed.emit()

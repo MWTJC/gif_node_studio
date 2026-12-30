@@ -209,12 +209,16 @@ def test_curves_identity_and_mid_tone_boost(tmp_path):
     # GIMP 式三次贝塞尔：穿过控制点且各段光滑（允许过冲，不强制单调）
     assert boosted[0, 128, 0] == 192 or abs(int(boosted[0, 128, 0]) - 191) <= 1
 
-    with pytest.raises(ValueError, match="控制点 x 必须严格递增"):
+    with pytest.raises(ValueError, match="必须在 0–1 之间且严格递增"):
         backend.curves_sequence(ramp, points=[[0, 0], [0.5, 0.5], [0.5, 0.6], [1, 1]])
-    with pytest.raises(ValueError, match="首尾为 0 与 1"):
-        backend.curves_sequence(ramp, points=[[0.2, 0.0], [1, 1]])
     with pytest.raises(ValueError, match="y 必须在 0–1 之间"):
         backend.curves_sequence(ramp, points=[[0, 0], [1, 1.5]])
+    # 端点可自由移动（ADR-0185）：x 收缩后区间外按端点 y 裁切
+    clipped = _read(backend.curves_sequence(ramp, points=[[0.25, 0.0], [0.75, 1.0]]).frames[0])
+    assert clipped[0, 10, 0] == 0    # x < 0.25 → 取首点 y=0
+    assert clipped[0, 250, 0] == 255  # x > 0.75 → 取末点 y=1
+    lifted = _read(backend.curves_sequence(ramp, points=[[0.25, 0.3], [1.0, 1.0]]).frames[0])
+    assert abs(int(lifted[0, 10, 0]) - 77) <= 1  # x < 0.25 → 首点 y=0.3（≈77）
 
 
 def test_new_nodes_registration_and_params(qt_app):
