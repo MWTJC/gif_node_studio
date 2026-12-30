@@ -51,9 +51,16 @@ from ..nodes.backdrop import (
 from ..nodes.definitions import FloatParam, IntParam, NodeCategory, PortType, matches_query
 from ..nodes.node_base import StudioNode
 from ..nodes.preview_clock import render_clock
-from ..nodes.registry import NODE_CLASSES, node_class_by_kind, node_definitions, node_help_by_kind
+from ..nodes.registry import (
+    NODE_CLASSES,
+    definition_by_kind,
+    node_class_by_kind,
+    node_definitions,
+    node_help_by_kind,
+)
 from ..runner.async_worker import AsyncExecutionWorker, TimedResult
 from .actions import ACTIONS, GRAPH_MENU, MENUBAR, NODE_MENU, PRESETS_SUBMENU, SEP, TOOLBAR
+from .auto_connect import pick_auto_connection
 from .error_report import guard_action, report_exception
 from .fps_meter import FpsMeter, note_viewport_paint
 from .connection_rules import connection_type_mismatch
@@ -890,12 +897,57 @@ class MainWindow(QtWidgets.QMainWindow):
             index = 0 if step >= 0 else len(buttons) - 1
         self._set_library_active(buttons[index])
 
-    def _submit_library_active(self) -> None:
-        """Enter：添加当前项节点（等价于点该库按钮）。无当前项（无命中）时无操作。"""
+    def _submit_library_active(self, auto_connect: bool = True) -> None:
+        """Enter：添加当前项节点（等价于点该库按钮）。无当前项（无命中）时无操作。
+
+        唯一选中节点存在时（ADR-0186）自动把它与新节点连线并把新节点放到其右侧、
+        视野跟随新节点；Shift+Enter（``auto_connect=False``）只添加不连线。
+        无焦点节点 / 多个焦点节点 / 端口类型无唯一匹配组合 → 不连线（照常添加）。
+        """
         button = self._hovered_button
         if button is None or button.isHidden():
             return
-        button.click()
+        source = self._single_selected_studio_node() if auto_connect else None
+        if source is None:
+            self.create_node(button.definition.kind)
+            return
+        self._create_node_connected(source, button.definition.kind)
+
+    def _single_selected_studio_node(self):
+        """画布上恰好选中 1 个节点且它是 StudioNode 时返回之，否则 None。"""
+        selected = self.graph.selected_nodes()
+        if len(selected) != 1 or not isinstance(selected[0], StudioNode):
+            return None
+        return selected[0]
+
+    def _create_node_connected(self, source, kind):
+        """创建新节点并尝试从 source 自动连线（ADR-0186）；成功时落位右侧并滚动可见。"""
+        plan = pick_auto_connection(source.definition, definition_by_kind(kind))
+        if plan is None:
+            return self.create_node(kind)
+        graph = self.graph
+        graph.begin_undo("添加节点并自动连接")
+        try:
+            node = self.create_node(kind)
+            out_name, in_name = plan
+            out_port = source.outputs().get(out_name)
+            in_port = node.inputs().get(in_name)
+            if out_port is None or in_port is None:
+                return node
+            if in_port.model.connected_ports and not in_port.multi_connection():
+                return node
+            out_port.connect_to(in_port)
+            # 新节点放到焦点节点右侧（垂直居中），并让视野跟到新节点（接龙闭环）
+            node_bounds = node.view.boundingRect()
+            source_bounds = source.view.boundingRect()
+            x = source.x_pos() + source_bounds.width() + 60.0
+            y = source.y_pos() + (source_bounds.height() - node_bounds.height()) / 2.0
+            node.set_property("pos", [x, y], push_undo=False)
+            self.graph.viewer().ensureVisible(node.view, 40, 40)
+            self.statusBar().showMessage(f"已连接：{source.name()} → {node.name()}")
+            return node
+        finally:
+            graph.end_undo()
 
     def _focus_library_search(self, *_args) -> None:
         """Tab 入口（node.search，ADR-0180）：聚焦节点库检索框并全选当前文字。"""

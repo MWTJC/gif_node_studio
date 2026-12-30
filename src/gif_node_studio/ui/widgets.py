@@ -192,7 +192,7 @@ class LibraryFilterEdit(QtWidgets.QLineEdit):
     - Esc：有文字 → 清空（ADR-0172 既有行为）；无文字 → 发 ``escape_requested``
       （主窗口把焦点还给画布）；
     - ↑ / ↓：发 ``navigate_requested``（±1），由主窗口在可见按钮间移动当前项；
-    - Enter / Return：发 ``submit_requested``（添加当前项节点）；
+    - Enter / Return：发 ``submit_requested(bool)``（添加当前项节点；Shift+Enter 发 False = 只添加不自动连线，ADR-0186）；
     - Tab：本地吃掉（不重聚焦、不换焦点）。
 
     Tab 键的拦截按 Qt 官方机制走 ``ShortcutOverride``（QEvent::ShortcutOverride：
@@ -202,7 +202,7 @@ class LibraryFilterEdit(QtWidgets.QLineEdit):
     """
 
     navigate_requested = QtCore.Signal(int)
-    submit_requested = QtCore.Signal()
+    submit_requested = QtCore.Signal(bool)
     escape_requested = QtCore.Signal()
 
     def event(self, event):
@@ -225,7 +225,8 @@ class LibraryFilterEdit(QtWidgets.QLineEdit):
             event.accept()
             return
         if key in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter):
-            self.submit_requested.emit()
+            auto_connect = not bool(event.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier)
+            self.submit_requested.emit(auto_connect)
             event.accept()
             return
         if key == QtCore.Qt.Key.Key_Tab:

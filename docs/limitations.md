@@ -99,3 +99,5 @@
     并补一条用例。
 
 19. **参数撤销不刷新面板控件**：NodeGraphQt 的 `PropertyChangedCmd` 撤销/重做只写模型属性（`model.set_property`），不回调 `EmbeddedPanelWidget.set_value` —— 撤销滑条 / 裁剪拖拽后，滑条位置与裁剪红框仍停留在撤销前状态（`node.params` 亦不回滚，仅在下次参数变化 / 克隆 / 读预设时重新同步）。库行为，当前接受（原 `docs/nodegraphqt-fixes.md`「已知边界」移入本条；同节的「重命名不重排布局」见第 2 条）。
+
+20. **曲线画布右键删点仍会弹出节点右键菜单（2026-12-30，未解决）**：三次拦截升级（ADR-0183 面板转派 / ADR-0184 view 层 / ADR-0185 app 级 eventFilter）后现象依旧；探索过程、已知事实与下一步排查方向见[研究存档 research/curve-right-click-bug.md](research/curve-right-click-bug.md)。删点本身正常。
