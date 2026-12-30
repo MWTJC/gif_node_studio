@@ -821,7 +821,8 @@ class PathExportNode(StudioNode):
           多尺寸静态帧清单（ICO 合成 / ICO 输入）→ 目标 .ico 时 backend.write_ico 打包
     参数：output_path（OutputPathParam 路径行，默认空；扩展名决定形态：
           .gif / .webp / .apng / .ico 为单文件，其余按目录）
-    组件：帧滑条（PanelSpec.scrub_frames；目录模式返回帧文件元组供逐帧查看）
+    组件：无预览（PanelSpec.no_preview；预览由上游合成节点承担、CLI 无预览需求，
+          ADR-0192 / ADR-0144 豁免登记）
 
     输入端口「格式化清单」与「序列图片」二选一（同分析节点的双输入先例）；
     两个都接或都没接报清晰中文错误。输出目录不存在时自动新建；目录模式先
@@ -844,7 +845,7 @@ class PathExportNode(StudioNode):
                     PortDefinition("序列图片", PortType.SEQUENCE),
                 ),
                 params=(OutputPathParam("output_path", "输出路径", default=""),),
-                panel=PanelSpec(scrub_frames=True),
+                panel=PanelSpec(no_preview=True),
             ),
             help=(
                 "输入图片序列或格式化清单（二选一）\n"

@@ -2225,7 +2225,7 @@ class MainWindow(QtWidgets.QMainWindow):
             for current in order:
                 if current.dirty:
                     current.set_status("error", message[:0])  # 改为不显示具体报错信息
-                break
+                    break  # 只标记第一个未完成节点（= 出错节点），其后排队节点保持 dirty
         self.active_request = None; self.active_revisions = {}
         self.stop_action.setEnabled(False)
         self._hide_progress()
@@ -2309,10 +2309,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 if Path(candidate).exists():
                     return Path(candidate)
             return None
-        # 单文件输出节点的结果（Path）：gif/webp/apng 可播放、ico 预览走图片加载
-        # （「输出到路径」节点，ADR-0189）。
-        if isinstance(output, Path) and output.suffix.lower() in {".gif", ".webp", ".apng", ".ico"} and output.exists():
-            return output
+        if isinstance(output, Path) and output.suffix.lower() == ".gif" and output.exists(): return output
         return None
 
 

@@ -71,6 +71,9 @@ def test_definition_ports_params_and_registration(qt_app):
     assert definition.default_params()["output_path"] == ""
     assert node_class in NODE_CLASSES
     assert node_class.METADATA_SPEC.labels == ("输出文件数", "输出总大小")
+    # 无预览：CLI 不看预览，GUI 预览由上游合成节点完成（ADR-0192）
+    assert definition.panel.no_preview is True
+    assert definition.panel.scrub_frames is False
 
 
 def test_sequence_writes_directory_and_creates_it(tmp_path):
@@ -158,6 +161,35 @@ def test_non_finished_manifest_rejected(tmp_path):
     manifest = MediaManifest(MediaKind.STATIC_SEQUENCE, (str(frame),))
     with pytest.raises(ValueError, match="不支持单文件输出"):
         _exec(backend, [manifest], str(tmp_path / "result.png"))
+
+
+@pytest.mark.decision("192")
+def test_run_failed_marks_failing_node_error_status(make_window, monkeypatch):
+    """链式中途节点失败：出错节点角标应为 error（而非停在 running）。
+
+    回归点：`MainWindow._run_failed` 的 `break` 曾缩进在 `if` 外——首个已完成的
+    干净祖先节点让循环提前退出，真正出错的尾节点停在 running 角标（工作状态）。
+    """
+    from PySide6 import QtWidgets
+
+    window = make_window()
+    window.graph.clear_session()
+    blank = window.graph.create_node("anime_gif.BlankSequenceNode", name="空白序列")
+    export = window.graph.create_node("anime_gif.PathExportNode", name="输出到路径")
+    order = [blank, export]
+    blank.dirty = False
+    blank.set_status("clean")
+    export.dirty = True
+    export.set_status("running")
+    monkeypatch.setattr(QtWidgets.QMessageBox, "critical", lambda *args, **kwargs: None)
+    window.active_request = (export.id, order, export)
+    window.active_revisions = {node.id: node.revision for node in order}
+
+    window._run_failed(export.id, "输出到路径：请填写输出路径")
+
+    assert export.view._status_state[0] == "error"
+    assert blank.view._status_state[0] == "clean"
+    assert window.active_request is None
 
 
 def test_input_selection_and_path_errors(tmp_path):

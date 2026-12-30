@@ -42,6 +42,8 @@ FRAME_VIEW_EXEMPT = {
     "artifact_metrics",
     # ② 清单级/多尺寸产物：无逐帧查看对象（ADR-0144 登记表 ico_compose 行）
     "ico_compose",
+    # ③ 无预览终端：预览由上游合成节点承担、CLI 无预览需求（ADR-0192）
+    "path_export",
 }
 
 pytestmark = pytest.mark.decision("144")

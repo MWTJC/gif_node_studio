@@ -449,6 +449,10 @@ class ParameterPanel(QtWidgets.QWidget):
         # A QMovie keeps its source file open on Windows.  Always detach the
         # previous preview before replacing it, otherwise old cache files stay
         # locked even though a different preview is visible.
+        if self._no_preview:
+            # 无预览节点（纯数值节点 / 「输出到路径」，ADR-0168 / ADR-0192）：
+            # 不加载、不持有任何预览资源（预览框本身已隐藏不占行）。
+            return
         if path is None and any(
             takeover.data_source == "sequence_frames" for takeover in self._takeovers
         ):
