@@ -366,6 +366,18 @@ class PaletteFileParam(FileParam):
 @dataclass(frozen=True)
 
 
+class OutputPathParam(FileParam):
+    """「输出到路径」节点的输出目标路径（ADR-0189）：扩展名决定形态——
+    ``.gif`` / ``.webp`` / ``.apng`` / ``.ico`` 为单文件成品输出，其余路径
+    按目录处理（序列写 PNG 帧，目录不存在时自动新建）。"""
+
+    dialog: ClassVar[str] = "save"
+    filter: ClassVar[str] = "单文件成品 (*.gif *.webp *.apng *.ico);;所有文件 (*)"
+
+
+@dataclass(frozen=True)
+
+
 class NodeDefinition:
     kind: str
     title: str

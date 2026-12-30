@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import random
 import shutil
@@ -48,7 +47,7 @@ from ..nodes.backdrop import (
     TITLE_BAR_HEIGHT_MIN,
     backdrop_definition,
 )
-from ..nodes.definitions import FloatParam, IntParam, NodeCategory, PortType, matches_query
+from ..nodes.definitions import NodeCategory, PortType, matches_query
 from ..nodes.node_base import StudioNode
 from ..nodes.preview_clock import render_clock
 from ..nodes.registry import (
@@ -59,11 +58,17 @@ from ..nodes.registry import (
     node_help_by_kind,
 )
 from ..runner.async_worker import AsyncExecutionWorker, TimedResult
+from ..runner.plan import (
+    build_execution_plan,
+    coerce_port_number,
+    connection_type_mismatch_ports,
+    ensure_acyclic,
+    resolve_step_inputs,
+)
 from .actions import ACTIONS, GRAPH_MENU, MENUBAR, NODE_MENU, PRESETS_SUBMENU, SEP, TOOLBAR
 from .auto_connect import pick_auto_connection
 from .error_report import guard_action, report_exception
 from .fps_meter import FpsMeter, note_viewport_paint
-from .connection_rules import connection_type_mismatch
 from .session import SessionLoadReport, sanitize_session_data, save_session_clean
 from .session_import import replay_session_import, select_nodes_view_only
 from .studio_viewer import StudioViewer
@@ -130,73 +135,11 @@ def _set_action_shortcut(action, shortcut) -> None:
 
 
 
-def _connection_type_mismatch(input_port, output_port):
-    """返回端口类型不符的描述；类型匹配时返回 None。
-
-    规则单一事实源在 ``connection_rules.connection_type_mismatch``（与拖拽拦截、
-    存档清洗共用，ADR-0161）。
-    """
-    in_node = input_port.node()
-    out_node = output_port.node()
-    return connection_type_mismatch(
-        getattr(out_node, "definition", None),
-        out_node.name(),
-        output_port.name(),
-        getattr(in_node, "definition", None),
-        in_node.name(),
-        input_port.name(),
-    )
-
-
-def _coerce_port_number(
-    value, *, is_int: bool, minimum: float | None, maximum: float | None, label: str
-) -> float | int:
-    """把数值端口传来的值转为目标参数值（ADR-0170）：
-
-    - 非数值 / NaN / inf → 清晰中文 ValueError（不静默写坏参数）；
-    - 整数参数四舍五入取整；
-    - 超出参数声明 min/max → 钳制到范围内（「异常值回归正常」，同 trim 先例 ADR-0156）。
-    """
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"数值端口提供的「{label}」不是有效数值：{value!r}")
-    number = float(value)
-    if not math.isfinite(number):
-        raise ValueError(f"数值端口提供的「{label}」不是有限数值：{value!r}")
-    result: float | int = int(round(number)) if is_int else number
-    if minimum is not None and result < minimum:
-        logger.warning("数值端口「{}」输入 {} 小于下限 {}，已钳制", label, result, minimum)
-        result = int(minimum) if is_int else float(minimum)
-    if maximum is not None and result > maximum:
-        logger.warning("数值端口「{}」输入 {} 超过上限 {}，已钳制", label, result, maximum)
-        result = int(maximum) if is_int else float(maximum)
-    return result
-
-
-def _ensure_acyclic(node_ids, edges, titles) -> None:
-    """运行前 DAG 校验：环形连接（反馈回路）抛清晰中文错误（ADR-0170）。
-
-    NodeGraphQt 0.6.44 只在交互拖拽时拒绝成环：程序化 ``connect_to`` 的 acyclic
-    条件写反、存档反序列化（PortConnectedCmd.redo）不查环。数值端口让「产物数值
-    回灌参数」的反馈环更有现实意义，故在构计划时兜底检测。
-    """
-    indegree = {node_id: 0 for node_id in node_ids}
-    adjacency: dict[str, list[str]] = {node_id: [] for node_id in node_ids}
-    for source, target in edges:
-        if source in indegree and target in indegree:
-            adjacency[source].append(target)
-            indegree[target] += 1
-    queue = [node_id for node_id, degree in indegree.items() if degree == 0]
-    visited = 0
-    while queue:
-        current = queue.pop()
-        visited += 1
-        for target in adjacency[current]:
-            indegree[target] -= 1
-            if indegree[target] == 0:
-                queue.append(target)
-    if visited != len(node_ids):
-        stuck = [titles.get(node_id, str(node_id)) for node_id, degree in indegree.items() if degree > 0]
-        raise ValueError(f"检测到环形连接（反馈回路）：{'、'.join(stuck)}；请断开环路后再运行")
+# 执行计划 / 端口口径的共用实现已抽到 ``runner/plan.py``（ADR-0190，CLI 复用
+# 同一份规则）；保留模块级别名（既有测试与调用按旧名引用）。
+_connection_type_mismatch = connection_type_mismatch_ports
+_coerce_port_number = coerce_port_number
+_ensure_acyclic = ensure_acyclic
 
 
 
@@ -725,13 +668,14 @@ class MainWindow(QtWidgets.QMainWindow):
         #   空白分隔的多词 = 全部命中；过滤期间命中的分类强制展开、无命中的整组隐藏，
         #   清空后按折叠记忆还原；
         # - 分类可折叠（Qt 原生 QGroupBox 不支持折叠 → widgets.LibraryCategorySection），
-        #   折叠记忆存 settings（library/collapsed_categories），跨会话保留；
+        #   不持久化展开状态、启动默认全部折叠；会话内展开状态只记在内存
+        #   （ADR-0191，替代 ADR-0172 的跨会话折叠记忆）；
         # - node_category_groups[category] 仍是每分类的按钮容器（section.content）：
         #   其 layout 只含 LibraryButton，「每分类一按钮组」的既有契约不变。
         self.node_library_dock = QtWidgets.QDockWidget("节点库", self)
         self.node_library_dock.setFeatures(QtWidgets.QDockWidget.DockWidgetFeature.NoDockWidgetFeatures)
         self.node_library_dock.setFixedWidth(280)
-        self._collapsed_categories: set[str] = set(self.settings.library_collapsed_categories())
+        self._collapsed_categories: set[str] = {category.value for category in NodeCategory}
         self.node_category_sections: dict[NodeCategory, LibraryCategorySection] = {}
         self.node_category_groups = {}
         self.node_category_buttons: dict[NodeCategory, list[LibraryButton]] = {}
@@ -823,8 +767,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def _apply_library_filter(self, text: str) -> None:
         """按关键字过滤节点库按钮：空白分隔的多词 = 全部命中（标题，忽略大小写）。
 
-        过滤期间：命中的分类强制展开、无命中的分类整组隐藏；折叠记忆不被改写，
-        清空关键字后各组按记忆状态还原。全部折叠/展开按钮在过滤期间禁用。
+        过滤期间：命中的分类强制展开、无命中的分类整组隐藏；会话内折叠状态不被
+        过滤改写，清空关键字后各组按会话内状态还原（默认全折叠，ADR-0191）。
+        全部折叠/展开按钮在过滤期间禁用。
         """
         tokens = [token for token in text.lower().split() if token]
         filtering = bool(tokens)
@@ -964,12 +909,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.graph.viewer().setFocus()
 
     def _on_library_category_toggled(self, category, expanded: bool) -> None:
-        """用户点击组头：更新折叠记忆并持久化。"""
+        """用户点击组头：更新会话内折叠状态（不持久化，ADR-0191）。"""
         if expanded:
             self._collapsed_categories.discard(category.value)
         else:
             self._collapsed_categories.add(category.value)
-        self.settings.set_library_collapsed_categories(self._collapsed_categories)
         self._sync_library_collapse_all_button()
 
     def _all_library_categories_collapsed(self) -> bool:
@@ -984,7 +928,6 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._collapsed_categories.add(category.value)
             else:
                 self._collapsed_categories.discard(category.value)
-        self.settings.set_library_collapsed_categories(self._collapsed_categories)
         self._sync_library_collapse_all_button()
 
     def _sync_library_collapse_all_button(self) -> None:
@@ -2124,82 +2067,15 @@ class MainWindow(QtWidgets.QMainWindow):
 
 
     def _execution_plan(self, order):
-        planned_ids = {node.id for node in order}
-        plan = []
-        edges = []
-        for current in order:
-            params = dict(current.params)
-            input_defs = {port.name: port for port in current.definition.inputs}
-            params_by_name = {parameter.name: parameter for parameter in current.definition.params}
-            upstream = []
-            for input_port in current.input_ports():
-                # 端口驱动参数声明（PortDefinition.param，ADR-0170）：把目标参数名
-                # 与类型/范围随上游条目下发给工作线程（工作线程不得反查定义/实例化
-                # 节点——那会在线程外创建 Qt 对象）。
-                port_def = input_defs.get(input_port.name())
-                override = None
-                if port_def is not None and port_def.param:
-                    parameter = params_by_name.get(port_def.param)
-                    if isinstance(parameter, (IntParam, FloatParam)):
-                        override = (
-                            port_def.param,
-                            isinstance(parameter, IntParam),
-                            parameter.minimum,
-                            parameter.maximum,
-                        )
-                connected = list(input_port.connected_ports())
-                if not connected:
-                    # 未连接的输入端口生成占位条目：多输入节点（如 RGBA 通道合并
-                    # 的透明度通道可空）必须能区分「未连接」与「连接了空值」——
-                    # 占位条目在 _execute_step 里解析为 None 输入。
-                    upstream.append(("none", None, "", override))
-                    continue
-                for output_port in connected:
-                    mismatch = _connection_type_mismatch(input_port, output_port)
-                    if mismatch is not None:
-                        raise ValueError(mismatch)
-                    node = output_port.node()
-                    # 记录上游输出端口名：多输出节点（如 RGBA 通道分离）按端口名
-                    # 取出对应值；单输出节点输出端口名无影响（值即整个产物）。
-                    source = ("planned", node.id) if node.id in planned_ids else ("value", node.output_data)
-                    upstream.append((*source, output_port.name(), override))
-                    if node.id in planned_ids:
-                        edges.append((node.id, current.id))
-            plan.append((current.id, type(current), params, upstream))
-        # 环形连接兜底（ADR-0170）：NodeGraphQt 只在交互拖拽拒绝成环，程序化
-        # 建线/存档反序列化可绕过；环会让拓扑序错位（produced 缺键/读旧缓存）。
-        _ensure_acyclic(
-            [node.id for node in order],
-            edges,
-            {node.id: node.NODE_NAME for node in order},
-        )
-        return plan
+        """执行计划构造委托给 ``runner.plan.build_execution_plan``（ADR-0190）。"""
+        return build_execution_plan(order)
 
     # --- 端口类型校验 ---
 
     def _execute_step(self, step, produced, progress):
         node_id, node_class, params, upstream = step
-        inputs = []
-        for entry in upstream:
-            source_kind, value, port_name, override = entry
-            if source_kind == "none":
-                # 未连接的输入端口占位：解析为 None（多输入节点据此判断可空输入）。
-                resolved = None
-            else:
-                result = produced[value] if source_kind == "planned" else value
-                if isinstance(result, MultiOutput) and port_name:
-                    # 多输出节点（RGBA 通道分离）：按上游输出端口名取出对应通道。
-                    resolved = result.ports.get(port_name)
-                else:
-                    resolved = result
-            inputs.append(resolved)
-            # 端口驱动参数（ADR-0170）：连线有值 → 覆盖参数副本（未连接/None
-            # 回落面板参数值；模型属性不动，断开连线即恢复）。
-            if override is not None and resolved is not None:
-                param_name, is_int, minimum, maximum = override
-                params[param_name] = _coerce_port_number(
-                    resolved, is_int=is_int, minimum=minimum, maximum=maximum, label=param_name
-                )
+        # 上游输入解析与端口驱动参数覆盖（ADR-0170）共用 runner.plan 实现（ADR-0190）。
+        inputs, params = resolve_step_inputs(step, produced)
         backend = self.backend.for_node(node_id, progress_callback=progress)
         # 节点由脏状态重新运行：捕获上一次运行留下的缓存，成功后删除
         # （新产物的 job 目录均为随机名，不会与旧缓存冲突）。
@@ -2433,7 +2309,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 if Path(candidate).exists():
                     return Path(candidate)
             return None
-        if isinstance(output, Path) and output.suffix.lower() == ".gif" and output.exists(): return output
+        # 单文件输出节点的结果（Path）：gif/webp/apng 可播放、ico 预览走图片加载
+        # （「输出到路径」节点，ADR-0189）。
+        if isinstance(output, Path) and output.suffix.lower() in {".gif", ".webp", ".apng", ".ico"} and output.exists():
+            return output
         return None
 
 
@@ -3059,6 +2938,11 @@ class MainWindow(QtWidgets.QMainWindow):
                 lines.append(f"已忽略{message}")
             if len(report.illegal_connections) > 8:
                 lines.append(f"…另有 {len(report.illegal_connections) - 8} 条非法连线被忽略")
+        if report.remapped_connections:
+            for message in report.remapped_connections[:8]:
+                lines.append(message)
+            if len(report.remapped_connections) > 8:
+                lines.append(f"…另有 {len(report.remapped_connections) - 8} 条旧连线被调整")
         self.statusBar().showMessage("方案已读取，部分旧参数不兼容（详见提示）")
         QtWidgets.QMessageBox.warning(self, "旧存档兼容", "\n".join(lines))
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 from ..core.domain import MediaKind
 from ..core.domain import MediaManifest
 from ..core.domain import SequenceArtifact
+from ..core.domain import manifest_format
 from .image_utils import PNG_CACHE_COMPRESS_LEVEL
 from .image_utils import _wand_rgba_bytes
 from .imagemagick import require_wand
@@ -76,7 +77,7 @@ def analysis_gif_frames(workspace, imagemagick, progress, manifest: MediaManifes
     if manifest is None or not manifest.sources:
         raise ValueError("gif优化分析：节点无输入")
     source = Path(manifest.sources[0])
-    if not source.is_file() or source.suffix.lower() != ".gif":
+    if not source.is_file() or manifest_format(manifest) != "gif":
         raise ValueError(f"gif优化分析：输入清单必须指向 GIF 文件（{source}）")
     info = gif_playback_info(str(source))
     if info is None:
@@ -304,6 +305,8 @@ def analysis_palette(progress, manifest: MediaManifest | None=None, sequence: Se
                 collect(image)
             _progress(progress, (index + 1) / total, "统计调色板")
     elif manifest is not None and manifest.kind is MediaKind.ANIMATED_IMAGE:
+        if manifest_format(manifest) != "gif":
+            raise ValueError("调色板统计：动画图片清单仅支持 GIF（其它动画格式请先接「格式化」解码为图片序列）")
         # GIF：读颜色表条目（与 probe_gif 的「颜色板颜色数」同源的结构解析，
         # 条目数天然一致；ADR-0123 起并集不设上限——GIF 每帧 ≤256 色但帧间
         # 并集可超 256，gifski 式每帧独立色表正是如此；色块图按固定 16×16
@@ -336,7 +339,7 @@ def analysis_palette_frames(workspace, manifest: MediaManifest | None=None):
     if manifest is None or not manifest.sources:
         raise ValueError("gif调色板查看：节点无输入")
     source = manifest.sources[0]
-    if manifest.kind is not MediaKind.ANIMATED_IMAGE or Path(source).suffix.lower() != ".gif":
+    if manifest.kind is not MediaKind.ANIMATED_IMAGE or manifest_format(manifest) != "gif":
         raise ValueError("gif调色板查看：逐帧色表仅支持 GIF 输入")
     palettes, transparent_flags = gif_frame_palettes(source)
     output = _job_dir(workspace, "palette_frames")
@@ -517,6 +520,8 @@ def artifact_metrics(workspace, imagemagick, progress, manifest: MediaManifest |
     elif manifest is not None and manifest.sources:
         source = Path(manifest.sources[0])
         if manifest.kind is MediaKind.ANIMATED_IMAGE:
+            if manifest_format(manifest) != "gif":
+                raise ValueError("伪影诊断：动画图片清单仅支持 GIF（其它动画格式请先接「格式化」解码为图片序列）")
             require_wand(imagemagick, "伪影诊断")
             from wand.image import Image as WandImage
 

@@ -70,6 +70,8 @@ class SessionLoadReport:
     # (节点标题, 参数名, 旧值) —— choice 取值已不在当前选项内，回退到默认值
     illegal_connections: list[str] = field(default_factory=list)
     # 端口类型不符被剔除的存档连线（原因文案，ADR-0161）
+    remapped_connections: list[str] = field(default_factory=list)
+    # 已删除输出端口（ADR-0187）的旧连线改接 / 剔除说明
 
     def has_adjustments(self) -> bool:
         return bool(
@@ -77,6 +79,7 @@ class SessionLoadReport:
             or self.unknown_types
             or self.reset_choices
             or self.illegal_connections
+            or self.remapped_connections
         )
 
 
@@ -96,6 +99,21 @@ _PORT_RENAME_MAP: dict[str, dict[str, str]] = {
     "anime_gif.LengthAlignNode": {"序列A": "长度源"},
     "anime_gif.SequenceAddNode": {"序列B": "追加物"},
     "anime_gif.SequenceOverlayNode": {"序列B": "叠加物"},
+}
+
+# 已删除的输出端口迁移（ADR-0187）：导出终端的「序列图片」SEQUENCE 输出端口移除。
+# - 透传型导出节点（输出 = 其「序列图片」输入的原样透传）→ 旧连线改接到喂给该
+#   输入的上游输出端点，数据语义完全等价（可链式递归解析）；
+# - ICO 合成：序列是真产物（多尺寸非序列），无等价上游 → 连线剔除并记录。
+_PASSTHROUGH_OUTPUT_PORT_REMOVALS: dict[str, str] = {
+    "anime_gif.GifExportNode": "序列图片",
+    "anime_gif.GifExportFfmpegNode": "序列图片",
+    "anime_gif.GifExportGifskiNode": "序列图片",
+    "anime_gif.WebpExportNode": "序列图片",
+    "anime_gif.ApngExportNode": "序列图片",
+}
+_DROPPED_OUTPUT_PORT_REMOVALS: dict[str, str] = {
+    "anime_gif.IconComposeNode": "序列图片",
 }
 
 # 节点类型迁移映射（type_ → (新 type_, custom 参数改名表)）：删除的节点类型在
@@ -233,10 +251,99 @@ def sanitize_session_data(data: dict, factory) -> SessionLoadReport:
                 _coerce_choices(nested, definition, title, reported)
     # 端口改名兼容：在 graph.load_session 之前改写连线端点（见 _PORT_RENAME_MAP）。
     _remap_connection_ports(data)
+    # 已删除输出端口的旧连线迁移（ADR-0187）：透传节点改接上游、其余剔除并记录。
+    _migrate_removed_output_ports(data, report)
     # 非法连线（端口类型不符）剔除：拖拽侧已在建线前拦截，这里兜底旧存档/手改存档
     # （ADR-0161）。
     _drop_illegal_connections(data, definitions_by_id, titles_by_id, report)
     return report
+
+
+
+
+def _migrate_removed_output_ports(data: dict, report: SessionLoadReport) -> None:
+    """旧存档里已删除输出端口（导出节点的「序列图片」，ADR-0187）的连线迁移。
+
+    在 ``sanitize_session_data`` 的清洗流程中、``_drop_illegal_connections`` 之前执行：
+    透传型导出节点的旧连线改接到其输入端的上游端点（语义等价，链路可递归），
+    ICO 合成的旧连线无等价上游 → 剔除；两种调整都写入 ``report.remapped_connections``。
+    """
+    nodes = data.get("nodes")
+    connections = data.get("connections")
+    if not isinstance(nodes, dict) or not isinstance(connections, list):
+        return
+
+    def node_type(node_id: str) -> str:
+        node_data = nodes.get(node_id)
+        if not isinstance(node_data, dict):
+            return ""
+        return str(node_data.get("type_") or "")
+
+    def node_title(node_id: str) -> str:
+        node_data = nodes.get(node_id)
+        if isinstance(node_data, dict):
+            return str(node_data.get("name") or node_data.get("type_") or node_id)
+        return str(node_id)
+
+    def feeding_endpoint(node_id: str, port_name: str, seen: frozenset[str]) -> tuple[str, str] | None:
+        """喂给 (node_id, port_name) 输入的上游输出端点（透传链路递归解析）。"""
+        if node_id in seen:
+            return None
+        for connection in connections:
+            if not isinstance(connection, dict):
+                continue
+            end = connection.get("in")
+            if not (isinstance(end, (list, tuple)) and len(end) == 2 and end[0] == node_id and end[1] == port_name):
+                continue
+            out = connection.get("out")
+            if not (isinstance(out, (list, tuple)) and len(out) == 2):
+                continue
+            up_id, up_port = out[0], out[1]
+            if not isinstance(up_id, str):
+                continue
+            up_type = node_type(up_id)
+            if (
+                _PASSTHROUGH_OUTPUT_PORT_REMOVALS.get(up_type) == up_port
+                or _DROPPED_OUTPUT_PORT_REMOVALS.get(up_type) == up_port
+            ):
+                resolved = feeding_endpoint(up_id, up_port, seen | {node_id})
+                if resolved is not None:
+                    return resolved
+                continue
+            return up_id, str(up_port)
+        return None
+
+    kept: list = []
+    for connection in connections:
+        if not isinstance(connection, dict):
+            kept.append(connection)
+            continue
+        out = connection.get("out")
+        if not (isinstance(out, (list, tuple)) and len(out) == 2):
+            kept.append(connection)
+            continue
+        out_id, out_port = out[0], out[1]
+        out_type = node_type(out_id) if isinstance(out_id, str) else ""
+        if out_type in _DROPPED_OUTPUT_PORT_REMOVALS and out_port == _DROPPED_OUTPUT_PORT_REMOVALS[out_type]:
+            report.remapped_connections.append(
+                f"已忽略「{node_title(out_id)}」旧输出端口「{out_port}」的连线（端口已移除，无等价上游）"
+            )
+            continue
+        if out_type in _PASSTHROUGH_OUTPUT_PORT_REMOVALS and out_port == _PASSTHROUGH_OUTPUT_PORT_REMOVALS[out_type]:
+            resolved = feeding_endpoint(out_id, out_port, frozenset())
+            if resolved is None:
+                report.remapped_connections.append(
+                    f"已忽略「{node_title(out_id)}」旧输出端口「{out_port}」的连线（无上游输入可改接）"
+                )
+                continue
+            connection["out"] = [resolved[0], resolved[1]]
+            report.remapped_connections.append(
+                f"「{node_title(out_id)}」旧输出端口「{out_port}」的连线已改接到上游「{node_title(resolved[0])}.{resolved[1]}」"
+            )
+            kept.append(connection)
+            continue
+        kept.append(connection)
+    data["connections"] = kept
 
 
 def _drop_illegal_connections(

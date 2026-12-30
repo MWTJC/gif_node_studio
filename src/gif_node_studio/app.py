@@ -45,6 +45,11 @@ def _load_heavy_and_probe():
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
+    # 命令行模式（--cli，ADR-0190）：在 Qt / 主窗口初始化前分流，由 cli.cli_main
+    # 自行初始化离屏 QApplication 与 CLI 日志（失败方案写 logs/cli.log 后继续）。
+    if "--cli" in argv:
+        from .cli import cli_main
+        return cli_main(argv)
     # 自检模式（--test）：与生产启动走完全相同的初始化路径（日志、卡死诊断、
     # QApplication、主题、MainWindow 全构造——节点注册表、全部 UI 构建、设置
     # 恢复、ImageMagick/gifsicle 运行时探测），初始化完毕后打印 SMOKE_OK 并

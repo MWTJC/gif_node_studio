@@ -40,6 +40,8 @@ FRAME_VIEW_EXEMPT = {
     # ② 接管控件占预览区 + 参数逐帧同构 / 度量视图
     "sequence_crop",
     "artifact_metrics",
+    # ② 清单级/多尺寸产物：无逐帧查看对象（ADR-0144 登记表 ico_compose 行）
+    "ico_compose",
 }
 
 pytestmark = pytest.mark.decision("144")

@@ -1,11 +1,12 @@
-"""节点库关键字过滤与分类折叠（ADR-0172）。
+"""节点库关键字过滤与分类折叠（ADR-0172、ADR-0191）。
 
 覆盖：
-- 关键字过滤：标题子串、空白分词 AND、忽略大小写；无匹配 → 空态提示；清空 → 全部恢复；
-- 过滤期间命中的分类强制展开、无命中整组隐藏；折叠记忆（settings）不被过滤改写；
-- 用户点组头切换折叠 → 写 settings（library/collapsed_categories），新窗口按记忆恢复；
+- 关键字过滤：标题子串、空白分词 AND、忽略大小写；无匹配 → 空态提示；
+- 默认全部折叠（ADR-0191，不持久化展开状态）；会话内展开/收起只记内存；
+- 过滤期间命中的分类强制展开、无命中整组隐藏；清空后按会话内状态还原；
 - 「全部折叠 / 全部展开」按钮：一键切换、文案随状态切换、过滤期间禁用；
-- 过滤隐藏当前 hover 按钮时，帮助面板的 hover 跟踪清零（不残留不可见按钮的说明）；
+- 新窗口始终默认全折叠，且不写 settings（library/collapsed_categories 已移除）；
+- 过滤隐藏当前 hover 按钮时，帮助面板的 hover 跟踪清零；
 - 过滤框 Esc 清空。
 
 QApplication 必须先于任何节点定义实例化（offscreen）。
@@ -13,21 +14,22 @@ QApplication 必须先于任何节点定义实例化（offscreen）。
 from __future__ import annotations
 
 import os
-import tempfile
-from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 
-from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtGui
 
-pytestmark = pytest.mark.decision("172")
+pytestmark = pytest.mark.decision("172", "191")
+
+# 67 个节点按钮 + 背景框按钮 = 68。
+BUTTON_TOTAL = 68
 
 
 @pytest.fixture()
 def window(make_window, tmp_path):
-    """函数级窗口（ADR-0177 共享工厂）：本模块要建第二个窗口验证折叠记忆。"""
+    """函数级窗口（ADR-0177 共享工厂）：本模块要建第二个窗口验证不持久化。"""
     from gif_node_studio.ui.settings_manager import SettingsManager
 
     return make_window(SettingsManager(str(tmp_path / "settings.ini")))
@@ -48,16 +50,17 @@ def _section(window, name: str):
     raise AssertionError(f"节点库缺少分类：{name}")
 
 
-def test_initial_state_shows_every_button_expanded(window):
+def test_initial_state_all_collapsed(window):
+    """启动默认全部折叠，按钮文案为「全部展开」（ADR-0191）。"""
     from gif_node_studio.nodes.definitions import NodeCategory
 
     assert window.library_filter.text() == ""
     assert len(window.node_category_sections) == len(NodeCategory)
-    assert all(section.is_expanded() for section in window.node_category_sections.values())
-    assert len(_all_buttons(window)) == 67
-    assert len(_visible_titles(window)) == 67
+    assert all(not section.is_expanded() for section in window.node_category_sections.values())
+    assert len(_all_buttons(window)) == BUTTON_TOTAL
+    assert _visible_titles(window) == set()
     assert window.library_empty_label.isHidden()
-    assert window.library_collapse_all_button.text() == "全部折叠"
+    assert window.library_collapse_all_button.text() == "全部展开"
 
 
 def test_filter_keeps_only_title_matches(window):
@@ -96,22 +99,26 @@ def test_filter_no_match_shows_empty_state(window):
     assert not window.library_empty_label.isHidden()
 
 
-def test_clearing_filter_restores_every_button(window):
+def test_clearing_filter_restores_collapsed_default(window):
     window.library_filter.setText("合成")
-    assert len(_visible_titles(window)) < 67
+    assert 0 < len(_visible_titles(window)) < BUTTON_TOTAL
     window.library_filter.clear()
-    assert len(_visible_titles(window)) == 67
+    # 默认全折叠：分类可见但都收起，清空过滤后回到折叠状态
     assert not any(section.isHidden() for section in window.node_category_sections.values())
+    assert all(not section.is_expanded() for section in window.node_category_sections.values())
+    assert _visible_titles(window) == set()
     assert window.library_empty_label.isHidden()
+    # 「全部展开」可展开全部 68 个按钮
+    window.library_collapse_all_button.click()
+    assert len(_visible_titles(window)) == BUTTON_TOTAL
 
 
-def test_filter_expands_matching_category_and_restores_collapsed_after_clear(window):
-    from gif_node_studio.ui.settings_manager import SettingsManager
-
+def test_filter_expands_matching_category_and_restores_session_state(window):
     section = _section(window, "画面处理")
+    assert not section.is_expanded() and section.content.isHidden()
+    # 用户在会话内展开该分类
     section.header.click()
-    assert not section.is_expanded()
-    assert section.content.isHidden()
+    assert section.is_expanded()
 
     title = window.node_category_buttons[
         next(cat for cat in window.node_category_buttons if cat.value == "画面处理")
@@ -120,46 +127,54 @@ def test_filter_expands_matching_category_and_restores_collapsed_after_clear(win
     assert section.is_expanded(), "过滤命中时折叠的分类应强制展开"
     assert section.isVisibleTo(window)
     assert title in _visible_titles(window)
-    # 过滤不改写折叠记忆
-    assert SettingsManager(str(window.settings.path)).library_collapsed_categories() == {"画面处理"}
 
     window.library_filter.clear()
-    assert not section.is_expanded(), "清空关键字后应恢复过滤前的折叠状态"
-    assert section.content.isHidden()
+    assert section.is_expanded(), "清空关键字后应恢复会话内展开状态"
+    # 未在会话内展开的分类仍保持折叠
+    other = _section(window, "输入")
+    assert not other.is_expanded()
 
 
-def test_user_toggle_writes_settings_and_new_window_restores(window, make_window):
+def test_filter_does_not_pollute_session_state_for_collapsed_category(window):
+    section = _section(window, "画面处理")
+    assert not section.is_expanded()
+    title = window.node_category_buttons[
+        next(cat for cat in window.node_category_buttons if cat.value == "画面处理")
+    ][0].text()
+    window.library_filter.setText(title)
+    assert section.is_expanded(), "过滤命中强制展开"
+    window.library_filter.clear()
+    assert not section.is_expanded(), "清空关键字后恢复会话内折叠状态（过滤不改写）"
+
+
+def test_new_window_defaults_collapsed_and_settings_not_written(window, make_window):
+    """展开状态不持久化：新窗口仍全折叠，settings 不再写 library/collapsed_categories。"""
     from gif_node_studio.ui.settings_manager import SettingsManager
 
     section = _section(window, "画面处理")
     section.header.click()
-    assert not section.is_expanded()
-    assert window.settings.library_collapsed_categories() == {"画面处理"}
+    assert section.is_expanded()
+    assert not hasattr(window.settings, "library_collapsed_categories")
 
-    # 新窗口读同一设置文件 → 按记忆恢复折叠
     w2 = make_window(SettingsManager(str(window.settings.path)))
-    restored = _section(w2, "画面处理")
-    assert not restored.is_expanded()
-    assert restored.content.isHidden()
-    others = [s for cat, s in w2.node_category_sections.items() if cat.value != "画面处理"]
-    assert all(s.is_expanded() for s in others)
+    assert all(not item.is_expanded() for item in w2.node_category_sections.values())
+    raw = SettingsManager(str(window.settings.path))
+    assert "library/collapsed_categories" not in raw._settings.allKeys()
 
 
-def test_collapse_all_button_collapses_everything_and_persists(window):
-    from gif_node_studio.nodes.definitions import NodeCategory
-
+def test_collapse_all_button_toggles_everything(window):
     button = window.library_collapse_all_button
+    # 默认全折叠 → 文案「全部展开」
+    assert button.text() == "全部展开"
+    button.click()
     assert button.text() == "全部折叠"
+    assert all(section.is_expanded() for section in window.node_category_sections.values())
+    assert len(_visible_titles(window)) == BUTTON_TOTAL
+
     button.click()
     assert button.text() == "全部展开"
     assert all(not section.is_expanded() for section in window.node_category_sections.values())
     assert all(section.content.isHidden() for section in window.node_category_sections.values())
-    assert window.settings.library_collapsed_categories() == {c.value for c in NodeCategory}
-
-    button.click()
-    assert button.text() == "全部折叠"
-    assert all(section.is_expanded() for section in window.node_category_sections.values())
-    assert window.settings.library_collapsed_categories() == frozenset()
 
 
 def test_collapse_all_button_disabled_while_filtering(window):
@@ -179,7 +194,7 @@ def test_esc_clears_the_filter(window):
     )
     window.library_filter.keyPressEvent(event)
     assert window.library_filter.text() == ""
-    assert len(_visible_titles(window)) == 67
+    assert _visible_titles(window) == set()
 
 
 def test_filter_resets_hover_tracking_when_hovered_button_hidden(window):

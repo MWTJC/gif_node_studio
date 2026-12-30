@@ -30,6 +30,7 @@ from .export_nodes import (
     GifExportNode,
     GifOptimizeNode,
     IconComposeNode,
+    PathExportNode,
     PngExportNode,
     WebpExportNode,
 )
@@ -148,6 +149,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     PngExportNode,
     WebpExportNode,
     ApngExportNode,
+    PathExportNode,
     PaletteViewNode,
     ResolutionViewNode,
     GifAnalysisNode,

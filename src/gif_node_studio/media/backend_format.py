@@ -8,6 +8,7 @@ from __future__ import annotations
 from ..core.domain import MediaKind
 from ..core.domain import MediaManifest
 from ..core.domain import SequenceArtifact
+from ..core.domain import manifest_format
 from .image_utils import DEFAULT_SEQUENCE_FPS
 from .image_utils import PNG_CACHE_COMPRESS_LEVEL
 from .image_utils import PNG_EXPORT_WORKERS
@@ -66,8 +67,45 @@ def _extract_video_frame(workspace, container_or_path, seconds: float):
         return None
     return None
 
+def _format_pillow_animation(progress, manifest: MediaManifest, output: Path):
+    """WebP / APNG 等非 GIF 动画图片：Pillow 逐帧解码 + 裁剪/缩放（ADR-0187）。
+
+    与 GIF 的 wand 快路径语义一致：帧率只用于窗口换算（帧时长中位数 → fps，
+    不可得回落默认帧速），写入产物不带帧率；每帧经 ``_crop_scale`` 后输出
+    ``frame_{index:06d}.png``。动画画布尺寸固定，产物帧尺寸必然一致。
+    """
+    source = manifest.sources[0]
+    with Image.open(source) as probe:
+        total = int(getattr(probe, "n_frames", 1))
+        durations: list[int] = []
+        for index in range(total):
+            probe.seek(index)
+            probe.load()
+            duration = probe.info.get("duration")
+            if duration:
+                durations.append(int(duration))
+    durations = [value for value in durations if value > 0]
+    fps = 1000.0 / sorted(durations)[len(durations) // 2] if durations else DEFAULT_SEQUENCE_FPS
+
+    def process(index: int) -> Image.Image | None:
+        seconds = index / fps
+        if not _in_range(manifest, index, seconds):
+            return None
+        with Image.open(source) as image:
+            image.seek(index)
+            image.load()
+            return _crop_scale(image.convert("RGBA"), manifest)
+
+    written = _parallel_pil_export(progress, total, output, "解码动画", process)
+    if not written:
+        raise ValueError("所选范围没有可输出的帧")
+    with Image.open(written[0]) as image:
+        width, height = image.size
+    return SequenceArtifact(tuple(written), width, height, True, str(output))
+
+
 def _format_animated_image(imagemagick, progress, manifest: MediaManifest, output: Path):
-    """GIF 输入：Wand 合并部分帧（coalesce）后逐帧导出，再走裁剪/缩放。
+    """动画图片解码：GIF 走 Wand coalesce 快路径；WebP/APNG 等走 Pillow 逐帧。
 
     注意：这里不再安装 MagickSetImageProgressMonitor 进度监视器——实测该
     监视器与 wand/ImageMagick 组合会产生随机性原生内存崩溃（access
@@ -76,6 +114,8 @@ def _format_animated_image(imagemagick, progress, manifest: MediaManifest, outpu
 
     帧率仅用于窗口换算（帧号 → 秒，见 ``gif_native_fps``），不写入产物。
     """
+    if manifest_format(manifest) != "gif":
+        return _format_pillow_animation(progress, manifest, output)
     require_wand(imagemagick, "GIF 解码")
     from wand.image import Image as WandImage
 
@@ -130,7 +170,26 @@ def _format_static_sequence(progress, manifest: MediaManifest, output: Path):
     written = _parallel_pil_export(progress, total, output, "处理静态序列", process)
     if not written:
         raise ValueError("selected range produced no frames")
-    # 尺寸以首帧为准（产物帧尺寸一致）。
+    # 图片序列（SEQUENCE）的硬性要求：解码后所有帧分辨率唯一（ADR-0188）。
+    # 静态图片序列是唯一可能出现异尺寸帧的来源（多尺寸 ICO 展开、混尺寸
+    # 编号图）；GIF/视频容器画布固定，无需逐帧校验。
+    sizes: set[tuple[int, int]] = set()
+    for path in written:
+        with Image.open(path) as image:
+            sizes.add(image.size)
+            if len(sizes) > 1:
+                break
+    if len(sizes) > 1:
+        # 收集完整分辨率集合用于报错（上面已确认不唯一，这里补齐全量）。
+        for path in written:
+            with Image.open(path) as image:
+                sizes.add(image.size)
+        listed = "、".join(
+            f"{width}×{height}"
+            for width, height in sorted(sizes, key=lambda item: (item[0] * item[1], item[0]))
+        )
+        raise ValueError(f"格式化失败：图片序列要求所有帧分辨率唯一（当前解码得到 {listed}）")
+    # 尺寸以首帧为准（产物帧尺寸已校验一致）。
     with Image.open(written[0]) as image:
         width, height = image.size
     return SequenceArtifact(written, width, height, True, str(output))

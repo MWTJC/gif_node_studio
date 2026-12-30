@@ -171,6 +171,19 @@ class MediaManifest:
         return cls(**values)
 
 
+def manifest_format(manifest: MediaManifest) -> str:
+    """清单源文件格式标签（集中唯一口径）：取 ``sources[0]`` 后缀的小写形式（不含点）。
+
+    用于「格式相关」的分派/校验（如 GIF 专用节点、动画解码分派、输出目标
+    扩展名匹配）——按真实文件格式判断，不再散落 ``suffix == ".gif"`` 或
+    把 ``MediaKind.ANIMATED_IMAGE`` 当成 GIF 的隐式假设（ADR-0187）。
+    无源文件或无后缀返回空字符串。
+    """
+    if not manifest.sources:
+        return ""
+    return Path(manifest.sources[0]).suffix.lower().lstrip(".")
+
+
 @dataclass(frozen=True)
 class SequenceArtifact:
     """格式化解码产物（图片序列）。

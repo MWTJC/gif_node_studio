@@ -7,6 +7,7 @@ from __future__ import annotations
 from ..core.domain import MediaKind
 from ..core.domain import MediaManifest
 from ..core.domain import SequenceArtifact
+from ..core.domain import manifest_format
 from .ffmpeg_gif import encode_gif_frames
 from .gifsicle import CREATE_NO_WINDOW_FLAG
 from .gifsicle import GIFSICLE_TIMEOUT_S
@@ -335,7 +336,7 @@ def optimize_gif(progress, manifest: MediaManifest, path: str | Path, *, optimiz
     if manifest is None or not manifest.sources:
         raise ValueError("GIF 优化：节点无输入")
     source = Path(manifest.sources[0])
-    if not source.is_file() or source.suffix.lower() != ".gif":
+    if not source.is_file() or manifest_format(manifest) != "gif":
         raise ValueError(f"GIF 优化：输入清单必须指向 GIF 文件（{source}）")
     palette_path: Path | None = None
     if colormap == "file":

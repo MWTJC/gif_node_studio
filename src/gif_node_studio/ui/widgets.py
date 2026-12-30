@@ -251,7 +251,7 @@ class LibraryCategorySection(QtWidgets.QWidget):
     它的 layout 只放 LibraryButton，既有「每分类一按钮组」的遍历契约不变。
 
     ``set_expanded`` 是程序设置（不发 toggled）；用户点组头才发 ``toggled``，
-    由主窗口据此写折叠记忆（过滤期间程序会强制展开命中分类，不污染记忆）。
+    由主窗口据此更新会话内折叠状态（不持久化，过滤期间强制展开不污染状态，ADR-0191）。
     """
 
     toggled = QtCore.Signal(bool)  # True = 展开（仅用户点击组头时发出）
@@ -296,7 +296,7 @@ class LibraryCategorySection(QtWidgets.QWidget):
         return self.header.isChecked()
 
     def set_expanded(self, expanded: bool) -> None:
-        """程序设置折叠状态（不发 toggled、不写折叠记忆）。"""
+        """程序设置折叠状态（不发 toggled、不改会话内折叠状态）。"""
         expanded = bool(expanded)
         self.header.setChecked(expanded)
         self.header.setArrowType(

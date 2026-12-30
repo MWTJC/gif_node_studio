@@ -49,7 +49,7 @@ flowchart TB
     SA --> PROC["画面处理 / 序列处理 / 动效处理 / 通道处理<br/>序列 → 序列"]
     PROC --> SA2["SequenceArtifact（处理后的帧集）"]
     SA2 --> EXP["输出：GIF 合成 ×3 / WebP / APNG / ICO 合成<br/>序列 → 产物文件 + 格式化清单（GIF 文件）"]
-    SA2 --> PNG["格式化 PNG 输出<br/>序列 → 帧文件目录"]
+    SA2 --> PNG["序列输出<br/>序列 → 帧文件目录"]
     EXP --> GIF["GIF 文件"]
     GIF --> OPT["GIF 优化（gifsicle）· GIF 优化分析<br/>清单 → 清单 / 只读分析"]
 ```

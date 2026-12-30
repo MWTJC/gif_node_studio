@@ -1,15 +1,22 @@
-"""输出/导出节点：ico 合成、GIF 合成/优化、PNG 序列导出（EXPORT_KIND 分派）。
+"""输出/导出节点：ico 合成、GIF 合成/优化、序列/成品输出（EXPORT_KIND 分派）。
 
 输出类节点**自身定义元数据展示**：覆写 ``StudioNode.describe_output``——
 execute 把可读摘要（文件大小等）附到 MultiOutput.metadata，直接透出，
-不再逐端口展开/深度探测；PNG 导出返回文件元组，不覆写走默认行为。
+不再逐端口展开/深度探测；PNG 输出返回文件元组，不覆写走默认行为。
+
+输出端口约定（ADR-0187）：导出终端的 SEQUENCE 透传端口已移除——GIF 合成×3 /
+WebP / APNG / ICO 合成只输出「格式化清单」（成品文件或尺寸帧清单）。
 """
 
 from __future__ import annotations
-import qtawesome as qta
+import os
+import shutil
+from pathlib import Path
 from typing import Any
+from uuid import uuid4
+import qtawesome as qta
 
-from ..core.domain import MediaKind, MediaManifest, MultiOutput
+from ..core.domain import MediaKind, MediaManifest, MultiOutput, SequenceArtifact, manifest_format
 from ..core.options import (
     FFMPEG_DITHER,
     FFMPEG_STATS_MODE,
@@ -29,6 +36,7 @@ from .definitions import (
     IntParam,
     NodeCategory,
     NodeDefinition,
+    OutputPathParam,
     PaletteFileParam,
     PanelSpec,
     PortDefinition,
@@ -41,16 +49,19 @@ from .parameter_panel import ParameterPanel
 from .sequence_nodes import SequenceNode
 
 class IconComposeNode(SequenceNode):
-    """ICO 合成：把若干单帧序列合成为多尺寸图标序列（ICO 分级）。
+    """ICO 合成：把若干单帧序列合成为多尺寸 ICO 图标（ICO 分级）。
 
     处理：backend.icon_compose + backend.write_ico + MediaManifest 清单输出
     参数：auto_grade（BoolParam 勾选框）
-    组件：帧滑条 + 导出按钮（PanelSpec.scrub_frames, export_enabled）
+    组件：导出按钮 + 最大尺寸帧预览（无帧滑条：各帧尺寸不唯一、不构成图片序列，
+          逐尺寸查看由「ICO 分辨率查看」承担，见 ADR-0144 / ADR-0188）
 
     - 至少一个输入序列；每个输入序列必须为单帧（长度 ≠ 1 报错）；
     - 「自动分级」勾选（默认）：取分辨率最高的输入，按常见 icon 分辨率
       阶梯逐级缩小（16/24/32/48/64/128/256/512/1024，最小 16×16）；
     - 不勾选：按端口顺序原样输出各输入的单帧（手动提供各尺寸）。
+    - 只输出「格式化清单」（各尺寸帧，异尺寸）：可接「ICO 分辨率查看」；
+      「格式化」会因分辨率不唯一拒绝（ADR-0188）。
     """
 
     NODE_NAME = "ICO 合成"
@@ -82,12 +93,9 @@ class IconComposeNode(SequenceNode):
                     PortDefinition(f"{res}", PortType.SEQUENCE, show_name=True)
                     for res in [512, 256, 128, 64, 48, 32, 24, 16]
                 ),
-                outputs=(
-                    PortDefinition("序列图片", PortType.SEQUENCE),
-                    PortDefinition("格式化清单", PortType.MANIFEST),
-                ),
+                outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(BoolParam("auto_grade", "自动分级", default=True),),
-                panel=PanelSpec(scrub_frames=True, export_enabled=True),
+                panel=PanelSpec(export_enabled=True),
             ),
             help=(
                 "输入若干图片序列（每个序列必须为单帧）\n"
@@ -117,12 +125,22 @@ class IconComposeNode(SequenceNode):
         # 固定缓存 .ico（导出按钮把该文件复制到用户选择的路径）。
         ico_path = backend.write_ico(artifact, backend.workspace / cls.CACHE_FILENAME)
         # 清单输出端口：把各分辨率帧作为清单源（ICO 分辨率查看 按源逐张 1:1 拼贴）。
-        manifest = MediaManifest(MediaKind.STATIC_SEQUENCE, tuple(artifact.frames))
+        # 预览取最大尺寸帧（多尺寸非序列，ADR-0188）。
+        preview = artifact.frames[-1] if artifact.frames else None
+        if artifact.frames:
+            from PIL import Image
+
+            def _frame_area(path: str) -> int:
+                with Image.open(path) as image:
+                    return image.width * image.height
+
+            preview = max(artifact.frames, key=_frame_area)
+        manifest = MediaManifest(MediaKind.STATIC_SEQUENCE, tuple(artifact.frames), preview=preview)
         # 输出类节点元数据契约：仅关键信息（可读文件大小）——由本节点的
         # describe_output 覆写直接透出，不再逐端口展开。
         # 元数据：实测输出尺寸（ICO 容器最大档）+ 可读文件大小（ADR-0143）。
         return MultiOutput(
-            {"序列图片": artifact, "格式化清单": manifest},
+            {"格式化清单": manifest},
             metadata={
                 "尺寸": f"{artifact.width} × {artifact.height}",
                 "文件大小": format_bytes(ico_path.stat().st_size),
@@ -166,10 +184,7 @@ class GifExportNode(SequenceNode):
                     PortDefinition("序列图片", PortType.SEQUENCE),
                     PortDefinition("帧率", PortType.NUMBER, show_name=True, param="fps"),
                 ),
-                outputs=(
-                    PortDefinition("序列图片", PortType.SEQUENCE),
-                    PortDefinition("格式化清单", PortType.MANIFEST),
-                ),
+                outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
                     FloatParam("fps", "帧速", default=12.0, minimum=0.1, maximum=100),
                     IntParam("size_percent", "尺寸 %", default=100, minimum=1, maximum=100),
@@ -216,7 +231,7 @@ class GifExportNode(SequenceNode):
         # 输出类节点元数据契约：仅关键信息（可读文件大小）——由本节点的
         # describe_output 覆写直接透出。
         return MultiOutput(
-            {"序列图片": artifact, "格式化清单": manifest},
+            {"格式化清单": manifest},
             metadata={**gif_export_summary(path), "文件大小": format_bytes(path.stat().st_size)},
         )
 
@@ -262,10 +277,7 @@ class GifExportFfmpegNode(SequenceNode):
                     PortDefinition("序列图片", PortType.SEQUENCE),
                     PortDefinition("帧率", PortType.NUMBER, show_name=True, param="fps"),
                 ),
-                outputs=(
-                    PortDefinition("序列图片", PortType.SEQUENCE),
-                    PortDefinition("格式化清单", PortType.MANIFEST),
-                ),
+                outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
                     FloatParam("fps", "帧速", default=12.0, minimum=0.1, maximum=100),
                     IntParam("size_percent", "尺寸 %", default=100, minimum=1, maximum=100),
@@ -324,7 +336,7 @@ class GifExportFfmpegNode(SequenceNode):
         # 输出类节点元数据契约：仅关键信息（可读文件大小）——由本节点的
         # describe_output 覆写直接透出。
         return MultiOutput(
-            {"序列图片": artifact, "格式化清单": manifest},
+            {"格式化清单": manifest},
             metadata={**gif_export_summary(path), "文件大小": format_bytes(path.stat().st_size)},
         )
 
@@ -372,10 +384,7 @@ class GifExportGifskiNode(SequenceNode):
                     PortDefinition("序列图片", PortType.SEQUENCE),
                     PortDefinition("帧率", PortType.NUMBER, show_name=True, param="fps"),
                 ),
-                outputs=(
-                    PortDefinition("序列图片", PortType.SEQUENCE),
-                    PortDefinition("格式化清单", PortType.MANIFEST),
-                ),
+                outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
                     FloatParam("fps", "帧速", default=12.0, minimum=0.1, maximum=100),
                     IntParam("quality", "总体质量", default=100, minimum=1, maximum=100),
@@ -442,7 +451,7 @@ class GifExportGifskiNode(SequenceNode):
         )
         manifest = MediaManifest(MediaKind.ANIMATED_IMAGE, (str(path),))
         return MultiOutput(
-            {"序列图片": artifact, "格式化清单": manifest},
+            {"格式化清单": manifest},
             metadata={**gif_export_summary(path), "文件大小": format_bytes(path.stat().st_size)},
         )
 
@@ -578,7 +587,7 @@ class GifOptimizeNode(StudioNode):
 
 
 class PngExportNode(SequenceNode):
-    """格式化 PNG 输出。
+    """序列输出（原「格式化 PNG 输出」，ADR-0189 改名）：把上游序列写成 PNG 帧目录。
 
     处理：backend.export_pngs（写固定缓存 preview_frames/）
     参数：无
@@ -588,7 +597,7 @@ class PngExportNode(SequenceNode):
     写入的文件元组，ui 侧把它当「帧路径列表」喂滑条（见 ``ui._frame_path_list``）。
     """
 
-    NODE_NAME = "格式化 PNG 输出"
+    NODE_NAME = "序列输出"
 
     # PNG 序列导出不覆写 describe_output：返回文件元组，元数据为两项（ADR-0142）。
     METADATA_SPEC = FILE_LIST_META
@@ -638,8 +647,9 @@ class WebpExportNode(SequenceNode):
           （PanelSpec.export_enabled, preview_1to1, preview_bg_param,
           PREVIEW_PRODUCT；动画 WebP 由 Qt 内置 qwebp 插件播放，ADR-0144）
 
-    RGBA 逐帧无损保留 alpha；WebP 动画体积通常远小于 GIF。输出为
-    「序列图片」透传端口（供继续处理/预览），固定缓存 preview.webp。
+    RGBA 逐帧无损保留 alpha；WebP 动画体积通常远小于 GIF。输出「格式化清单」
+    端口（指向固定缓存 preview.webp 的成品文件清单，ADR-0187），可供分析节点、
+    「输出到路径」/CLI 使用。
     """
 
     NODE_NAME = "WebP 动画导出"
@@ -661,7 +671,7 @@ class WebpExportNode(SequenceNode):
                 keywords=('动图', 'export', '透明'),
                 icon=category_icon(NodeCategory.OUTPUT),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
-                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
                     FloatParam("fps", "帧速", default=12.0, minimum=0.1, maximum=100),
                     IntParam("size_percent", "尺寸 %", default=100, minimum=1, maximum=100),
@@ -716,7 +726,8 @@ class WebpExportNode(SequenceNode):
         }
         if artifact.has_alpha and not bool(params["lossless"]):
             metadata["编码"] = "无损（序列含透明）"
-        return MultiOutput({"序列图片": artifact}, metadata=metadata)
+        manifest = MediaManifest(MediaKind.ANIMATED_IMAGE, (str(cache),))
+        return MultiOutput({"格式化清单": manifest}, metadata=metadata)
 
 
 
@@ -730,8 +741,8 @@ class ApngExportNode(SequenceNode):
           （PanelSpec.export_enabled, preview_1to1, preview_bg_param,
           PREVIEW_PRODUCT；Qt 不解 APNG 动画，走 Pillow 播放器，ADR-0144）
 
-    无损格式（PNG 帧 + acTL 动画块），alpha 全保留。输出为「序列图片」
-    透传端口，固定缓存 preview.apng。
+    无损格式（PNG 帧 + acTL 动画块），alpha 全保留。输出「格式化清单」端口
+    （指向固定缓存 preview.apng 的成品文件清单，ADR-0187），固定缓存 preview.apng。
     """
 
     NODE_NAME = "APNG 导出"
@@ -753,7 +764,7 @@ class ApngExportNode(SequenceNode):
                 keywords=('动图', 'export', '透明', '动画'),
                 icon=category_icon(NodeCategory.OUTPUT),
                 inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
-                outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
                     FloatParam("fps", "帧速", default=12.0, minimum=0.1, maximum=100),
                     IntParam("size_percent", "尺寸 %", default=100, minimum=1, maximum=100),
@@ -790,9 +801,140 @@ class ApngExportNode(SequenceNode):
             fps=float(params["fps"]),
             width_percent=int(params["size_percent"]),
         )
-        # 输出「序列图片」透传端口（预览取首帧；WebP/APNG 无对应分析节点，
-        # 不输出格式化清单端口）。输出类节点元数据契约：仅关键信息（可读文件大小）。
+        # 输出「格式化清单」成品文件清单（ADR-0187）。
+        manifest = MediaManifest(MediaKind.ANIMATED_IMAGE, (str(cache),))
         return MultiOutput(
-            {"序列图片": artifact},
+            {"格式化清单": manifest},
             metadata={"尺寸": image_dimensions(cache), "文件大小": format_bytes(cache.stat().st_size)},
         )
+
+
+# 单文件成品扩展名（「输出到路径」按目标扩展名判断输出形态，ADR-0189）。
+_FINISHED_FILE_SUFFIXES = frozenset({".gif", ".webp", ".apng", ".ico"})
+
+
+class PathExportNode(StudioNode):
+    """输出到路径：按参数指定的路径写出产物（GUI 与 CLI 通用的终端输出节点）。
+
+    处理：序列图片 → backend.export_pngs 写 frame_{index:06d}.png 帧目录；
+          格式化清单（成品文件 gif/webp/apng/ico）→ 复制为单文件；
+          多尺寸静态帧清单（ICO 合成 / ICO 输入）→ 目标 .ico 时 backend.write_ico 打包
+    参数：output_path（OutputPathParam 路径行，默认空；扩展名决定形态：
+          .gif / .webp / .apng / .ico 为单文件，其余按目录）
+    组件：帧滑条（PanelSpec.scrub_frames；目录模式返回帧文件元组供逐帧查看）
+
+    输入端口「格式化清单」与「序列图片」二选一（同分析节点的双输入先例）；
+    两个都接或都没接报清晰中文错误。输出目录不存在时自动新建；目录模式先
+    清理旧的 frame_*.png，避免上一轮更多帧的残留混入。
+    """
+
+    NODE_NAME = "输出到路径"
+
+    # 单文件与帧目录统一为「输出文件数 / 输出总大小」两项（FILE_LIST_META）。
+    METADATA_SPEC = FILE_LIST_META
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "path_export", self.NODE_NAME, NodeCategory.OUTPUT,
+                keywords=('导出', '保存', '目录', '批量', 'export', 'path'),
+                icon=category_icon(NodeCategory.OUTPUT, "mdi6.export"),
+                inputs=(
+                    PortDefinition("格式化清单", PortType.MANIFEST),
+                    PortDefinition("序列图片", PortType.SEQUENCE),
+                ),
+                params=(OutputPathParam("output_path", "输出路径", default=""),),
+                panel=PanelSpec(scrub_frames=True),
+            ),
+            help=(
+                "输入图片序列或格式化清单（二选一）\n"
+                "把产物写到「输出路径」：\n"
+                "序列图片：逐帧 PNG 写入目录（自动新建目录，先清旧帧）\n"
+                "成品清单（GIF/WebP/APNG）：按同扩展名写出单文件\n"
+                "ICO 尺寸清单：目标 .ico 时打包为 ICO 文件\n"
+                "输出路径：.gif/.webp/.apng/.ico 结尾按单文件，其余按目录"
+            ),
+        )
+
+    @classmethod
+    def describe_output(cls, output):
+        items = output if isinstance(output, (tuple, list)) else [output]
+        files = [Path(item) for item in items if isinstance(item, (str, os.PathLike))]
+        return {
+            "输出文件数": len(files),
+            "输出总大小": sum(path.stat().st_size for path in files if path.is_file()),
+        }
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        raw = str(params.get("output_path") or "").strip()
+        if not raw:
+            raise ValueError("输出到路径：请填写输出路径")
+        manifest = next((value for value in inputs if isinstance(value, MediaManifest)), None)
+        sequence = next((value for value in inputs if isinstance(value, SequenceArtifact)), None)
+        if manifest is not None and sequence is not None:
+            raise ValueError("输出到路径：格式化清单与序列图片只能连接一个输入")
+        target = Path(raw).expanduser()
+        if sequence is not None:
+            return cls._write_sequence(sequence, target, backend)
+        if manifest is not None:
+            return cls._write_manifest(manifest, target, backend)
+        raise ValueError("输出到路径：缺少输入（请连接格式化清单或序列图片）")
+
+    @classmethod
+    def _write_sequence(cls, sequence: SequenceArtifact, target: Path, backend):
+        if target.suffix.lower() in _FINISHED_FILE_SUFFIXES:
+            raise ValueError(
+                f"输出到路径：图片序列只能输出到目录（目标 {target.name} 是单文件扩展名）"
+            )
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise ValueError(f"输出到路径：无法创建输出目录 {target}：{exc}") from exc
+        for stale in target.glob("frame_*.png"):
+            if stale.is_file():
+                try:
+                    stale.unlink()
+                except OSError as exc:
+                    raise ValueError(f"输出到路径：无法清理旧帧 {stale}：{exc}") from exc
+        return backend.export_pngs(sequence, target, prefix="frame_")
+
+    @classmethod
+    def _write_manifest(cls, manifest: MediaManifest, target: Path, backend):
+        target_suffix = target.suffix.lower()
+        if target_suffix == ".ico" and manifest.kind is MediaKind.STATIC_SEQUENCE:
+            # ICO 尺寸帧清单（各尺寸 PNG）→ 打包为 ICO 文件。
+            return cls._write_ico(manifest, target, backend)
+        suffix = manifest_format(manifest)
+        if suffix not in ("gif", "webp", "apng", "ico"):
+            raise ValueError(
+                f"输出到路径：格式化清单源格式 .{suffix or '?'} 不支持单文件输出"
+                "（需要 gif/webp/apng/ico 成品清单）"
+            )
+        if target_suffix != f".{suffix}":
+            raise ValueError(
+                f"输出到路径：目标扩展名 {target_suffix or '（空）'} 与清单源格式 .{suffix} 不匹配"
+            )
+        source = Path(manifest.sources[0])
+        if not source.is_file():
+            raise ValueError(f"输出到路径：清单源文件不存在（{source}）")
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temp = target.with_name(f"{target.name}.{uuid4().hex[:8]}.tmp")
+            shutil.copy2(source, temp)
+            os.replace(temp, target)
+        except OSError as exc:
+            raise ValueError(f"输出到路径：写入失败 {target}：{exc}") from exc
+        return target
+
+    @classmethod
+    def _write_ico(cls, manifest: MediaManifest, target: Path, backend):
+        artifact = SequenceArtifact(tuple(manifest.sources), 0, 0, True, "")
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temp = target.with_name(f"{target.name}.{uuid4().hex[:8]}.tmp")
+            backend.write_ico(artifact, temp)
+            os.replace(temp, target)
+        except OSError as exc:
+            raise ValueError(f"输出到路径：写入失败 {target}：{exc}") from exc
+        return target

@@ -76,9 +76,23 @@ def test_ico_input_registered(qt_app):
     assert IcoInputNode in NODE_CLASSES
 
 
-def test_ico_input_flows_through_format(tmp_path):
-    """各分辨率经 format_manifest 逐帧物化（帧数一致，静态序列直拷语义）。"""
+@pytest.mark.decision("188")
+def test_ico_input_multisize_format_rejected(tmp_path):
+    """多尺寸 ICO 过格式化被拒：图片序列要求所有帧分辨率唯一（ADR-0188）。"""
     backend = MediaBackend(tmp_path)
     manifest = IcoInputNode.execute([], {"path": _make_ico(tmp_path)}, backend)
+    with pytest.raises(ValueError, match="分辨率唯一"):
+        backend.format_manifest(manifest)
+
+
+@pytest.mark.decision("188")
+def test_ico_input_single_size_flows_through_format(tmp_path):
+    """单尺寸 ICO 分辨率唯一：符合 SEQUENCE 定义，可正常格式化解开。"""
+    single = tmp_path / "single.ico"
+    Image.new("RGBA", (32, 32), (0, 255, 0, 255)).save(single, format="ICO", sizes=[(32, 32)])
+    backend = MediaBackend(tmp_path)
+    manifest = IcoInputNode.execute([], {"path": str(single)}, backend)
+    assert len(manifest.sources) == 1
     sequence = backend.format_manifest(manifest)
-    assert len(sequence.frames) == len(manifest.sources) == 3
+    assert len(sequence.frames) == 1
+    assert (sequence.width, sequence.height) == (32, 32)
