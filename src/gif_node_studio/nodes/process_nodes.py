@@ -457,6 +457,7 @@ class CurvesNode(SequenceNode):
                         "curve", "曲线",
                         default=((0.0, 0.0), (1.0, 1.0)),
                         owned=("curve",),
+                        data_source="first_frame",
                         widget_factory=make_curve_editor,
                     ),
                 ),
@@ -465,6 +466,7 @@ class CurvesNode(SequenceNode):
             help=(
                 "输入图片序列\n"
                 "曲线：在曲线画布上点击加点、拖动改形、右键删点（端点可上下移动）；\n"
+                "背景显示首帧套用当前曲线后的效果，随拖动实时刷新；右上角「重置」回到恒等曲线；\n"
                 "曲线把每个亮度值重映射到新的亮度（默认恒等不改画面）\n"
                 "输出图片序列"
             ),

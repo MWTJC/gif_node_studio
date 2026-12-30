@@ -156,6 +156,35 @@ class ParameterPanel(QtWidgets.QWidget):
         self._wire_enablement()
         self.set_status("dirty")
 
+    def contextMenuEvent(self, event) -> None:
+        """右键菜单事件转派给光标下最深的子控件。
+
+        QGraphicsProxyWidget 把 contextMenuEvent 直接发给内嵌根控件（本面板），
+        不会按位置分派给子控件——子控件（如曲线画布：右键删点；文本框：自带编辑
+        菜单）永远收不到，右键会一路冒泡到画布弹出节点/画布菜单（ADR-0183）。
+        这里按位置找到最深子控件直接调用其 ``contextMenuEvent``：子控件 accept
+        就到此为止（同时吞掉事件，避免再冒泡到画布）；没有子控件时走默认（仍会
+        冒泡到画布，保持原行为）。
+        """
+        local = event.pos()
+        child = self.childAt(local)
+        if child is not None and child is not self:
+            target = child
+            while True:
+                inner = target.childAt(target.mapFrom(self, local))
+                if inner is None or inner is target:
+                    break
+                target = inner
+            forwarded = QtGui.QContextMenuEvent(
+                QtGui.QContextMenuEvent.Reason(event.reason()),
+                target.mapFrom(self, local),
+                event.globalPos(),
+            )
+            target.contextMenuEvent(forwarded)
+            event.accept()
+            return
+        super().contextMenuEvent(event)
+
     def _emit_changed(self) -> None:
         """接管控件统一变更回调：按面板惯例携带完整参数字典发出。"""
         self.changed.emit(self.values())

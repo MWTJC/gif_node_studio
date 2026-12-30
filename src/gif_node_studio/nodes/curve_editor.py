@@ -1,13 +1,18 @@
-"""曲线编辑画布（接管型参数控件，ADR-0181）。
+"""曲线编辑画布（接管型参数控件，ADR-0181 / ADR-0182 / ADR-0183）。
 
 值模型：归一化控制点列表 ``[[x, y], ...]``（0..1，x 严格递增、首尾 x 固定 0 与 1）。
-交互：点击空白加点并拖动（双击同样加点）；拖控制点调整；右键控制点（非端点）删除；端点只能上下移动。
-画布内底部有小字提示；右键菜单事件被控件吞掉、不冒泡到画布菜单。
-控件契约：``values()`` / ``set_values(dict)`` / ``changed`` / ``gesture_begin`` / ``gesture_end``。
+交互：点击/双击空白加点并拖动；拖控制点调整；右键控制点（非端点）删除；端点只能上下移动。
+背景：``data_source="first_frame"`` 喂入上游首帧（``set_image``）——按当前曲线实时套 LUT
+渲染成「处理后效果图」作底图（控件内 numpy 查表，独立于节点执行系统，拖动即刷新）。
+右上角「重置」：回到默认（恒等）曲线。
+控件契约：``values()`` / ``set_values(dict)`` / ``changed`` / ``gesture_begin`` / ``gesture_end``
+/ ``set_image(path)``。
 """
 
 from __future__ import annotations
 
+import numpy as np
+from PIL import Image as PILImage
 from PySide6 import QtCore, QtGui, QtWidgets
 
 
@@ -26,6 +31,8 @@ class CurveEditorWidget(QtWidgets.QWidget):
     SIZE = 200
     PAD = 10
     HIT_RADIUS = 9.0
+    BG_COLOR = (43, 47, 54)
+    BG_COLOR_HEX = "#2b2f36"
 
     def __init__(self, param, parent=None):
         super().__init__(parent)
@@ -33,8 +40,17 @@ class CurveEditorWidget(QtWidgets.QWidget):
         default = param.default or ((0.0, 0.0), (1.0, 1.0))
         self._points: list[list[float]] = [[float(x), float(y)] for x, y in default]
         self._drag_index: int | None = None
+        self._image_array: np.ndarray | None = None
         self.setFixedSize(self.SIZE, self.SIZE)
         self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
+        self._reset_button = QtWidgets.QToolButton(self)
+        self._reset_button.setText("重置")
+        self._reset_button.setToolTip("恢复为恒等曲线（默认直线）")
+        self._reset_button.setAutoRaise(True)
+        self._reset_button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self._reset_button.clicked.connect(self.reset)
+        self._reset_button.adjustSize()
+        self._reset_button.move(self.SIZE - self._reset_button.width() - 4, 4)
 
     # --- 控件契约 ---
 
@@ -48,6 +64,50 @@ class CurveEditorWidget(QtWidgets.QWidget):
                 ([float(point[0]), float(point[1])] for point in points), key=lambda point: point[0]
             )
         self.update()
+
+    def set_image(self, path) -> None:
+        """喂入上游首帧（``data_source="first_frame"``，ADR-0183）：缩放缓存为底图。"""
+        if not path:
+            self._image_array = None
+            self.update()
+            return
+        try:
+            with PILImage.open(path) as image:
+                rgb = image.convert("RGB")
+                rgb.thumbnail((self.SIZE, self.SIZE))
+                canvas_img = PILImage.new("RGB", (self.SIZE, self.SIZE), self.BG_COLOR)
+                canvas_img.paste(rgb, ((self.SIZE - rgb.width) // 2, (self.SIZE - rgb.height) // 2))
+                self._image_array = np.asarray(canvas_img, dtype=np.uint8).copy()
+        except Exception:
+            self._image_array = None
+        self.update()
+
+    def reset(self) -> None:
+        """回到默认（恒等）曲线（右上角「重置」按钮）。"""
+        default = self._param.default or ((0.0, 0.0), (1.0, 1.0))
+        self._points = [[float(x), float(y)] for x, y in default]
+        self._drag_index = None
+        self.update()
+        self.changed.emit()
+
+    # --- 曲线 LUT（与后端同一函数） ---
+
+    def _lut(self):
+        from ..media.backend_sequence import curves_lut
+
+        try:
+            return curves_lut(self._points)
+        except ValueError:
+            return None
+
+    def processed_array(self) -> np.ndarray | None:
+        """首帧底图套用当前曲线后的 RGB 数组（无底图 / 曲线非法时 None）。"""
+        if self._image_array is None:
+            return None
+        lut = self._lut()
+        if lut is None:
+            return None
+        return lut[self._image_array]
 
     # --- 坐标映射 ---
 
@@ -75,32 +135,49 @@ class CurveEditorWidget(QtWidgets.QWidget):
     def paintEvent(self, event) -> None:
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), QtGui.QColor("#2b2f36"))
+        painter.fillRect(self.rect(), QtGui.QColor(self.BG_COLOR_HEX))
+
+        # 首帧处理后效果图作底图（实时套当前 LUT，独立于节点执行系统）
+        processed = self.processed_array()
+        if processed is not None:
+            data = np.ascontiguousarray(processed).tobytes()
+            qimage = QtGui.QImage(
+                data, self.SIZE, self.SIZE, self.SIZE * 3, QtGui.QImage.Format.Format_RGB888
+            ).copy()
+            painter.setOpacity(0.9)
+            painter.drawImage(0, 0, qimage)
+            painter.setOpacity(1.0)
+
         span = self.SIZE - 2 * self.PAD
-        grid_pen = QtGui.QPen(QtGui.QColor("#3c424c"))
-        painter.setPen(grid_pen)
+        grid_color = QtGui.QColor("#ffffff")
+        grid_color.setAlpha(70)
+        painter.setPen(QtGui.QPen(grid_color))
         for step in range(5):
             offset = self.PAD + span * step / 4.0
             painter.drawLine(QtCore.QPointF(offset, self.PAD), QtCore.QPointF(offset, self.SIZE - self.PAD))
             painter.drawLine(QtCore.QPointF(self.PAD, offset), QtCore.QPointF(self.SIZE - self.PAD, offset))
         # 恒等参考线（对角线）
-        ref_pen = QtGui.QPen(QtGui.QColor("#4a5563"))
+        ref_color = QtGui.QColor("#ffffff")
+        ref_color.setAlpha(110)
+        ref_pen = QtGui.QPen(ref_color)
         ref_pen.setStyle(QtCore.Qt.PenStyle.DashLine)
         painter.setPen(ref_pen)
-        painter.drawLine(
-            self._to_widget((0.0, 0.0)), self._to_widget((1.0, 1.0))
+        painter.drawLine(self._to_widget((0.0, 0.0)), self._to_widget((1.0, 1.0)))
+
+        # 曲线（GIMP 式贝塞尔 LUT，与后端同一函数）
+        lut = self._lut()
+        if lut is None:
+            lut = np.arange(256, dtype=np.uint8)
+        polyline = QtGui.QPolygonF(
+            [self._to_widget((index / 255.0, float(lut[index]) / 255.0)) for index in range(256)]
         )
-        # 曲线：采样 128 段画折线（与后端同一 LUT 函数 curves_lut）
         curve_pen = QtGui.QPen(QtGui.QColor("#8ab4f8"))
         curve_pen.setWidthF(2.0)
         painter.setPen(curve_pen)
-        lut = self._sample_curve(128)
-        polyline = QtGui.QPolygonF(
-            [self._to_widget((index / 127.0, float(lut[index]))) for index in range(128)]
-        )
         painter.drawPolyline(polyline)
+
         # 操作提示（底部小字）
-        hint_pen = QtGui.QPen(QtGui.QColor("#9aa0aa"))
+        hint_pen = QtGui.QPen(QtGui.QColor("#e8eaed"))
         painter.setPen(hint_pen)
         hint_font = painter.font()
         hint_font.setPointSizeF(max(6.0, hint_font.pointSizeF() - 2.0))
@@ -115,15 +192,6 @@ class CurveEditorWidget(QtWidgets.QWidget):
         painter.setBrush(QtGui.QBrush(QtGui.QColor("#8ab4f8")))
         for point in self._points:
             painter.drawEllipse(self._to_widget(point), 4.0, 4.0)
-
-    def _sample_curve(self, count: int) -> list[float]:
-        from ..media.backend_sequence import curves_lut
-
-        try:
-            lut = curves_lut(self._points)
-        except ValueError:
-            return [index / (count - 1) for index in range(count)]
-        return [float(lut[int(round(index / (count - 1) * 255))]) / 255.0 for index in range(count)]
 
     # --- 交互 ---
 
@@ -149,8 +217,7 @@ class CurveEditorWidget(QtWidgets.QWidget):
             self._points.append([x, y])
             self._points.sort(key=lambda point: point[0])
             index = next(i for i, point in enumerate(self._points) if point[0] == x and point[1] == y)
-            # 新增点立即重绘并通知参数变化（原先只在拖动时 update/changed →
-            # 单击/双击加点后看不到点、要跑一次节点才刷新，ADR-0182）。
+            # 新增点立即重绘并通知参数变化（ADR-0182）
             self.update()
             self.changed.emit()
         self._drag_index = index
@@ -162,7 +229,11 @@ class CurveEditorWidget(QtWidgets.QWidget):
         self.mousePressEvent(event)
 
     def contextMenuEvent(self, event) -> None:
-        """吞掉右键菜单事件：不冒泡到画布右键菜单（右键在控制点上=删点，见 mousePressEvent）。"""
+        """吞掉右键菜单事件：不冒泡到画布右键菜单（右键在控制点上=删点）。
+
+        注意 QGraphicsProxyWidget 会把 contextMenuEvent 直接发给内嵌根控件（面板），
+        由 ``ParameterPanel.contextMenuEvent`` 按位置转派到本控件（ADR-0183）。
+        """
         event.accept()
 
     def mouseMoveEvent(self, event) -> None:
