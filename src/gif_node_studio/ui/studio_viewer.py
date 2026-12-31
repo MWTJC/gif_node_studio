@@ -18,6 +18,12 @@ NodeGraphQt 官方扩展点：``NodeGraph(undo_stack=..., viewer=...)``。
 回落 ``super()`` 保留库原行为；``dropEvent`` 把落点换算为场景坐标后发
 ``node_dropped(kind, scene_pos)``，本类不建节点（与应用层 ``connection_rejected``
 同款：视图只报事件，创建漏斗在 ``MainWindow``）。
+
+外部文件拖放（ADR-0205）：资源管理器拖来的本地文件（``text/uri-list``）落在
+输入节点（视频/图片序列/GIF/ICO 输入）标题栏等画布可见区域时接受并发出
+``files_dropped(paths, scene_pos)``（应用层按节点类型识别/校验路径）；落在其它
+节点或空白画布回落 ``super()``，保留库的会话 JSON 导入行为。节点面板（独立
+顶层窗口）内的落点由 MainWindow 全局事件过滤器处理（面板层），不在本类。
 """
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ from NodeGraphQt.qgraphics.port import PortItem
 from NodeGraphQt.widgets.viewer import NodeViewer
 
 from ..nodes.registry import definition_by_type_identifier
+from ..core.file_drop import is_file_drop_target
 from .connection_rules import connection_type_mismatch
 from .widgets import NODE_KIND_MIME
 
@@ -57,6 +64,7 @@ class StudioViewer(NodeViewer):
 
     connection_rejected = QtCore.Signal(str)
     node_dropped = QtCore.Signal(str, QtCore.QPointF)
+    files_dropped = QtCore.Signal(list, QtCore.QPointF)
 
     @staticmethod
     def _dragged_kind(mime) -> str:
@@ -64,6 +72,34 @@ class StudioViewer(NodeViewer):
         if mime is None or not mime.hasFormat(NODE_KIND_MIME):
             return ""
         return bytes(mime.data(NODE_KIND_MIME)).decode("utf-8", "ignore").strip()
+
+    @staticmethod
+    def _local_file_paths(mime) -> list[str]:
+        """拖放数据里的本地文件路径（资源管理器拖入）；无则空列表。"""
+        if mime is None or not mime.hasUrls():
+            return []
+        paths = []
+        for url in mime.urls():
+            if url.isLocalFile():
+                path = url.toLocalFile()
+                if path:
+                    paths.append(path)
+        return paths
+
+    def _file_drop_target_at(self, scene_pos) -> bool:
+        """场景坐标处是否有接受文件拖放的输入节点（按注册表定义判定）。"""
+        for item in self.scene().items(QtCore.QPointF(scene_pos)):
+            type_identifier = getattr(item, "type_", None)
+            if not type_identifier:
+                continue
+            try:
+                definition = definition_by_type_identifier(type_identifier)
+            except Exception:
+                continue
+            if definition is None:
+                continue
+            return is_file_drop_target(definition.kind)
+        return False
 
     # --- 内嵌组件右键菜单优先（ADR-0184） ---
 
@@ -117,23 +153,41 @@ class StudioViewer(NodeViewer):
         if self._dragged_kind(event.mimeData()):
             event.acceptProposedAction()
             return
+        if self._local_file_paths(event.mimeData()):
+            scene_pos = self.mapToScene(event.position().toPoint())
+            if self._file_drop_target_at(scene_pos):
+                event.acceptProposedAction()
+                return
         super().dragEnterEvent(event)
 
     def dragMoveEvent(self, event):
         if self._dragged_kind(event.mimeData()):
             event.acceptProposedAction()
             return
+        if self._local_file_paths(event.mimeData()):
+            scene_pos = self.mapToScene(event.position().toPoint())
+            if self._file_drop_target_at(scene_pos):
+                event.acceptProposedAction()
+                return
         super().dragMoveEvent(event)
 
     def dropEvent(self, event):
         kind = self._dragged_kind(event.mimeData())
-        if not kind:
-            super().dropEvent(event)
+        if kind:
+            scene_pos = self.mapToScene(event.position().toPoint())
+            event.setDropAction(QtCore.Qt.DropAction.CopyAction)
+            event.accept()
+            self.node_dropped.emit(kind, QtCore.QPointF(scene_pos))
             return
-        scene_pos = self.mapToScene(event.position().toPoint())
-        event.setDropAction(QtCore.Qt.DropAction.CopyAction)
-        event.accept()
-        self.node_dropped.emit(kind, QtCore.QPointF(scene_pos))
+        paths = self._local_file_paths(event.mimeData())
+        if paths:
+            scene_pos = self.mapToScene(event.position().toPoint())
+            if self._file_drop_target_at(scene_pos):
+                event.setDropAction(QtCore.Qt.DropAction.CopyAction)
+                event.accept()
+                self.files_dropped.emit(list(paths), QtCore.QPointF(scene_pos))
+                return
+        super().dropEvent(event)
 
     def _validate_accept_connection(self, from_port, to_port):
         if _rejection_message(from_port, to_port) is not None:

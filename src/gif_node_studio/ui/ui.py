@@ -30,6 +30,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 import qtawesome as qta
 
 from ..core.domain import AnalysisResult, MediaKind, MediaManifest, MultiOutput, SequenceArtifact
+from ..core.file_drop import is_file_drop_target, param_name_for, resolve_dropped_path
 from ..core.logging_setup import (
     add_faulthandler_observer,
     heartbeat,
@@ -388,6 +389,8 @@ class MainWindow(QtWidgets.QMainWindow):
         viewer.connection_rejected.connect(self._on_connection_rejected)
         # 节点库拖到画布（ADR-0176）：Viewer 只报落点与 kind，创建漏斗在本窗口。
         viewer.node_dropped.connect(self._on_node_dropped)
+        # 外部文件拖到输入节点（画布可见区域，ADR-0205）：Viewer 只报路径与落点。
+        viewer.files_dropped.connect(self._on_files_dropped_to_canvas)
         self.graph = NodeGraph(undo_stack=undo_stack, viewer=viewer)
         # 节点图壳色（ADR-0117 方案 A）：画布/网格/选中描边；节点体/边框在
         # StudioNode 构造时设置（node_base.py），两者读同一 DARK 令牌。
@@ -574,6 +577,16 @@ class MainWindow(QtWidgets.QMainWindow):
         if event.type() == QtCore.QEvent.Type.Paint and obj is getattr(self, "_viewport", None):
             note_viewport_paint()
             return False
+        if event.type() in (
+            QtCore.QEvent.Type.DragEnter,
+            QtCore.QEvent.Type.DragMove,
+            QtCore.QEvent.Type.Drop,
+        ):
+            # 只处理装在输入节点面板窗口/子控件上的拖放（ADR-0205）；其它对象的
+            # 拖放事件（含应用级转发的）直接放行，不碰 mimeData。
+            if isinstance(obj, QtWidgets.QWidget) and self._studio_panel_owner(obj):
+                if self._handle_panel_file_drop(obj, event):
+                    return True
         if event.type() == QtCore.QEvent.Type.FocusOut and obj is getattr(self, "library_filter", None):
             # 焦点离开检索框（点了画布等）：清当前项高亮，过滤文字保留（ADR-0180）。
             self._set_library_active(None)
@@ -1394,6 +1407,15 @@ class MainWindow(QtWidgets.QMainWindow):
         # 内嵌组件是独立顶层窗口（_NodeGroupBox）：widgetAt 可能返回它而非面板，
         # 一并打属性，事件链上任何一层都能认出来（ADR-0184）。
         node.panel.window().setProperty("studio_node_id", node.id)
+        # 输入节点面板接受外部文件拖放（ADR-0205 面板层）：顶层面板窗口需
+        # setAcceptDrops；同时把本窗口事件过滤器装到面板窗口与其全部子控件上
+        # （应用级过滤器拿到的拖放事件 mimeData() 是未定型 QObject，不可用）。
+        if is_file_drop_target(node.definition.kind):
+            panel_window = node.panel.window()
+            panel_window.setAcceptDrops(True)
+            panel_window.installEventFilter(self)
+            for child in panel_window.findChildren(QtWidgets.QWidget):
+                child.installEventFilter(self)
         node.panel.changed.connect(lambda values, n=node: self._params_changed(n, values))
         node.panel.gesture_begin.connect(lambda n=node: self._param_gesture_begin(n))
         node.panel.gesture_end.connect(lambda n=node: self._param_gesture_end(n))
@@ -1443,6 +1465,75 @@ class MainWindow(QtWidgets.QMainWindow):
                 return True
             current = current.parentWidget()
         return False
+
+    def _studio_panel_node(self, widget):
+        """widget 所属的内嵌面板对应节点（StudioNode）；不属于面板返回 None。"""
+        current = widget
+        while current is not None:
+            node_id = current.property("studio_node_id")
+            if node_id:
+                node = self.graph.get_node_by_id(node_id)
+                return node if isinstance(node, StudioNode) else None
+            current = current.parentWidget()
+        return None
+
+    # --- 外部文件拖放 → 输入节点路径（ADR-0205：画布视图层 + 面板层） ---
+
+    def _handle_panel_file_drop(self, obj, event) -> bool:
+        """面板层（独立顶层窗口）文件拖放拦截；返回 True 表示事件已消费。
+
+        仅当事件携带本地文件 URL 且光标落在**接受文件拖放的输入节点**面板上时
+        接受并（Drop 时）套用路径；其余情况返回 False 走原路径（非输入节点面板
+        的文件路径行仍是 QLineEdit 原生文本拖放）。
+        """
+        widget = obj if isinstance(obj, QtWidgets.QWidget) else None
+        node = self._studio_panel_node(widget)
+        if node is None:
+            node = self._studio_panel_node(QtWidgets.QApplication.widgetAt(event.globalPos()))
+        if node is None or not is_file_drop_target(node.definition.kind):
+            return False
+        mime_data = event.mimeData() if hasattr(event, "mimeData") else None
+        if not isinstance(mime_data, QtCore.QMimeData) or not mime_data.hasUrls():
+            return False
+        paths = [
+            url.toLocalFile()
+            for url in mime_data.urls()
+            if url.isLocalFile() and url.toLocalFile()
+        ]
+        if not paths:
+            return False
+        event.acceptProposedAction()
+        if event.type() == QtCore.QEvent.Type.Drop:
+            self._apply_dropped_files(node, paths)
+        return True
+
+    def _on_files_dropped_to_canvas(self, paths, scene_pos) -> None:
+        """画布视图层文件拖放：按落点找输入节点并套用路径（ADR-0205）。"""
+        node = None
+        for item in self.graph.viewer().scene().items(scene_pos):
+            item_id = getattr(item, "id", None)
+            if not item_id:
+                continue
+            candidate = self.graph.get_node_by_id(item_id)
+            if isinstance(candidate, StudioNode):
+                node = candidate
+                break
+        if node is not None:
+            self._apply_dropped_files(node, list(paths))
+
+    def _apply_dropped_files(self, node, paths: list[str]) -> None:
+        """把拖入文件按目标输入节点类型识别/校验后写入 path 并同步面板/撤销栈。"""
+        kind = node.definition.kind
+        value, reason = resolve_dropped_path(kind, paths)
+        if reason:
+            self.statusBar().showMessage(f"未接受拖入文件：{reason}")
+            return
+        param_name = param_name_for(kind)
+        values = {**node.params, param_name: value}
+        self._params_changed(node, values)
+        node.panel.set_values(values)
+        self.settings.set_last_import_dir(str(Path(value).parent))
+        self.statusBar().showMessage(f"已载入路径：{value}（{node.NODE_NAME}）")
 
     def _select_node_from_panel(self, node) -> None:
         """点击节点内嵌组件（参数控件 / 接管控件 / 下拉）时，把画布选中态切到该节点。
