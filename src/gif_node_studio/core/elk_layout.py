@@ -30,8 +30,9 @@ ADR-0151 把 v2（``compound_layout``）冻结、v3 未达观感线；ADR-0152 �
 
 ## 组框
 
-- 内边距由**存档几何**派生（框 − 直属内容 bbox，下限 ``MIN_FRAME_PAD``），
-  而不是用 ELK 默认 padding——保住用户手调框的包裹风格（ADR-0151 缺陷 5）。
+- 内边距统一 ``MIN_FRAME_PAD``（四边 40px，贴合内容）；**不再**由存档几何派生
+  （ADR-0206 修订 ADR-0151 缺陷 5：存档里手调的大留白不再被继承，布局后框一律
+  收紧到统一边距；空框仍按固定尺寸块参与布局，尺寸保持不变）。
 - 空背景框（无成员、无嵌套）：按一件固定尺寸的内容块参与布局（与 v2 修法一致）。
 """
 
@@ -84,30 +85,13 @@ def _nesting(groups: list[GroupBox]) -> dict[str, str | None]:
     return nested
 
 
-def _padding(
-    g: GroupBox,
-    contents: list[tuple[float, float, float, float]],
-    saved: dict[str, tuple[float, float]],
-) -> tuple[float, float, float, float]:
-    """由存档几何派生 ``elk.padding``（top, left, bottom, right）。
+def _padding() -> tuple[float, float, float, float]:
+    """组框内边距（top, left, bottom, right）：统一 ``MIN_FRAME_PAD``（ADR-0206）。
 
-    ``contents`` 是直属内容（成员节点与嵌套子框）在**存档坐标**下的矩形；
-    内边距 = 框边到内容 bbox 的距离，下限 ``MIN_FRAME_PAD``（框跟着内容走，
-    但不会把子节点顶到边框上）。
+    不再由存档几何派生（ADR-0151 缺陷 5 的“保留用户手调框留白”被 ADR-0206 修订）：
+    布局后组框一律收紧到统一边距、贴合内容；空框不进入本函数（固定尺寸块）。
     """
-    if not contents:
-        return (MIN_FRAME_PAD, MIN_FRAME_PAD, MIN_FRAME_PAD, MIN_FRAME_PAD)
-    fx0, fy0, fx1, fy1 = _frame(g)
-    cx0 = min(c[0] for c in contents)
-    cy0 = min(c[1] for c in contents)
-    cx1 = max(c[2] for c in contents)
-    cy1 = max(c[3] for c in contents)
-    return (
-        max(MIN_FRAME_PAD, cy0 - fy0),
-        max(MIN_FRAME_PAD, cx0 - fx0),
-        max(MIN_FRAME_PAD, fy1 - cy1),
-        max(MIN_FRAME_PAD, fx1 - cx1),
-    )
+    return (MIN_FRAME_PAD, MIN_FRAME_PAD, MIN_FRAME_PAD, MIN_FRAME_PAD)
 
 
 # ---------------------------------------------------------------------------
@@ -215,7 +199,7 @@ def _build_graph(
     def group_json(gid: str) -> dict[str, Any]:
         g = group_by_id[gid]
         kids = members[gid] + children_of[gid]
-        pad = _padding(g, [content_rect[k] for k in kids], saved)
+        pad = _padding()
         return {
             "id": gid,
             "layoutOptions": {

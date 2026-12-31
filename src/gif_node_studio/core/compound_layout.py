@@ -58,6 +58,9 @@ from .graph_layout import (
     _squarify_layers,
 )
 
+# 组框统一内边距（像素，四边同值；ADR-0206 修订：不再继承存档手调留白）。
+FRAME_PAD = 40.0
+
 
 @dataclass(frozen=True)
 class GroupBox:
@@ -617,18 +620,13 @@ class _CompoundLayout:
                 mx, my = inner["pos"][m]
                 member_pos[m] = (bx + mx, by + my)
 
-        # 组块尺寸 = 内容 bbox + 内边距（存档框 vs 存档成员 bbox 派生）
+        # 组块尺寸 = 内容 bbox + 统一内边距（ADR-0206：不再继承存档留白）
         xs = [member_pos[m][0] for m in member_pos] + [member_pos[m][0] + self.by_id[m].width for m in member_pos]
         ys = [member_pos[m][1] for m in member_pos] + [member_pos[m][1] + self.by_id[m].height for m in member_pos]
         if not xs:
             xs, ys = [0, 0], [0, 26]
         bw, bh = max(xs) - min(xs), max(ys) - min(ys)
-        saved = _group_rect(self.groups[gid])
-        saved_bbox = self._saved_member_bbox(gid, list(member_pos))
-        pad_l = max(saved[0] - saved_bbox[0], 30)
-        pad_t = max(saved[1] - saved_bbox[1], 26)
-        pad_r = max(saved[2] - saved_bbox[2], 30)
-        pad_b = max(saved[3] - saved_bbox[3], 30)
+        pad_l = pad_t = pad_r = pad_b = FRAME_PAD
         # nest_inset：含嵌套子框时加大内边距，使嵌套框四周可见父框底色。
         if g["nested"]:
             pad_l = max(pad_l, self.nest_inset)
@@ -654,7 +652,10 @@ class _CompoundLayout:
             self.final[m] = (mx, my)
 
     def _saved_member_bbox(self, gid: str, members: list[str]) -> tuple[float, float, float, float]:
-        """存档几何下的成员包围盒（内边距派生用）；无成员时退回组框自身。"""
+        """存档几何下的成员包围盒（已不在内边距派生中使用，ADR-0206 留作诊断）。
+
+        无成员时退回组框自身。
+        """
         pts = []
         for m in members:
             x, y = self.saved_positions[m]

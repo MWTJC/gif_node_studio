@@ -137,8 +137,8 @@ def test_compound_containment_and_direction() -> None:
     _assert_no_overlap(pos, {n.id: n for n in nodes})
     _assert_direction(pos, edges)
     # 成员包含：a 在 inner，b/c/s 在 outer，inner 在 outer
-    inner = rects["inner"]
-    outer = rects["outer"]
+    inner = _rect_xywh(rects["inner"])
+    outer = _rect_xywh(rects["outer"])
     assert _contains(inner, _rects(pos, {n.id: n for n in nodes})["a"]), "a 应含于 inner"
     for nid in ("b", "c", "s"):
         assert _contains(outer, _rects(pos, {n.id: n for n in nodes})[nid]), f"{nid} 应含于 outer"
