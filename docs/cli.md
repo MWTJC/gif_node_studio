@@ -47,6 +47,9 @@
 - `connections` 每项 `{"out": [源节点 id, 输出端口名], "in": [目标节点 id, 输入端口名]}`，端口名见节点目录的 `inputs` / `outputs[].name`。
 - **参数取值**：数值参数写数字；勾选框写 `true/false`；下拉参数写**显示标签**（`params[].choices` 里的字符串，不是机器键）；颜色写 `#rrggbb` 字符串；文件/目录参数写路径字符串。
 - 缺失的参数回落节点默认值；未知参数键被丢弃并记 warning；下拉取值不在 `choices` 内回落默认值并记 warning。
+- **参数必须写在 `custom` 顶层**（反序列化只认这里的键）。只写 GUI 存档的嵌套副本
+  `custom: {"node_parameters": {...}}` 也会被读出来（加载时把嵌套里允许的键提升到
+  顶层并记 warning，ADR-0208）——两种写法都能跑；嵌套里的未知键不参与提升。
 - 执行只触发「输出到路径」节点（`kind = "path_export"`），每个目标各自跑其祖先链（共享祖先只执行一次）；方案**必须**至少含一个 `path_export`，且 `custom.output_path` 必填。
 - `output_path` 不得位于 `--cache` 根目录之下（会被判失败）。
 - `graph` 块、节点坐标/尺寸、颜色/字体等纯 UI 字段均可省略（自动默认）。

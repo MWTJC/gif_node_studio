@@ -22,8 +22,14 @@ NodeGraphQt 官方扩展点：``NodeGraph(undo_stack=..., viewer=...)``。
 外部文件拖放（ADR-0205）：资源管理器拖来的本地文件（``text/uri-list``）落在
 输入节点（视频/图片序列/GIF/ICO 输入）标题栏等画布可见区域时接受并发出
 ``files_dropped(paths, scene_pos)``（应用层按节点类型识别/校验路径）；落在其它
-节点或空白画布回落 ``super()``，保留库的会话 JSON 导入行为。节点面板（独立
+节点或空白画布回落 ``super()``（库的节点/文本拖放通道）。节点面板（独立
 顶层窗口）内的落点由 MainWindow 全局事件过滤器处理（面板层），不在本类。
+
+方案 JSON 拖放（ADR-0208）：本地文件里是单个 ``*.json`` 时**不再**回落 ``super()``
+——库的 ``import_session`` 旁路不经存档兼容清洗与 ``_bind_node`` 面板绑定（丢进来
+节点能画出来但面板没绑、方案名/撤销栈基线都不对）。改为在看板任务发
+``solution_dropped(path)``，由 MainWindow 走与「读取方案」同一条 ``load_preset_file``。
+一次多个 JSON 或 JSON 混其它文件 → 发 ``solution_drop_rejected(原因)``。
 """
 
 from __future__ import annotations
@@ -34,7 +40,7 @@ from NodeGraphQt.qgraphics.port import PortItem
 from NodeGraphQt.widgets.viewer import NodeViewer
 
 from ..nodes.registry import definition_by_type_identifier
-from ..core.file_drop import is_file_drop_target
+from ..core.file_drop import is_file_drop_target, resolve_solution_drop
 from .connection_rules import connection_type_mismatch
 from .widgets import NODE_KIND_MIME
 
@@ -65,6 +71,10 @@ class StudioViewer(NodeViewer):
     connection_rejected = QtCore.Signal(str)
     node_dropped = QtCore.Signal(str, QtCore.QPointF)
     files_dropped = QtCore.Signal(list, QtCore.QPointF)
+    # 方案 JSON 拖到画布（ADR-0208）：交给 MainWindow 的「读取方案」流程，
+    # 不走库的 import_session（那条路不经存档清洗与面板绑定）。
+    solution_dropped = QtCore.Signal(str)
+    solution_drop_rejected = QtCore.Signal(str)
 
     @staticmethod
     def _dragged_kind(mime) -> str:
@@ -149,8 +159,15 @@ class StudioViewer(NodeViewer):
             return
         super().contextMenuEvent(event)
 
+    def _solution_drop(self, mime) -> tuple[str | None, str | None]:
+        """拖入的本地文件是否为方案 JSON → (路径, 拒绝原因)；非 JSON 返回 (None, None)。"""
+        return resolve_solution_drop(self._local_file_paths(mime))
+
     def dragEnterEvent(self, event):
         if self._dragged_kind(event.mimeData()):
+            event.acceptProposedAction()
+            return
+        if self._solution_drop(event.mimeData())[0]:
             event.acceptProposedAction()
             return
         if self._local_file_paths(event.mimeData()):
@@ -162,6 +179,9 @@ class StudioViewer(NodeViewer):
 
     def dragMoveEvent(self, event):
         if self._dragged_kind(event.mimeData()):
+            event.acceptProposedAction()
+            return
+        if self._solution_drop(event.mimeData())[0]:
             event.acceptProposedAction()
             return
         if self._local_file_paths(event.mimeData()):
@@ -178,6 +198,17 @@ class StudioViewer(NodeViewer):
             event.setDropAction(QtCore.Qt.DropAction.CopyAction)
             event.accept()
             self.node_dropped.emit(kind, QtCore.QPointF(scene_pos))
+            return
+        solution_path, reason = self._solution_drop(event.mimeData())
+        if reason:
+            event.setDropAction(QtCore.Qt.DropAction.CopyAction)
+            event.accept()
+            self.solution_drop_rejected.emit(reason)
+            return
+        if solution_path:
+            event.setDropAction(QtCore.Qt.DropAction.CopyAction)
+            event.accept()
+            self.solution_dropped.emit(solution_path)
             return
         paths = self._local_file_paths(event.mimeData())
         if paths:

@@ -1,0 +1,127 @@
+"""节点说明配图（ADR-0207）：按节点 kind 自动拾取 data/help/<kind>.png|.gif。
+
+- core.help_media.help_media_for：命名规则（主图 png/gif + 追加图 _2/_3…）、非法 kind 与缺失目录安全返回空；
+- ui.widgets.HelpWidget：有配图即显示、换节点换图、无配图 / 默认文案清空；
+- 配图缩放「只缩不放」+ 设备像素比换算（175% 屏上 512 宽源图按物理宽绘制）；
+- 资产对账：data/help 下每个文件都对应一个注册节点 kind（拼错文件名会被这条抓出来）；
+- 目录位置在 data/ 之下（随 Nuitka 的 --include-data-dir data/ 进发行包，无需新指令）。
+"""
+
+from __future__ import annotations
+
+import os
+import re
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+from PySide6 import QtGui
+
+from gif_node_studio.core import paths
+from gif_node_studio.core.help_media import help_media_for
+
+pytestmark = pytest.mark.decision("207")
+
+
+def test_help_media_for_resolves_by_kind(tmp_path):
+    (tmp_path / "alpha.png").write_bytes(b"x")
+    (tmp_path / "alpha_2.png").write_bytes(b"x")
+    (tmp_path / "alpha_10.png").write_bytes(b"x")
+    (tmp_path / "beta.gif").write_bytes(b"x")
+    (tmp_path / "beta.png").write_bytes(b"x")
+
+    assert [p.name for p in help_media_for("alpha", base=tmp_path)] == [
+        "alpha.png",
+        "alpha_2.png",
+        "alpha_10.png",
+    ]
+    # 主图两种格式都在：PNG 在前、GIF 在后
+    assert [p.name for p in help_media_for("beta", base=tmp_path)] == ["beta.png", "beta.gif"]
+    # 无配图 / 目录不存在 / 非法 kind（路径穿越）→ 空列表，不抛异常
+    assert help_media_for("gamma", base=tmp_path) == []
+    assert help_media_for("alpha", base=tmp_path / "missing") == []
+    assert help_media_for("../alpha", base=tmp_path) == []
+    assert help_media_for("", base=tmp_path) == []
+
+
+def test_help_widget_shows_and_clears_media(qt_app):
+    from gif_node_studio.nodes.registry import definition_by_kind, node_help_by_kind
+    from gif_node_studio.ui.widgets import HelpWidget
+
+    widget = HelpWidget()
+    # 走真实资产目录：unsharp_mask 已有配图，invert 尚未配图
+    widget.show_definition(definition_by_kind("unsharp_mask"), node_help_by_kind("unsharp_mask"))
+    assert [p.name for p in widget.current_media_paths()] == ["unsharp_mask.png"]
+    assert len(widget._media_widgets) == 1
+
+    widget.show_definition(definition_by_kind("invert"), node_help_by_kind("invert"))
+    assert widget.current_media_paths() == []
+    assert widget._media_widgets == []
+
+    widget.show_definition(definition_by_kind("unsharp_mask"), node_help_by_kind("unsharp_mask"))
+    widget.show_default()
+    assert widget.current_media_paths() == []
+    assert widget._media_widgets == []
+
+
+def test_help_image_scales_down_only_and_respects_dpr(qt_app):
+    from gif_node_studio.ui.widgets import _HelpImage
+
+    source = QtGui.QPixmap(512, 256)
+    source.fill(QtGui.QColor("#336699"))
+    view = _HelpImage(source)
+    view.show()
+
+    # 面板可用宽 238 逻辑 px：按 DPR 换成物理目标宽（<= 源图宽）再缩放
+    view.resize(238, 119)
+    qt_app.processEvents()
+    shown = view.pixmap()
+    ratio = view.devicePixelRatioF() or 1.0
+    expected = min(512, int(round(238 * ratio)))
+    assert abs(shown.width() - expected) <= 1
+    assert abs(shown.deviceIndependentSize().width() - 238 * min(1.0, 512 / expected)) <= 1.5
+
+    # 可用宽大于源图：不放大（仍为源尺寸）
+    view.resize(1200, 600)
+    qt_app.processEvents()
+    assert view.pixmap().width() == 512 and view.pixmap().height() == 256
+
+
+def test_help_widget_plays_gif_and_stops_it(qt_app, tmp_path, monkeypatch):
+    from PIL import Image
+
+    from gif_node_studio.core import paths as paths_module
+    from gif_node_studio.nodes.registry import definition_by_kind
+    from gif_node_studio.ui import widgets as widgets_module
+    from gif_node_studio.ui.widgets import HelpWidget
+
+    # 两张纯色帧写成 <kind>.gif，注入临时配图目录
+    frames = [Image.new("RGBA", (64, 32), color) for color in ("#ff0000", "#0000ff")]
+    frames[0].save(tmp_path / "invert.gif", save_all=True, append_images=frames[1:], duration=60, loop=0)
+    monkeypatch.setattr(paths_module, "help_images_dir", lambda: tmp_path)
+
+    widget = HelpWidget()
+    widget.show_definition(definition_by_kind("invert"), "动图节点说明")
+    assert [p.name for p in widget.current_media_paths()] == ["invert.gif"]
+    movie_widget = widget._media_widgets[0]
+    assert isinstance(movie_widget, widgets_module._HelpMovie)
+    assert movie_widget._movie.isValid()
+
+    # 切到无配图节点 → QMovie 停止并从布局摘除
+    widget.show_definition(definition_by_kind("unsharp_mask"), "无配图")
+    assert widget.current_media_paths() == []
+    assert not movie_widget._movie.state() == movie_widget._movie.MovieState.Running
+
+
+def test_help_assets_match_registered_kinds():
+    """资产对账：data/help 下的每个文件都必须对应一个已注册节点 kind（防文件名拼错）。"""
+    from gif_node_studio.nodes.registry import node_definitions
+
+    kinds = {definition.kind for definition in node_definitions()}
+    folder = paths.help_images_dir()
+    assert folder.parent == paths.im_data_dir(), "配图目录必须在 data/ 之下才随包进发行包"
+    for asset in folder.iterdir() if folder.is_dir() else []:
+        assert asset.is_file(), f"配图目录不应有子目录：{asset}"
+        assert asset.suffix.lower() in {".png", ".gif"}, f"只接受 png / gif：{asset.name}"
+        kind = re.sub(r"_\d+$", "", asset.stem)  # 追加图 <kind>_2.png → <kind>
+        assert kind in kinds, f"配图文件名不是已注册节点 kind：{asset.name}（解析出 {kind}）"

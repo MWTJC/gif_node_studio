@@ -391,6 +391,9 @@ class MainWindow(QtWidgets.QMainWindow):
         viewer.node_dropped.connect(self._on_node_dropped)
         # 外部文件拖到输入节点（画布可见区域，ADR-0205）：Viewer 只报路径与落点。
         viewer.files_dropped.connect(self._on_files_dropped_to_canvas)
+        # 方案 JSON 拖到画布（ADR-0208）：走与「读取方案」同一条完整流程。
+        viewer.solution_dropped.connect(self.load_preset_file)
+        viewer.solution_drop_rejected.connect(self._on_solution_drop_rejected)
         self.graph = NodeGraph(undo_stack=undo_stack, viewer=viewer)
         # 节点图壳色（ADR-0117 方案 A）：画布/网格/选中描边；节点体/边框在
         # StudioNode 构造时设置（node_base.py），两者读同一 DARK 令牌。
@@ -2073,6 +2076,10 @@ class MainWindow(QtWidgets.QMainWindow):
         """拖拽建线被拦截的原因提示：状态栏显示 3 秒（ADR-0161，不再阻塞弹窗）。"""
         self.statusBar().showMessage(message, 3000)
 
+    def _on_solution_drop_rejected(self, message: str) -> None:
+        """拖入方案 JSON 被拒的原因（多文件 / 混入其它文件）→ 状态栏 3 秒。"""
+        self.statusBar().showMessage(f"未读取拖入的方案：{message}", 3000)
+
 
     def _on_port_connected(self, input_port, output_port):
         """连线建立后的兜底遥测（交互式拖拽已在 StudioViewer 建线前拦截，ADR-0161）。
@@ -2999,6 +3006,17 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         path, _ = QtWidgets.QFileDialog.getOpenFileName(None, "读取节点预设", "", "节点方案 (*.json)")
         if not path: return
+        self.load_preset_file(path)
+
+    def load_preset_file(self, path: str) -> None:
+        """按路径读取方案（「读取方案」对话框与方案 JSON 拖到画布共用，ADR-0208）。
+
+        含忙碌/未保存确认（ADR-0085）、旧存档兼容清洗、反序列化、面板绑定与
+        调整报告；替代库 ``import_session`` 那条不经清洗与面板绑定的旁路。
+        """
+        if self.worker.busy: self.statusBar().showMessage("节点运行中，暂不能读取预设"); return
+        if not self._confirm_open_new():
+            return
         # 阻塞处理：反序列化（NodeGraphQt 建图）与面板绑定（Qt 控件）必须在
         # 主线程，弱机器上大方案（数十节点）可能阻塞数秒——无法安全异步化
         # （QGraphicsScene/QWidget 线程限制），故在**阻塞前**先展示加载状态 +

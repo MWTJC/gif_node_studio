@@ -29,9 +29,32 @@ INPUT_DROP_TARGETS: dict[str, tuple[str, frozenset[str], bool, str]] = {
 }
 
 
+#: 方案 JSON（NodeGraphQt 会话文件）——拖到画布 = 「读取方案」，不是输入节点路径。
+SOLUTION_EXTS = frozenset({".json"})
+
+
 def is_file_drop_target(kind: str) -> bool:
     """该节点 kind 是否接受外部媒体文件拖放。"""
     return kind in INPUT_DROP_TARGETS
+
+
+def resolve_solution_drop(paths: list[str]) -> tuple[str | None, str | None]:
+    """拖入的本地文件是否是「方案 JSON」→ ``(方案路径, 拒绝原因)``。
+
+    纯媒体文件返回 ``(None, None)`` = 不是方案拖放（交给输入节点路径逻辑）。
+    命中 = 恰好一个 ``*.json`` 且没有混入其它文件；否则给中文拒绝原因。
+    """
+    if not paths:
+        return None, None
+    jsons = [raw for raw in paths if Path(raw).suffix.lower() in SOLUTION_EXTS]
+    if not jsons:
+        return None, None
+    others = [raw for raw in paths if Path(raw).suffix.lower() not in SOLUTION_EXTS]
+    if others:
+        return None, f"拖入方案 JSON 时不能同时包含其它文件（{Path(others[0]).name}）"
+    if len(jsons) > 1:
+        return None, f"一次只能拖入 1 个方案 JSON（收到 {len(jsons)} 个）"
+    return str(Path(jsons[0])), None
 
 
 def param_name_for(kind: str) -> str:

@@ -79,3 +79,11 @@ def im_data_dir() -> Path:
     """im的自定义图样与固定调色板位置
     """
     return app_root_dir() / "data"
+
+
+def help_images_dir() -> Path:
+    """节点说明配图目录：``data/help/``（在 ``data/`` 之下，随打包指令一起进发行包）。
+
+    命名与规格见 ``core/help_media.py`` 与 ``docs/node-authoring-guide.md``（ADR-0207）。
+    """
+    return im_data_dir() / "help"

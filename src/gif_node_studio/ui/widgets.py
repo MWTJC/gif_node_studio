@@ -2,15 +2,94 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from NodeGraphQt import BackdropNode
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtWidgets import QSpacerItem
 
+from loguru import logger
+
+from ..core.help_media import help_media_for
 from ..media.media_info import display_metadata
 
 # 节点库拖到画布的 MIME（ADR-0176）：负载 = 节点 kind（UTF-8）。
 # 不借用库自带的 nodegraphqt/nodes（原生拖放通道）与 text/uri-list（文件拖入导入）。
 NODE_KIND_MIME = "application/x-gif-node-studio.node-kind"
+
+
+class _HelpImage(QtWidgets.QLabel):
+    """节点说明静态配图（PNG）：按面板可用宽度缩放，只缩不放（ADR-0207）。
+
+    以设备像素比换算出物理像素目标宽再取最小（<= 源图宽）：512 宽的配图在
+    175% 缩放的屏上按 430 物理像素绘制仍清晰；源图比可用宽度小时按原尺寸显示，
+    不放大（放大必发虚）。
+    """
+
+    def __init__(self, source: QtGui.QPixmap, parent=None):
+        super().__init__(parent)
+        self._source = source
+        self.setAlignment(QtCore.Qt.AlignmentFlag.AlignHCenter | QtCore.Qt.AlignmentFlag.AlignTop)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Fixed)
+
+    def resizeEvent(self, event):
+        self._rescale()
+        super().resizeEvent(event)
+
+    def _rescale(self) -> None:
+        if self._source.isNull():
+            return
+        ratio = self.devicePixelRatioF() or 1.0
+        target = int(round(max(self.width(), 0) * ratio))
+        if target <= 0:
+            return
+        if target >= self._source.width():
+            pixmap = QtGui.QPixmap(self._source)  # 只缩不放：保留原尺寸与 DPR
+        else:
+            pixmap = self._source.scaledToWidth(
+                target, QtCore.Qt.TransformationMode.SmoothTransformation
+            )
+            pixmap.setDevicePixelRatio(ratio)
+        self.setPixmap(pixmap)
+
+
+class _HelpMovie(QtWidgets.QLabel):
+    """节点说明动图（GIF）：QMovie 播放，按可用宽度缩放（只缩不放，ADR-0207）。"""
+
+    def __init__(self, path: Path, parent=None):
+        super().__init__(parent)
+        self.setAlignment(QtCore.Qt.AlignmentFlag.AlignHCenter | QtCore.Qt.AlignmentFlag.AlignTop)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Fixed)
+        self._movie = QtGui.QMovie(str(path), parent=self)
+        if not self._movie.isValid():
+            raise ValueError(f"动图无法播放：{path}")
+        self._native = self._movie.currentImage().size()
+        if not self._native.isValid() or self._native.isEmpty():
+            self._movie.jumpToFrame(0)
+            self._native = self._movie.currentImage().size()
+        self.setMovie(self._movie)
+        self._movie.start()
+
+    def resizeEvent(self, event):
+        self._rescale()
+        super().resizeEvent(event)
+
+    def _rescale(self) -> None:
+        if self._native.isEmpty():
+            return
+        ratio = self.devicePixelRatioF() or 1.0
+        target = int(round(max(self.width(), 0) * ratio))
+        if target <= 0:
+            return
+        target = min(target, self._native.width())  # 只缩不放
+        height = max(1, int(round(self._native.height() * target / self._native.width())))
+        self._movie.setScaledSize(QtCore.QSize(target, height))
+        self.setFixedSize(
+            max(1, int(round(target / ratio))), max(1, int(round(height / ratio)))
+        )
+
+    def stop(self) -> None:
+        self._movie.stop()
 
 
 class HelpWidget(QtWidgets.QWidget):
@@ -19,6 +98,15 @@ class HelpWidget(QtWidgets.QWidget):
         layout = QtWidgets.QVBoxLayout(self)
         self.title = QtWidgets.QLabel("节点说明")
         self.title.setStyleSheet("font-size:18px;font-weight:bold")
+        # 内容区（节点说明 + 输出元数据）放进滚动区：加配图后内容会超过停靠面板
+        # 高度，纵向滚动条按需出现（不长期占横向空间，面板宽度保持 280，ADR-0207）。
+        self.scroll = QtWidgets.QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content = QtWidgets.QWidget()
+        content_layout = QtWidgets.QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
         # 用 QGroupBox 对右侧面板的输出文本内容进行分割：节点说明一组、输出元数据一组，标题即分组名，便于按区块阅读。
         self.info_box = QtWidgets.QGroupBox("节点说明")
         info_layout = QtWidgets.QVBoxLayout(self.info_box)
@@ -26,19 +114,64 @@ class HelpWidget(QtWidgets.QWidget):
         self.text = QtWidgets.QLabel("选择节点以查看用途与操作说明。")
         self.text.setWordWrap(True)
         self.text.setAlignment(QtCore.Qt.AlignmentFlag.AlignTop)
+        # 配图列：按节点 kind 自动拾取 data/help/<kind>.png|.gif（或 _2.png…），无图则空
+        self.images_layout = QtWidgets.QVBoxLayout()
         info_layout.addWidget(self.category)
         info_layout.addWidget(self.text)
-        info_layout.addItem(QSpacerItem(20, 20, QtWidgets.QSizePolicy.Policy.Minimum, QtWidgets.QSizePolicy.Policy.Expanding))
+        info_layout.addLayout(self.images_layout)
         self.metadata_box = QtWidgets.QGroupBox("输出元数据")
         metadata_layout = QtWidgets.QVBoxLayout(self.metadata_box)
         self.metadata = QtWidgets.QLabel("运行节点后将在此显示输出元数据。")
         self.metadata.setWordWrap(True)
         self.metadata.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         metadata_layout.addWidget(self.metadata)
-        metadata_layout.addItem(QSpacerItem(20, 20, QtWidgets.QSizePolicy.Policy.Minimum, QtWidgets.QSizePolicy.Policy.Expanding))
+        content_layout.addWidget(self.info_box)
+        content_layout.addWidget(self.metadata_box)
+        content_layout.addItem(QSpacerItem(20, 20, QtWidgets.QSizePolicy.Policy.Minimum, QtWidgets.QSizePolicy.Policy.Expanding))
+        self.scroll.setWidget(content)
         layout.addWidget(self.title)
-        layout.addWidget(self.info_box)
-        layout.addWidget(self.metadata_box, 1)
+        layout.addWidget(self.scroll, 1)
+        self._media_widgets: list[QtWidgets.QWidget] = []
+        self._media_paths: list[Path] = []
+
+    # --- 配图（ADR-0207） ---
+
+    def _clear_media(self) -> None:
+        """移除当前配图（GIF 先停 QMovie，避免旧动画继续占用定时器）。"""
+        for widget in self._media_widgets:
+            stop = getattr(widget, "stop", None)
+            if callable(stop):
+                stop()
+            self.images_layout.removeWidget(widget)
+            widget.setParent(None)
+            widget.deleteLater()
+        self._media_widgets = []
+        self._media_paths = []
+
+    def _set_media(self, kind: str) -> None:
+        """按节点 kind 换配图；无配图 → 清空（面板照旧只显示文字）。"""
+        self._clear_media()
+        for path in help_media_for(kind):
+            widget: QtWidgets.QWidget | None = None
+            try:
+                if path.suffix.lower() == ".gif":
+                    widget = _HelpMovie(path)
+                else:
+                    pixmap = QtGui.QPixmap(str(path))
+                    if pixmap.isNull():
+                        logger.warning("节点说明配图无法读取，已跳过：{}", path)
+                        continue
+                    widget = _HelpImage(pixmap)
+            except Exception as exc:  # 配图坏了不影响面板文字
+                logger.warning("节点说明配图加载失败（{}）：{}", exc, path)
+                continue
+            self.images_layout.addWidget(widget)
+            self._media_widgets.append(widget)
+            self._media_paths.append(path)
+
+    def current_media_paths(self) -> list[Path]:
+        """当前显示的配图文件路径（测试/自检用）。"""
+        return list(self._media_paths)
 
     def show_node(self, node):
         if isinstance(node, BackdropNode):
@@ -47,6 +180,7 @@ class HelpWidget(QtWidgets.QWidget):
         self.category.setText(f"类型：{node.definition.category.value}")
         self.text.setText(node.help)
         self.metadata.setText(self._metadata_text(node))
+        self._set_media(getattr(node.definition, "kind", ""))
 
     @staticmethod
     def _metadata_text(node) -> str:
@@ -68,6 +202,7 @@ class HelpWidget(QtWidgets.QWidget):
         self.category.setText(f"类型：{definition.category.value}")
         self.text.setText(help_text)
         self.metadata.setText("")
+        self._set_media(getattr(definition, "kind", ""))
 
     def show_default(self) -> None:
         """无悬停按钮、无选中节点时的默认占位文案。"""
@@ -75,6 +210,7 @@ class HelpWidget(QtWidgets.QWidget):
         self.category.setText("")
         self.text.setText("选择节点以查看用途与操作说明。")
         self.metadata.setText("运行节点后将在此显示输出元数据。")
+        self._clear_media()
 
 
 class LibraryButton(QtWidgets.QPushButton):

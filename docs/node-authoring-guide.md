@@ -112,6 +112,24 @@ class 某Node(SequenceNode):   # 族基类只提供 require_input/sequence 校�
 - 其它软件也有的通用名词（容差、羽化、缩放算法）默认用户认识，
   不要展开教学。
 
+### help 配图：`data/help/<kind>.png`（ADR-0207）
+
+节点说明面板（右侧「用法说明/元数据」）除文案外可按节点配图，**放文件即生效**，
+不用改节点代码、不用重新编译资源：
+
+- 目录：`src/gif_node_studio/data/help/`（`core/paths.help_images_dir()`；随
+  Nuitka `--include-data-dir data/` 一起进发行包，无额外打包指令）。
+- 命名：文件名 = 节点 `kind`。主图 `<kind>.png`（静态）或 `<kind>.gif`（动图，
+  QMovie 播放）；追加图 `<kind>_2.png`、`<kind>_3.png` … 按序号排列。无文件 →
+  面板照旧只显示文字（`core/help_media.help_media_for` 返回空）。
+- 尺寸约定：**512×256（2×）**，即示例方案 `samples/一对一.json` 把
+  「单倍高度」设成 **256** 出的图（该参数带动画布与素材缩放链，128 时是 256×128）。
+  面板固定 280 宽、可用宽约 238 逻辑 px，加载时「**只缩不放**」并按设备像素比换算
+  物理目标宽（175% 屏 = 416 物理 px）——所以 2× 源图在 175%/200% 屏上仍清晰，
+  256 宽的图会被放大 1.68 倍发虚（实测）。
+- 文件名拼错是静默无图：`tests/test_help_media.py` 的资产对账用例会把
+  `data/help/` 里的每个文件与 `NODE_CLASSES` 的 kind 对照，拼错即失败。
+
 ## 4. 注册（唯一有序注册表）
 
 - `nodes/registry.py`：`NODE_CLASSES` 里 import 与 tuple 均按分类就近插入

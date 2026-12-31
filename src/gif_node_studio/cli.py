@@ -143,6 +143,8 @@ def _run_solution(graph, path: Path, workspace: Path, cache_root: Path) -> None:
         logger.warning("方案 {} 读取调整：{}", path, message)
     for title, type_, keys in report.dropped_params:
         logger.warning("方案 {} 读取调整：「{}」({}) 丢弃过时参数 {}", path, title, type_, ", ".join(keys))
+    for title, type_, keys in report.hoisted_params:
+        logger.warning("方案 {} 读取调整：「{}」({}) 参数取自 custom.node_parameters（提升到 custom 顶层）: {}", path, title, type_, ", ".join(keys))
     for title, param, old in report.reset_choices:
         logger.warning("方案 {} 读取调整：「{}」参数「{}」取值 {} 已不存在，恢复默认值", path, title, param, old)
 

@@ -72,6 +72,9 @@ class SessionLoadReport:
     # 端口类型不符被剔除的存档连线（原因文案，ADR-0161）
     remapped_connections: list[str] = field(default_factory=list)
     # 已删除输出端口（ADR-0187）的旧连线改接 / 剔除说明
+    hoisted_params: list[tuple[str, str, tuple[str, ...]]] = field(default_factory=list)
+    # (节点标题, type_, 由 custom.node_parameters 提升到 custom 顶层的参数键) —
+    # 手写精简方案只写嵌套字典时补齐（ADR-0208）；不算「不兼容」，不进调整弹窗
 
     def has_adjustments(self) -> bool:
         return bool(
@@ -245,8 +248,17 @@ def sanitize_session_data(data: dict, factory) -> SessionLoadReport:
                 custom.pop(key)
         if definition is not None:
             reported: set[str] = set()
-            _coerce_choices(custom, definition, title, reported)
             nested = custom.get("node_parameters")
+            if isinstance(nested, dict):
+                # 手写/精简方案可能只写 GUI 存档的嵌套副本（custom.node_parameters）：
+                # NodeGraphQt 反序列化只认 custom 顶层键 → 先把嵌套里允许的键提升到
+                # 顶层（已有顶层键不覆盖），否则参数会静默回落默认值（ADR-0208）。
+                hoisted = tuple(key for key in nested if key in allowed and key not in custom)
+                for key in hoisted:
+                    custom[key] = nested[key]
+                if hoisted:
+                    report.hoisted_params.append((title, str(identifier), hoisted))
+            _coerce_choices(custom, definition, title, reported)
             if isinstance(nested, dict):
                 _coerce_choices(nested, definition, title, reported)
     # 端口改名兼容：在 graph.load_session 之前改写连线端点（见 _PORT_RENAME_MAP）。
