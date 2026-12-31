@@ -855,15 +855,24 @@ class MainWindow(QtWidgets.QMainWindow):
         唯一选中节点存在时（ADR-0186）自动把它与新节点连线并把新节点放到其右侧、
         视野跟随新节点；Shift+Enter（``auto_connect=False``）只添加不连线。
         无焦点节点 / 多个焦点节点 / 端口类型无唯一匹配组合 → 不连线（照常添加）。
+
+        背景框是特例（ADR-0203）：它不在 ``NODE_CLASSES``（不是 StudioNode，
+        ``create_node`` / ``definition_by_kind`` 查不到），鼠标点库按钮走
+        ``create_backdrop()``（有选中节点则覆盖其范围、否则画布中央）——
+        Enter / Shift+Enter 与鼠标点击完全一致，不参与自动连线。
         """
         button = self._hovered_button
         if button is None or button.isHidden():
             return
+        kind = button.definition.kind
+        if kind == backdrop_definition().kind:
+            self.create_backdrop()
+            return
         source = self._single_selected_studio_node() if auto_connect else None
         if source is None:
-            self.create_node(button.definition.kind)
+            self.create_node(kind)
             return
-        self._create_node_connected(source, button.definition.kind)
+        self._create_node_connected(source, kind)
 
     def _single_selected_studio_node(self):
         """画布上恰好选中 1 个节点且它是 StudioNode 时返回之，否则 None。"""
@@ -1255,6 +1264,10 @@ class MainWindow(QtWidgets.QMainWindow):
         """
         viewer = self.graph.viewer()
         center = scene_pos if scene_pos is not None else viewer.mapToScene(viewer.viewport().rect().center())
+        if kind == backdrop_definition().kind:
+            # 背景框不是 StudioNode（不在 NODE_CLASSES）：防御性兜底走 create_backdrop
+            # （与库按钮点击一致；ADR-0203），避免 node_class_by_kind 抛 KeyError。
+            return self.create_backdrop()
         node_class = node_class_by_kind(kind)
         node = self.graph.create_node(
             f"{node_class.__identifier__}.{node_class.__name__}",
