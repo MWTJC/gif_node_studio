@@ -28,6 +28,7 @@ from .definitions import (
     IntParam,
     NodeCategory,
     NodeDefinition,
+    OverlayPositionParam,
     PanelSpec,
     PortDefinition,
     PortType,
@@ -37,6 +38,7 @@ from .definitions import (
 from .icon_resource import category_icon
 from .metadata_spec import SEQUENCE_META, MetadataSpec, MetaField
 from .node_base import StudioNode
+from .overlay_position import make_overlay_position_panel
 from .parameter_panel import ParameterPanel
 from .razor_strip import make_razor_panel
 from .trim_strip import make_trim_panel
@@ -151,9 +153,11 @@ class SequenceAddNode(SequenceNode):
 class SequenceOverlayNode(SequenceNode):
     """序列叠加：输入基础序列A/叠加序列B，把 B 层叠到 A 上（平面叠加，逐帧合成）。
 
-    处理：backend.overlay_sequences(a, b, resample, strategy, blend)
-    参数：resample/strategy/blend（ChoiceParam 下拉）
-    组件：帧滑条（PanelSpec.scrub_frames）
+    处理：backend.overlay_sequences(a, b, resample, strategy, blend, offset_x, offset_y)
+    参数：resample/strategy/blend（ChoiceParam 下拉）+ offset_x/offset_y（中心偏移 %，
+          ±100 默认 0，被 OverlayPositionParam 接管：面板用可视化定位画布拖拽读写）
+    组件：可视化定位（OverlayPositionParam 接管，画布占预览区，参数逐帧同构锚定
+          首帧；无帧滑条——ADR-0144 豁免②，与画面裁剪同款）
 
     端口位约定：第一端口 = 基础序列 A（不显示端口名，决定画布/输出长度）；
     第二端口 = 「叠加物」（层叠到 A 上的 B）。
@@ -178,8 +182,19 @@ class SequenceOverlayNode(SequenceNode):
                     ChoiceParam("strategy", "缩放策略", options=SCALE_STRATEGY),
                     # 混合模式（ADR-0181）；默认「正常（覆盖）」= 旧行为。
                     ChoiceParam("blend", "混合模式", options=BLEND_MODE),
+                    # 中心偏移（ADR-0198）：叠加物中心相对画布中心的位移，按画布
+                    # 宽/高百分比计（正 X 右、正 Y 下）；被 OverlayPositionParam 接管。
+                    FloatParam("offset_x", "中心偏移 X %", default=0.0, minimum=-100, maximum=100),
+                    FloatParam("offset_y", "中心偏移 Y %", default=0.0, minimum=-100, maximum=100),
+                    OverlayPositionParam(
+                        "position", "可视化定位",
+                        owned=("offset_x", "offset_y"),
+                        linked=("strategy",),
+                        data_source="overlay_frames",
+                        widget_factory=make_overlay_position_panel,
+                    ),
                 ),
-                panel=PanelSpec(scrub_frames=True),
+                panel=PanelSpec(),
             ),
             help=(
                 "输入图片序列（基础，画布/底层）与叠加物（要叠在上面的序列）\n"
@@ -188,6 +203,8 @@ class SequenceOverlayNode(SequenceNode):
                 "缩放算法：放大/缩小时的画面重采样方式\n"
                 "缩放策略：叠加画面不满画布/超出画布时的摆放方式\n"
                 "混合模式：两层怎么混（正常=直接覆盖；其余为正片叠底/滤色/叠加等混合公式）\n"
+                "中心偏移 X/Y %：叠加物中心相对画布中心的偏移（按画布宽/高百分比，正 X 右、正 Y 下）；"
+                "也可在「可视化定位」画布里直接拖动叠加物\n"
                 "输出图片序列"
             ),
         )
@@ -206,6 +223,8 @@ class SequenceOverlayNode(SequenceNode):
             resample=RESAMPLE.key_of(params["resample"]),
             strategy=SCALE_STRATEGY.key_of(params["strategy"]),
             blend=BLEND_MODE.key_of(params["blend"]),
+            offset_x=float(params.get("offset_x", 0.0)),
+            offset_y=float(params.get("offset_y", 0.0)),
         )
 
 

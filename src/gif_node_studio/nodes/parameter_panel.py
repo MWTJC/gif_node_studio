@@ -454,7 +454,8 @@ class ParameterPanel(QtWidgets.QWidget):
             # 不加载、不持有任何预览资源（预览框本身已隐藏不占行）。
             return
         if path is None and any(
-            takeover.data_source == "sequence_frames" for takeover in self._takeovers
+            takeover.data_source in ("sequence_frames", "overlay_frames")
+            for takeover in self._takeovers
         ):
             # 胶片条类接管（序列剃刀）：内容由 ``feed_sequence_frames`` 显式
             # 管理——``preview_path_for_node`` 在调用本方法前已把上游全帧喂入，
@@ -703,7 +704,8 @@ class ParameterPanel(QtWidgets.QWidget):
         """接管组件声明的外部数据源需求（ui 层据此喂数据，替代 KIND 特判）。
 
         取值：``"sequence_frames"``（上游序列全帧）/ ``"first_frame"``（上游
-        首帧/清单预览），或空集（无需外部数据）。
+        首帧/清单预览）/ ``"overlay_frames"``（两个输入各取首帧，ADR-0198），
+        或空集（无需外部数据）。
         """
         return frozenset(p.data_source for p in self._takeovers if p.data_source)
 
@@ -715,3 +717,12 @@ class ParameterPanel(QtWidgets.QWidget):
         for param in self._takeovers:
             if param.data_source == "sequence_frames":
                 self._takeover_widgets[param.name].set_frames(list(frames or []))
+
+    def feed_overlay_frames(self, base, overlay) -> None:
+        """喂入两个输入的首帧给声明 ``data_source="overlay_frames"`` 的接管控件。
+
+        ``base`` = 基础序列首帧（画布基准），``overlay`` = 叠加物首帧；None 清空对应图。
+        """
+        for param in self._takeovers:
+            if param.data_source == "overlay_frames":
+                self._takeover_widgets[param.name].set_images(base, overlay)

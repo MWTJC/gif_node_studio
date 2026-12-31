@@ -160,8 +160,12 @@ class MediaBackend:
     def scale_percent_sequence(self, artifact: SequenceArtifact, *, percent: int = 100, resample: str = 'lanczos'):
         return backend_sequence.scale_percent_sequence(self.workspace, self._progress, artifact, percent=percent, resample=resample)
 
-    def overlay_sequences(self, a: SequenceArtifact, b: SequenceArtifact, *, resample: str='lanczos', strategy: str='fit', blend: str='over'):
-        return backend_sequence.overlay_sequences(self.workspace, self._progress, a, b, resample=resample, strategy=strategy, blend=blend)
+    def overlay_sequences(self, a: SequenceArtifact, b: SequenceArtifact, *, resample: str='lanczos', strategy: str='fit', blend: str='over', offset_x: float=0.0, offset_y: float=0.0):
+        return backend_sequence.overlay_sequences(
+            self.workspace, self._progress, a, b,
+            resample=resample, strategy=strategy, blend=blend,
+            offset_x=offset_x, offset_y=offset_y,
+        )
 
     def split_channels(self, artifact: SequenceArtifact, *, clean_transparent: bool=True):
         return backend_sequence.split_channels(

@@ -2292,6 +2292,14 @@ class MainWindow(QtWidgets.QMainWindow):
             source = self._upstream_sequence_frames(node)
             node.panel.feed_sequence_frames(source.frames if source else [])
             return None
+        if "overlay_frames" in sources:
+            # 可视化定位接管（序列叠加，ADR-0198）：喂两个输入各自的首帧——
+            # 基础序列（画布基准）+ 叠加物（被拖动的层），不依赖本节点是否运行；
+            # 无上游/未连线的输入为 None（控件显示无预览）。
+            base = self._upstream_port_first_frame_path(node, "序列A")
+            overlay = self._upstream_port_first_frame_path(node, "叠加物")
+            node.panel.feed_overlay_frames(base, overlay)
+            return None
         if "first_frame" in sources:
             # 裁剪框类接管（可视化裁剪）：面板 overlay 显示「未应用本节点
             # 裁剪」的源图（上游输出序列首帧/清单预览，不依赖本节点是否已
@@ -2340,6 +2348,26 @@ class MainWindow(QtWidgets.QMainWindow):
             return Path(output.preview)
         if output.sources:
             return Path(output.sources[0])
+        return None
+
+    def _upstream_port_first_frame_path(self, node, input_name):
+        """指定输入端口的上游首帧路径（多输入接管控件用，ADR-0198）。
+
+        只沿 ``input_name`` 这一个输入端口找上游（「序列叠加」的 序列A / 叠加物 各取
+        各的首帧）；多输出上游按实际连接的输出端口名取分支（同 ``_upstream_first_frame_path``）。
+        """
+        port = node.inputs().get(input_name)
+        if port is None:
+            return None
+        for output_port in port.connected_ports():
+            upstream = output_port.node()
+            data = _resolve_port_preview(
+                upstream.preview_output or upstream.output_data, output_port
+            )
+            if isinstance(data, SequenceArtifact) and data.frames:
+                return Path(data.frames[0])
+            if isinstance(data, MediaManifest) and data.preview:
+                return Path(data.preview)
         return None
 
     def _upstream_first_frame_path(self, node):

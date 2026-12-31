@@ -259,6 +259,15 @@ class CropOverlayParam(TakeoverParam):
 
 
 @dataclass(frozen=True)
+class OverlayPositionParam(TakeoverParam):
+    """序列叠加可视化定位接管声明（ADR-0198）：接管 ``offset_x/offset_y``
+    两参数（中心偏移百分比），保留缩放策略下拉（``linked``）常规行并与画布
+    摆放联动。纯声明（``default=None``），不进入节点模型属性；数据源 =
+    两个输入各取首帧（``data_source="overlay_frames"``）。
+    """
+
+
+@dataclass(frozen=True)
 class CurveParam(TakeoverParam):
     """曲线接管声明（ADR-0181）：``curve`` 参数值 = 归一化控制点列表
     ``[[x, y], ...]``（0..1，x 严格递增，端点可自由移动）；面板用曲线编辑画布

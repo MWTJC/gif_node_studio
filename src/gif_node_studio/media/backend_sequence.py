@@ -663,7 +663,7 @@ def merge_channels(workspace, progress, red: SequenceArtifact | None, green: Seq
     paths = _parallel_pil_export(progress, total, output, "RGBA 通道合并", process)
     return SequenceArtifact(paths, width, height, True, str(output))
 
-def overlay_sequences(workspace, progress, a: SequenceArtifact, b: SequenceArtifact, *, resample: str='lanczos', strategy: str='fit', blend: str='over'):
+def overlay_sequences(workspace, progress, a: SequenceArtifact, b: SequenceArtifact, *, resample: str='lanczos', strategy: str='fit', blend: str='over', offset_x: float=0.0, offset_y: float=0.0):
     """序列叠加（序列A/序列B → 序列）：以 A 的画布与长度为基准，把 B 层叠到 A 上。
 
     - 逐帧合成：输出第 i 帧 = ``alpha_composite(A[i], B[i])``——B 作为
@@ -675,6 +675,10 @@ def overlay_sequences(workspace, progress, a: SequenceArtifact, b: SequenceArtif
       一致（``options.RESAMPLE`` / ``options.SCALE_STRATEGY``，语义见
       ``concat_sequences``）；``none``（不缩放）时 B 保持原尺寸、单轴
       超出画布居中裁剪、未覆盖区域透明；
+    - ``offset_x`` / ``offset_y``（百分比，ADR-0198）：叠加物**中心**相对画布
+      中心的偏移，按 A 画布宽/高计（正 X 向右、正 Y 向下）；在 ``_scale_to_canvas``
+      之后把整张「叠加层画布」平移 ``round(offset/100 × 尺寸)`` 像素再合成，
+      移出画布的部分自然裁掉、移空的一侧透明。默认 0 = 旧行为逐像素一致；
     - 输出分辨率 = A 的分辨率，``has_alpha`` 恒为 True；
     - ``blend``（机器键，``options.BLEND_MODE``，默认 ``over`` = 旧行为
       ``Image.alpha_composite``）：其余 10 种为图像混合模式（ADR-0181）。非 over 模式下
@@ -695,6 +699,9 @@ def overlay_sequences(workspace, progress, a: SequenceArtifact, b: SequenceArtif
     target_w, target_h = a.width, a.height
     total = len(a.frames)
     resampler = RESAMPLE.value_for_key(resample)
+    offset_x, offset_y = float(offset_x), float(offset_y)
+    dx = round(offset_x / 100.0 * target_w)
+    dy = round(offset_y / 100.0 * target_h)
 
     def process(index: int) -> Image.Image:
         with Image.open(a.frames[index]) as image:
@@ -702,6 +709,8 @@ def overlay_sequences(workspace, progress, a: SequenceArtifact, b: SequenceArtif
         with Image.open(b.frames[index % len(b.frames)]) as image:
             overlay = image.convert("RGBA")
         top = _scale_to_canvas(overlay, target_w, target_h, strategy, resampler)
+        if dx or dy:
+            top = _shift_overlay_canvas(top, dx, dy)
         if blend == "over":
             return Image.alpha_composite(base, top)
         return _blend_frames(base, top, blend)
@@ -1337,6 +1346,25 @@ def _scale_to_canvas(
     canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     canvas.alpha_composite(scaled, dest=((width - new_w) // 2, (height - new_h) // 2))
     return canvas
+
+def _shift_overlay_canvas(top: Image.Image, dx: int, dy: int) -> Image.Image:
+    """把画布尺寸的叠加层整体平移 (dx, dy) 像素（空出区域透明，移出部分裁掉）。
+
+    ``Image.alpha_composite`` 的 dest/source 不允许负值，这里先按符号分拆出
+    源裁剪区与目标落点再做一次 alpha 合成（straight alpha 平移不变色）。
+    """
+    width, height = top.size
+    out = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    src_x, src_y = max(0, -dx), max(0, -dy)
+    dst_x, dst_y = max(0, dx), max(0, dy)
+    copy_w = min(width - src_x, width - dst_x)
+    copy_h = min(height - src_y, height - dst_y)
+    if copy_w <= 0 or copy_h <= 0:
+        return out
+    piece = top.crop((src_x, src_y, src_x + copy_w, src_y + copy_h))
+    out.alpha_composite(piece, dest=(dst_x, dst_y))
+    return out
+
 
 def _wrap_shift_array(array: np.ndarray, shift: float, axis: int, mode: str) -> np.ndarray:
     """沿指定轴做无缝循环位移：``out[i] = in[(i − shift) mod n]``。
