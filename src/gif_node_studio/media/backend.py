@@ -163,8 +163,10 @@ class MediaBackend:
     def overlay_sequences(self, a: SequenceArtifact, b: SequenceArtifact, *, resample: str='lanczos', strategy: str='fit', blend: str='over'):
         return backend_sequence.overlay_sequences(self.workspace, self._progress, a, b, resample=resample, strategy=strategy, blend=blend)
 
-    def split_channels(self, artifact: SequenceArtifact):
-        return backend_sequence.split_channels(self.workspace, self._progress, artifact)
+    def split_channels(self, artifact: SequenceArtifact, *, clean_transparent: bool=True):
+        return backend_sequence.split_channels(
+            self.workspace, self._progress, artifact, clean_transparent=clean_transparent
+        )
 
     def merge_channels(self, red: SequenceArtifact | None, green: SequenceArtifact | None, blue: SequenceArtifact | None, alpha: SequenceArtifact | None):
         return backend_sequence.merge_channels(self.workspace, self._progress, red, green, blue, alpha)

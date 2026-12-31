@@ -4,6 +4,7 @@ from __future__ import annotations
 import qtawesome as qta
 from ..core.domain import MultiOutput
 from .definitions import (
+    BoolParam,
     NodeCategory,
     NodeDefinition,
     PanelSpec,
@@ -18,8 +19,9 @@ from .sequence_nodes import SequenceNode
 class ChannelSplitNode(SequenceNode):
     """RGBA 通道分离：输入一个序列，输出红/绿/蓝/透明度四个序列（均为灰度图）。
 
-    处理：backend.split_channels → MultiOutput(R/G/B/A)
-    参数：无
+    处理：backend.split_channels(clean_transparent) → MultiOutput(R/G/B/A)
+    参数：clean_transparent（BoolParam 勾选框「清理透明像素」，默认勾选：全透明
+          像素的 R/G/B 记 0，不采用透明像素下隐藏的底色 RGB；取消 = 按原始通道值拆）
     组件：帧滑条（PanelSpec.scrub_frames）
     """
 
@@ -60,18 +62,27 @@ class ChannelSplitNode(SequenceNode):
                     PortDefinition("A", PortType.SEQUENCE, show_name=True),
                 ),
                 panel=PanelSpec(scrub_frames=True),
+                params=(
+                    # 透明像素清理（ADR-0197）：全透明像素的隐藏 RGB 不计入 R/G/B。
+                    # 默认勾选——透明画布残留的底色（如绿幕 #00ff00）会让对应通道整幅顶满。
+                    BoolParam("clean_transparent", "清理透明像素", default=True),
+                ),
             ),
             help=(
                 "输入图片序列\n"
                 "把每帧的 R/G/B/A 四个通道拆成四个灰度序列（灰度值 = 通道值）\n"
-                "全透明像素的 R/G/B 记 0（不采用透明像素下隐藏的底色 RGB）\n"
+                "清理透明像素（默认勾选）：全透明像素的 R/G/B 记 0，不采用透明像素下隐藏的底色 RGB；"
+                "取消勾选则按原始通道值拆（含隐藏 RGB）\n"
                 "输出四个图片序列（R、G、B、A）"
             ),
         )
 
     @classmethod
     def execute(cls, inputs, params, backend):
-        red, green, blue, alpha = backend.split_channels(cls.sequence(inputs))
+        red, green, blue, alpha = backend.split_channels(
+            cls.sequence(inputs),
+            clean_transparent=bool(params["clean_transparent"]),
+        )
         return MultiOutput({
             "R": red,
             "G": green,

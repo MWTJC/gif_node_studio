@@ -933,19 +933,21 @@ def split_alpha(workspace, progress, artifact: SequenceArtifact):
     paths = _parallel_pil_export(progress, total, output, "A通道分离", process)
     return SequenceArtifact(paths, artifact.width, artifact.height, False, str(output))
 
-def split_channels(workspace, progress, artifact: SequenceArtifact):
+def split_channels(workspace, progress, artifact: SequenceArtifact, *, clean_transparent: bool=True):
     """RGBA 通道分离（序列 → 四个序列）。
 
     每个通道输出为**灰度图**（R==G==B，通道值复制到三通道），Alpha 恒为
     255（不透明）——透明度通道同样以灰度图输出（灰度值 = 原 alpha 值），
     便于直接预览与下游处理（透明像素若保留原 alpha 会在预览中不可见）。
 
-    **全透明像素（alpha==0）的隐藏 RGB 不计入 R/G/B 通道**（输出 0，ADR-0197）：
+    **全透明像素（alpha==0）的隐藏 RGB 默认不计入 R/G/B 通道**（输出 0，由
+    ``clean_transparent=True`` 控制，节点「清理透明像素」勾选框默认勾选，ADR-0197）：
     straight alpha 图像在 alpha==0 处仍保留着不可见的底色 RGB（如「空白序列
     #00ff00 → A 通道合并（透明度=黑）→ 序列叠加」得到的透明画布上残留绿幕色），
     直接拆通道会让绿幕底把 G 通道整幅顶成 255（示例方案「G可视化」整幅发绿）。
-    半透明（0<alpha<255）与不透明像素保持原通道值不变（不预乘——分离→合并
-    往返对可见像素仍像素级还原）；透明度通道（A）恒为原 alpha，不受影响。
+    ``clean_transparent=False`` 时保持原行为（按原始通道值拆，含透明像素下的隐藏 RGB）。
+    半透明（0<alpha<255）与不透明像素始终取原通道值（不预乘——分离→合并往返对
+    可见像素仍像素级还原）；透明度通道（A）恒为原 alpha，不受本开关影响。
 
     返回 (红, 绿, 蓝, 透明度) 四个序列产物。
     """
@@ -964,7 +966,7 @@ def split_channels(workspace, progress, artifact: SequenceArtifact):
         alpha_band = bands[3]
         # 全透明像素的隐藏 RGB 置 0（只影响 R/G/B，A 原样；无全透明像素时不动）。
         opaque_mask = None
-        if alpha_band.getextrema()[0] == 0:
+        if clean_transparent and alpha_band.getextrema()[0] == 0:
             opaque_mask = alpha_band.point(lambda value: 255 if value > 0 else 0)
         written: dict[str, str] = {}
         for name, channel in zip(names, bands):
