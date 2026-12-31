@@ -1996,12 +1996,22 @@ class MainWindow(QtWidgets.QMainWindow):
 
 
     def _auto_can_run(self, node) -> bool:
-        """自动模式下可运行判定：执行链中任何脏节点声明了输入端口却无连线则跳过
-        （例如其上游节点被删除），避免自动运行误报“节点无输入”。"""
+        """自动模式下可运行判定：执行链中任何脏节点声明了**必需**输入端口却无连线则跳过
+        （例如其上游节点被删除），避免自动运行误报“节点无输入”。
+
+        端口驱动参数（PortDefinition.param，ADR-0170）是可选数值输入：只看不带
+        param 的数据输入端口——生成型节点（空白序列 / 渐变色序列）加了宽度/高度
+        数值端口后，未接线时仍可自动运行（ADR-0193）。
+        """
         for current in _ancestors(node):
             if not current.dirty:
                 continue
-            if current.definition.inputs and not any(p.connected_ports() for p in current.input_ports()):
+            data_ports = {port.name for port in current.definition.inputs if port.param is None}
+            if not data_ports:
+                continue
+            if not any(
+                p.connected_ports() for p in current.input_ports() if p.name() in data_ports
+            ):
                 return False
         return True
 

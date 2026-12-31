@@ -298,6 +298,8 @@ class BlankSequenceNode(StudioNode):
 
     处理：backend.blank_sequence(width, height, frames, color)
     参数：img_width/img_height/frames（IntParam spin 数值框）、key_color（ColorParam 色块按钮）
+    输入端口：宽度 / 高度（PortType.NUMBER，param=img_width / img_height：连线值覆盖
+          面板「宽度」/「高度」参数，断线恢复面板值）
     组件：帧滑条（PanelSpec.scrub_frames）
 
     供「序列相加」「分辨率统一」等多输入节点作对齐基准/背景；配合
@@ -315,6 +317,10 @@ class BlankSequenceNode(StudioNode):
                 "blank_sequence", self.NODE_NAME, NodeCategory.INPUT,
                 keywords=('画布', '占位', 'blank', '白板', '空序列'),
                 icon=category_icon(NodeCategory.INPUT, "mdi6.checkbox-multiple-blank"),
+                inputs=(
+                    PortDefinition("宽度", PortType.NUMBER, show_name=True, param="img_width"),
+                    PortDefinition("高度", PortType.NUMBER, show_name=True, param="img_height"),
+                ),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
                     # 注意：参数名不能叫 width/height——NodeGraphQt 模型保留
@@ -327,7 +333,7 @@ class BlankSequenceNode(StudioNode):
                 panel=PanelSpec(scrub_frames=True),
             ),
             help=(
-                "无输入\n"
+                "无输入（「宽度」「高度」可接数值端口覆盖面板值）\n"
                 "生成纯白不透明图片序列，可定义宽高、帧数与背景色\n"
                 "常作为「序列相加」「分辨率统一」等多输入节点的对齐基准/背景\n"
                 "输出图片序列"
@@ -351,6 +357,8 @@ class GradientSequenceNode(StudioNode):
     处理：backend.gradient_sequence(width, height, frames, start_color, end_color, angle)
     参数：img_width/img_height/frames（IntParam spin 数值框）、
           start_color/end_color（ColorParam 色块按钮）、angle（FloatParam 滑条+数值框）
+    输入端口：宽度 / 高度（PortType.NUMBER，param=img_width / img_height：连线值覆盖
+          面板「宽度」/「高度」参数，断线恢复面板值）
     组件：帧滑条（PanelSpec.scrub_frames）
 
     与「空白序列」同属生成型输入节点，可作「序列相加」「分辨率统一」等多输入
@@ -368,6 +376,10 @@ class GradientSequenceNode(StudioNode):
                 "gradient_sequence", self.NODE_NAME, NodeCategory.INPUT,
                 keywords=("gradient", "背景", "色带", "渐层"),
                 icon=category_icon(NodeCategory.INPUT, "mdi.gradient"),
+                inputs=(
+                    PortDefinition("宽度", PortType.NUMBER, show_name=True, param="img_width"),
+                    PortDefinition("高度", PortType.NUMBER, show_name=True, param="img_height"),
+                ),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
                     # 同「空白序列」：参数名不能叫 width/height（NodeGraphQt 模型保留）。
@@ -381,7 +393,7 @@ class GradientSequenceNode(StudioNode):
                 panel=PanelSpec(scrub_frames=True),
             ),
             help=(
-                "无输入\n"
+                "无输入（「宽度」「高度」可接数值端口覆盖面板值）\n"
                 "生成线性渐变图片序列，可定义宽高、帧数与渐变：\n"
                 "起点颜色/终点颜色：渐变两端颜色（色块选取）\n"
                 "渐变角度：渐变方向\n"

@@ -171,6 +171,7 @@ class FormatNode(ManifestNode):
 
     处理：backend.format_manifest（清单 → 序列，解码）
     参数：scale_percent（IntParam 滑条+数值框，1..100 %）
+    输入端口：%（PortType.NUMBER，param=scale_percent：连线值覆盖「解码分辨率 %」参数，断线恢复面板值）
     组件：帧滑条（PanelSpec.scrub_frames）
     """
 
@@ -185,7 +186,10 @@ class FormatNode(ManifestNode):
                 "format", self.NODE_NAME, NodeCategory.FORMAT,
                 keywords=('解码', '解帧', 'decode', '转换', '序列化'),
                 icon=category_icon(NodeCategory.FORMAT, "mdi6.format-list-group"),  # mdi.buffer
-                inputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
+                inputs=(
+                    PortDefinition("格式化清单", PortType.MANIFEST),
+                    PortDefinition("%", PortType.NUMBER, show_name=True, param="scale_percent"),
+                ),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(IntParam("scale_percent", "解码分辨率 %", default=100, minimum=1, maximum=100),),
                 panel=PanelSpec(scrub_frames=True),
@@ -193,7 +197,7 @@ class FormatNode(ManifestNode):
             help=(
                 "输入格式化清单\n"
                 "把清单解码为逐帧 PNG 图片序列：\n"
-                "解码分辨率 %：输出宽高占源素材的比例\n"
+                "解码分辨率 %：输出宽高占源素材的比例（接入「%」数值端口时以连线值为准）\n"
                 "输出图片序列"
             ),
         )

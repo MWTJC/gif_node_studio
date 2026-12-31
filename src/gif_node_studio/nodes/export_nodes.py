@@ -158,7 +158,8 @@ class GifExportNode(SequenceNode):
           transparent_preview（BoolParam 勾选框，纯显示）
     组件：导出按钮 + 1:1 预览 + 透明背景显示
           （PanelSpec.export_enabled, preview_1to1, preview_bg_param）
-    输入端口：帧率（PortType.NUMBER，param=fps：连线值覆盖「帧速」参数，断线恢复面板值）
+    输入端口：帧率 / %（PortType.NUMBER，param=fps / size_percent：连线值覆盖
+          「帧速」/「尺寸 %」参数，断线恢复面板值）
     """
 
     NODE_NAME = "GIF 合成"
@@ -183,6 +184,7 @@ class GifExportNode(SequenceNode):
                 inputs=(
                     PortDefinition("序列图片", PortType.SEQUENCE),
                     PortDefinition("帧率", PortType.NUMBER, show_name=True, param="fps"),
+                    PortDefinition("%", PortType.NUMBER, show_name=True, param="size_percent"),
                 ),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
@@ -198,7 +200,7 @@ class GifExportNode(SequenceNode):
                 "输入图片序列\n"
                 "把图片序列合成 GIF（按原样合成，颜色数/仿色由上游「颜色量化」节点控制）：\n"
                 "帧速：动画播放帧率（接入「帧率」数值端口时以连线值为准）\n"
-                "尺寸 %：输出宽高比例\n"
+                "尺寸 %：输出宽高比例（接入「%」数值端口时以连线值为准）\n"
                 "可导出到本地文件\n"
                 "另输出格式化清单（生成的 GIF），供 GIF 优化分析 节点查看存储情况"
             ),
@@ -246,7 +248,8 @@ class GifExportFfmpegNode(SequenceNode):
           stats_mode/dither（ChoiceParam 下拉）、diff_mode/transparent_preview（BoolParam 勾选框）
     组件：导出按钮 + 1:1 预览 + 透明背景显示
           （PanelSpec.export_enabled, preview_1to1, preview_bg_param）
-    输入端口：帧率（PortType.NUMBER，param=fps：连线值覆盖「帧速」参数，断线恢复面板值）
+    输入端口：帧率 / %（PortType.NUMBER，param=fps / size_percent：连线值覆盖
+          「帧速」/「尺寸 %」参数，断线恢复面板值）
 
     与「GIF 合成」（wand 原样合成）平行：FFmpeg 业界事实标准管线——
     palettegen 对整段序列生成共享调色板（与 wand 共享调色板哲学一致）→
@@ -276,6 +279,7 @@ class GifExportFfmpegNode(SequenceNode):
                 inputs=(
                     PortDefinition("序列图片", PortType.SEQUENCE),
                     PortDefinition("帧率", PortType.NUMBER, show_name=True, param="fps"),
+                    PortDefinition("%", PortType.NUMBER, show_name=True, param="size_percent"),
                 ),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
@@ -296,7 +300,8 @@ class GifExportFfmpegNode(SequenceNode):
             help=(
                 "输入图片序列\n"
                 "用 FFmpeg 管线合成 GIF（整段共享调色板，编码时直接做帧优化）：\n"
-                "帧速：动画播放帧率（接入「帧率」数值端口时以连线值为准）；尺寸 %：输出宽高比例\n"
+                "帧速：动画播放帧率（接入「帧率」数值端口时以连线值为准）；"
+                "尺寸 %：输出宽高比例（接入「%」数值端口时以连线值为准）\n"
                 "颜色数：调色板大小（3–256）\n"
                 "调色板统计：调色板的统计口径（整段/帧间/单帧）\n"
                 "仿色：映射调色板时的像素抖动方式\n"
@@ -352,7 +357,8 @@ class GifExportGifskiNode(SequenceNode):
           transparent_preview（BoolParam 勾选框，纯显示）
     组件：导出按钮 + 1:1 预览 + 透明背景显示
           （PanelSpec.export_enabled, preview_1to1, preview_bg_param）
-    输入端口：帧率（PortType.NUMBER，param=fps：连线值覆盖「帧速」参数，断线恢复面板值）
+    输入端口：帧率 / 宽度 / 高度（PortType.NUMBER，param=fps / out_width /
+          out_height：连线值覆盖「帧速」/「指定宽度」/「指定高度」参数，断线恢复面板值）
 
     与「GIF 合成」(wand 共享调色板) /「GIF 合成(FFmpeg)」(palettegen 共享
     调色板) 为**平行路线**（ADR-0124）：gifski 每帧独立调色板（数千色/帧）
@@ -383,6 +389,8 @@ class GifExportGifskiNode(SequenceNode):
                 inputs=(
                     PortDefinition("序列图片", PortType.SEQUENCE),
                     PortDefinition("帧率", PortType.NUMBER, show_name=True, param="fps"),
+                    PortDefinition("宽度", PortType.NUMBER, show_name=True, param="out_width"),
+                    PortDefinition("高度", PortType.NUMBER, show_name=True, param="out_height"),
                 ),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
@@ -410,7 +418,7 @@ class GifExportGifskiNode(SequenceNode):
                 "用 gifski 合成 GIF（每帧独立调色板，单帧画质高，适合照片/渐变素材）：\n"
                 "帧速：动画播放帧率（接入「帧率」数值端口时以连线值为准）\n"
                 "总体质量/运动质量/有损质量：质量三轴（低值分别更粗糙/更多拖影/更多损失）\n"
-                "指定宽度/高度：输出物宽高（0 = 不指定）\n"
+                "指定宽度/高度：输出物宽高（0 = 不指定；接入「宽度」/「高度」数值端口时以连线值为准）\n"
                 "速度档：编码速度档位\n"
                 "循环次数：-1 = 不循环，0 = 无限，正数 = 重复 N 次\n"
                 "往复：正放后接倒放\n"
@@ -643,6 +651,7 @@ class WebpExportNode(SequenceNode):
     处理：backend.export_webp → MultiOutput(序列图片)
     参数：fps/size_percent/quality（IntParam/FloatParam 数值）、
           lossless/transparent_preview（BoolParam 勾选框）
+    输入端口：%（PortType.NUMBER，param=size_percent：连线值覆盖「尺寸 %」参数，断线恢复面板值）
     组件：导出按钮 + 1:1 预览（播放产物）+ 透明背景显示
           （PanelSpec.export_enabled, preview_1to1, preview_bg_param,
           PREVIEW_PRODUCT；动画 WebP 由 Qt 内置 qwebp 插件播放，ADR-0144）
@@ -670,7 +679,10 @@ class WebpExportNode(SequenceNode):
                 "webp_export", self.NODE_NAME, NodeCategory.OUTPUT,
                 keywords=('动图', 'export', '透明'),
                 icon=category_icon(NodeCategory.OUTPUT),
-                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                inputs=(
+                    PortDefinition("序列图片", PortType.SEQUENCE),
+                    PortDefinition("%", PortType.NUMBER, show_name=True, param="size_percent"),
+                ),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
                     FloatParam("fps", "帧速", default=12.0, minimum=0.1, maximum=100),
@@ -686,7 +698,7 @@ class WebpExportNode(SequenceNode):
             help=(
                 "输入图片序列\n"
                 "导出 WebP 动画（透明全保留，体积通常远小于 GIF）：\n"
-                "帧速：动画播放帧率；尺寸 %：输出宽高比例\n"
+                "帧速：动画播放帧率；尺寸 %：输出宽高比例（接入「%」数值端口时以连线值为准）\n"
                 "质量：有损画质（0–100）\n"
                 "无损编码：勾选后无损压缩（体积更大、画质无损）\n"
                 "序列含透明时自动使用无损编码\n"
@@ -737,6 +749,7 @@ class ApngExportNode(SequenceNode):
     处理：backend.export_apng → MultiOutput(序列图片)
     参数：fps（FloatParam 滑条+数值框）、size_percent（IntParam 滑条+数值框）、
           transparent_preview（BoolParam 勾选框，纯显示）
+    输入端口：%（PortType.NUMBER，param=size_percent：连线值覆盖「尺寸 %」参数，断线恢复面板值）
     组件：导出按钮 + 1:1 预览（播放产物）+ 透明背景显示
           （PanelSpec.export_enabled, preview_1to1, preview_bg_param,
           PREVIEW_PRODUCT；Qt 不解 APNG 动画，走 Pillow 播放器，ADR-0144）
@@ -763,7 +776,10 @@ class ApngExportNode(SequenceNode):
                 "apng_export", self.NODE_NAME, NodeCategory.OUTPUT,
                 keywords=('动图', 'export', '透明', '动画'),
                 icon=category_icon(NodeCategory.OUTPUT),
-                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                inputs=(
+                    PortDefinition("序列图片", PortType.SEQUENCE),
+                    PortDefinition("%", PortType.NUMBER, show_name=True, param="size_percent"),
+                ),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
                 params=(
                     FloatParam("fps", "帧速", default=12.0, minimum=0.1, maximum=100),
@@ -776,7 +792,7 @@ class ApngExportNode(SequenceNode):
             help=(
                 "输入图片序列\n"
                 "导出 APNG 动画（无损格式，alpha 全保留）：\n"
-                "帧速：动画播放帧率；尺寸 %：输出宽高比例\n"
+                "帧速：动画播放帧率；尺寸 %：输出宽高比例（接入「%」数值端口时以连线值为准）\n"
                 "可导出到本地文件（「导出…」弹框）；输出图片序列（原样透传）"
             ),
         )

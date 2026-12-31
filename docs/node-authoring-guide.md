@@ -85,7 +85,7 @@ class 某Node(SequenceNode):   # 族基类只提供 require_input/sequence 校�
 - 端口类型 `PortType.MANIFEST`（红橙清单）/ `SEQUENCE`（蓝序列）/ `NUMBER`（紫数值，ADR-0168）；多输入 /
   多输出端口 `PortDefinition(..., show_name=True)`；端口类型不符的连线会被
   拒绝（`_connection_type_mismatch`），不要提供跨类型直连能力。输入端口可选
-  `param="fps"` 绑定同名的 `IntParam`/`FloatParam`：连线值覆盖面板参数（未连接/值为 None 回落、越界钳制、非法值报错；参数行置灰，ADR-0170）。
+  `param="fps"`（或 `param="size_percent"` 等）绑定目标 `IntParam`/`FloatParam`：连线值**等值**覆盖该参数（未连接/值为 None 回落、越界钳制到参数声明范围、非法值报错；参数行置灰，ADR-0170 / ADR-0193）。端口名与参数 label 可不同（如端口 `%` 绑定 `size_percent`「尺寸 %」）。
 - `ChoiceParam` 的选项：整组选项跨节点共享时收进 `core/options.py`（单一源头，
   `RESAMPLE` / `SCALE_STRATEGY` 等）；节点 execute 用
   `RESAMPLE.key_of(params["resample"])` **标签 → 机器键**传给后端——后端只认

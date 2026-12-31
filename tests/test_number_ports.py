@@ -369,12 +369,21 @@ def test_port_driven_param_declaration_validation():
 
 @pytest.mark.decision("170")
 def test_gif_compose_nodes_declare_fps_input_port(definitions):
-    for kind in ("gif_export", "gif_export_ffmpeg", "gif_export_gifski"):
+    for kind in ("gif_export", "gif_export_ffmpeg"):
         inputs = [(p.name, p.type, p.param) for p in definitions[kind].inputs]
         assert inputs == [
             ("序列图片", PortType.SEQUENCE, None),
             ("帧率", PortType.NUMBER, "fps"),
+            ("%", PortType.NUMBER, "size_percent"),
         ], kind
+    # gifski：尺寸用像素（指定宽度/高度），无百分比端口（ADR-0193）
+    gifski_inputs = [(p.name, p.type, p.param) for p in definitions["gif_export_gifski"].inputs]
+    assert gifski_inputs == [
+        ("序列图片", PortType.SEQUENCE, None),
+        ("帧率", PortType.NUMBER, "fps"),
+        ("宽度", PortType.NUMBER, "out_width"),
+        ("高度", PortType.NUMBER, "out_height"),
+    ]
 
 
 @pytest.mark.decision("170")
@@ -405,8 +414,12 @@ def test_execution_plan_carries_override_and_execute_step_applies_it(window):
     gif_step = plan[1]
     title, node_class, params, upstream = gif_step
     open_ports = [entry for entry in upstream if entry[0] == "none"]
-    assert open_ports == [("none", None, "", None)]  # 序列图片未接
-    override_entries = [entry for entry in upstream if entry[3] is not None]
+    # 序列图片未接（无覆盖）；「%」端口未接但自带参数覆盖声明（ADR-0193）
+    assert open_ports == [
+        ("none", None, "", None),
+        ("none", None, "", ("size_percent", True, 1, 100)),
+    ]
+    override_entries = [entry for entry in upstream if entry[0] != "none" and entry[3] is not None]
     assert len(override_entries) == 1
     assert override_entries[0][3] == ("fps", False, 0.1, 100.0)
 

@@ -766,6 +766,7 @@ class PercentScaleNode(SequenceNode):
     处理：backend.scale_percent_sequence(percent, resample)
     参数：percent（IntParam 缩放百分比 %，1..1000，默认 100 = 原尺寸）、
           resample（ChoiceParam 缩放算法，与「分辨率统一」同一来源）
+    输入端口：%（PortType.NUMBER，param=percent：连线值覆盖「缩放百分比 %」参数，断线恢复面板值）
     组件：帧滑条（PanelSpec.scrub_frames）
 
     画面处理（原序列处理分类，随分类重划迁入）：单序列输入、逐帧等比缩放、
@@ -781,7 +782,10 @@ class PercentScaleNode(SequenceNode):
                 "percent_scale", self.NODE_NAME, NodeCategory.PROCESS,
                 keywords=('缩放比例', '改尺寸', '放大缩小', 'scale', 'resize'),
                 icon=category_icon(NodeCategory.PROCESS, "mdi.resize"),
-                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                inputs=(
+                    PortDefinition("序列图片", PortType.SEQUENCE),
+                    PortDefinition("%", PortType.NUMBER, show_name=True, param="percent"),
+                ),
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
                     IntParam("percent", "缩放百分比 %", default=100, minimum=1, maximum=1000),
@@ -793,7 +797,7 @@ class PercentScaleNode(SequenceNode):
             help=(
                 "输入图片序列\n"
                 "按设置的百分比等比缩放画面（宽高同比例）：\n"
-                "缩放百分比 %：100 = 不变，小于 100 缩小，大于 100 放大\n"
+                "缩放百分比 %：100 = 不变，小于 100 缩小，大于 100 放大（接入「%」数值端口时以连线值为准）\n"
                 "缩放算法：放大/缩小时的画面重采样方式\n"
                 "输出图片序列（帧数不变）"
             ),
