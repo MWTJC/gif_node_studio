@@ -99,6 +99,7 @@ def _param_entry(param) -> dict[str, Any]:
         entry["type"] = "float"
         entry["minimum"] = param.minimum
         entry["maximum"] = param.maximum
+        entry["decimals"] = param.decimals
         if param.widget:
             entry["widget"] = param.widget
     else:

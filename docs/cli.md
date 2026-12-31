@@ -57,7 +57,7 @@
 
 - 顶层：`format`（目录版本）、`generator`（版本号）、`notes`（方案 JSON 约定，即本文件规则的机器可读版）、`nodes`。
 - 每个节点：`type_`、`kind`、`title`、`category`、`keywords`、`help`、`inputs[]`、`outputs[]`（`name/type/show_name`，输入端口另带 `param` = 连到该数值端口时被覆盖的参数名）、`params[]`、`panel`。
-- 每个参数：`name`、`label`、`type`（`int/float/bool/choice/color/file/takeover`）、`default`；`int/float` 带 `minimum/maximum`（及 `widget`）；`choice` 带 `choices`（显示标签）与 `options`（`label/key` 对照）；`file` 带 `dialog/filter`；带互斥规则的附 `enabled_when`；`takeover` 是面板控件接管的参数声明（`owned/linked/data_source`），不要写进 `custom`。
+- 每个参数：`name`、`label`、`type`（`int/float/bool/choice/color/file/takeover`）、`default`；`int/float` 带 `minimum/maximum`（`float` 另带 `decimals`，及 `widget`）；`choice` 带 `choices`（显示标签）与 `options`（`label/key` 对照）；`file` 带 `dialog/filter`；带互斥规则的附 `enabled_when`；`takeover` 是面板控件接管的参数声明（`owned/linked/data_source`），不要写进 `custom`。
 
 ### 大模型/脚本用目录生成方案的推荐流程
 

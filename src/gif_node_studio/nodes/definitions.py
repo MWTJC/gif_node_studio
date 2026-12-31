@@ -130,11 +130,12 @@ class IntParam(ParamDefinition):
 
 
 class FloatParam(ParamDefinition):
-    """浮点数值参数：有范围时默认滑条+数值框；``widget="spin"`` 时仅数值框。"""
+    """浮点数值参数：有范围时默认滑条+数值框；``widget="spin"`` 时仅数值框（QDoubleSpinBox，小数位 = ``decimals``）。"""
 
     minimum: float | None = None
     maximum: float | None = None
     widget: str = ""  # "" = 默认（有范围时 slider+数值框）；"spin" = 仅数值框（如截取持续时长/帧数）
+    decimals: int = 1  # ``widget="spin"`` 数值框的小数位数（百分比对齐类参数用 2）
 
 
 @dataclass(frozen=True)
@@ -211,12 +212,19 @@ class TakeoverParam(ParamDefinition):
     ``default=None`` 的接管声明（纯声明，无自身值，如可视化裁剪）不进入
     ``default_params()`` / 节点模型属性；有默认值的（如剃刀切割下标）照常
     参与属性与存档，值类型与普通参数一致。
+
+    - ``editable_owned`` —— owned 参数是否**同时保留常规数值输入行**（QSpinBox /
+      QDoubleSpinBox，ADR-0200）：默认 False（值只由接管控件读写）；True 时面板
+      为 owned 参数生成常规数值行，并与接管控件**双向同步**（数值框改值 → 写回
+      接管控件；拖拽控件 → 数值框跟随刷新）。只对数值型 owned 参数（IntParam /
+      FloatParam）有意义；值的规范源仍是接管控件（``values()`` 恒读控件）。
     """
 
     owned: tuple[str, ...] = ()
     linked: tuple[str, ...] = ()
     data_source: str | None = None
     widget_factory: Any = None
+    editable_owned: bool = False
 
     def make_widget(self, panel):
         """构造接管控件（控件工厂由参数声明提供，Qt 侧模块定义）。"""
@@ -254,7 +262,7 @@ class TrimRangeParam(TakeoverParam):
 class CropOverlayParam(TakeoverParam):
     """可视化裁剪接管声明：接管 ``left/top/right/bottom`` 四参数，保留纵横比
     下拉（``linked``）常规行并与裁剪框联动。纯声明（``default=None``），不进入
-    节点模型属性。
+    节点模型属性；``editable_owned=True`` → 四角参数同时保留数值输入框（ADR-0200）。
     """
 
 
@@ -263,7 +271,8 @@ class OverlayPositionParam(TakeoverParam):
     """序列叠加可视化定位接管声明（ADR-0198）：接管 ``offset_x/offset_y``
     两参数（中心偏移百分比），保留缩放策略下拉（``linked``）常规行并与画布
     摆放联动。纯声明（``default=None``），不进入节点模型属性；数据源 =
-    两个输入各取首帧（``data_source="overlay_frames"``）。
+    两个输入各取首帧（``data_source="overlay_frames"``）；``editable_owned=True``
+    → 两个偏移参数同时保留数值输入框（ADR-0200）。
     """
 
 

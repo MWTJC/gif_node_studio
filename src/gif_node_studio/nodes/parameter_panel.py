@@ -16,6 +16,7 @@ from .definitions import (
     ChoiceParam,
     ColorParam,
     FileParam,
+    FloatParam,
     IntParam,
     NodeDefinition,
     ParamDefinition,
@@ -82,6 +83,17 @@ class ParameterPanel(QtWidgets.QWidget):
         ]
         self._takeover_owned = {name for p in self._takeovers for name in p.owned}
         self._takeover_widgets: dict[str, QtWidgets.QWidget] = {}
+        # owned 参数里「同时保留常规数值输入行」的子集（editable_owned，ADR-0200）：
+        # 参数名 → 所属接管声明。只收数值型声明（IntParam/FloatParam），其它类型
+        # 忽略（常规行生成器只支持数值/选项等控件，接管值仍由控件读写）。
+        declared_params = {p.name: p for p in definition.params}
+        self._mirror_owner: dict[str, TakeoverParam] = {}
+        for takeover in self._takeovers:
+            if not takeover.editable_owned:
+                continue
+            for name in takeover.owned:
+                if isinstance(declared_params.get(name), (IntParam, FloatParam)):
+                    self._mirror_owner[name] = takeover
         # 默认绿幕色与设置管理器同源（settings_manager.ALPHA_BG 选项组的默认值）；
         # 绑定节点时由 MainWindow 按当前设置注入（绿幕/品红）。
         self._preview_bg_color = ALPHA_BG.default
@@ -91,7 +103,7 @@ class ParameterPanel(QtWidgets.QWidget):
         for parameter in definition.params:
             if isinstance(parameter, TakeoverParam):
                 continue  # 接管声明：不生成行
-            if parameter.name in self._takeover_owned:
+            if parameter.name in self._takeover_owned and parameter.name not in self._mirror_owner:
                 continue  # 被接管：不生成常规行（值由接管控件统一读写）
             widget = self.make_parameter_widget(parameter)
             self.widgets[parameter.name] = widget
@@ -111,7 +123,7 @@ class ParameterPanel(QtWidgets.QWidget):
                 widget = param.make_widget(self)
                 self.widgets[param.name] = widget
                 self._takeover_widgets[param.name] = widget
-                widget.changed.connect(self._emit_changed)
+                widget.changed.connect(lambda p=param: self._on_takeover_widget_changed(p))
                 if hasattr(widget, "gesture_begin"):
                     widget.gesture_begin.connect(self.gesture_begin)
                     widget.gesture_end.connect(self.gesture_end)
@@ -188,6 +200,47 @@ class ParameterPanel(QtWidgets.QWidget):
     def _emit_changed(self) -> None:
         """接管控件统一变更回调：按面板惯例携带完整参数字典发出。"""
         self.changed.emit(self.values())
+
+    # --- owned 数值镜像行（editable_owned，ADR-0200）：与接管控件双向同步 ---
+
+    def _on_widget_changed(self, name: str) -> None:
+        """常规参数控件变化：若该参数是接管控件的数值镜像行，先写回接管控件再发 changed。"""
+        owner = self._mirror_owner.get(name)
+        if owner is not None:
+            takeover_widget = self._takeover_widgets.get(owner.name)
+            mirror = self.widgets.get(name)
+            if takeover_widget is not None and mirror is not None:
+                takeover_widget.set_values({name: self._widget_value(mirror)})
+                # 接管控件可能钳制/重投影（如裁剪框最小跨度、纵横比锁定）→ 数值框跟随实际值。
+                self._sync_mirror_widgets(owner)
+        self.changed.emit(self.values())
+
+    def _on_takeover_widget_changed(self, param: TakeoverParam) -> None:
+        """接管控件变化（拖拽/联动）：先刷新 owned 数值镜像行，再发 changed。"""
+        self._sync_mirror_widgets(param)
+        self.changed.emit(self.values())
+
+    def _sync_mirror_widgets(self, param: TakeoverParam) -> None:
+        """把接管控件的 owned 值写进同名数值镜像行（阻塞信号，避免反向触发 changed）。"""
+        if not param.editable_owned:
+            return
+        widget = self._takeover_widgets.get(param.name)
+        if widget is None:
+            return
+        values = widget.values()
+        for name in param.owned:
+            mirror = self.widgets.get(name)
+            if mirror is None or name not in values:
+                continue
+            value = float(values[name])
+            blocker = QtCore.QSignalBlocker(mirror)
+            try:
+                if isinstance(mirror, QtWidgets.QSpinBox):
+                    mirror.setValue(int(round(value)))
+                else:
+                    mirror.setValue(value)
+            finally:
+                del blocker
 
     # --- 互斥启用规则：依赖参数取值不满足时，对应控件置灰（disabled）---
 
@@ -275,17 +328,17 @@ class ParameterPanel(QtWidgets.QWidget):
         if isinstance(parameter, FileParam):
             widget = FilePathWidget(parameter, panel=self)
             widget.edit.setText(str(parameter.default))
-            widget.changed.connect(lambda _value: self.changed.emit(self.values()))
+            widget.changed.connect(lambda _value: self._on_widget_changed(parameter.name))
             return widget
         if isinstance(parameter, ColorParam):
             widget = ColorPickerWidget(parameter)
-            widget.changed.connect(lambda _value: self.changed.emit(self.values()))
+            widget.changed.connect(lambda _value: self._on_widget_changed(parameter.name))
             return widget
         if isinstance(parameter, ChoiceParam):
             widget = StudioComboBox()
             widget.addItems(parameter.choices)
             widget.setCurrentText(str(parameter.default))
-            widget.currentTextChanged.connect(lambda _value: self.changed.emit(self.values()))
+            widget.currentTextChanged.connect(lambda _value: self._on_widget_changed(parameter.name))
             return widget
         if isinstance(parameter, BoolParam):
             widget = QtWidgets.QCheckBox()
@@ -294,7 +347,7 @@ class ParameterPanel(QtWidgets.QWidget):
                 # 透明背景显示选项：只刷新预览框背景色，不触发 changed/运行。
                 widget.toggled.connect(lambda _value: self._refresh_preview_bg())
             else:
-                widget.toggled.connect(lambda _value: self.changed.emit(self.values()))
+                widget.toggled.connect(lambda _value: self._on_widget_changed(parameter.name))
             return widget
         # 数值参数（IntParam / FloatParam）
         is_int = isinstance(parameter, IntParam)
@@ -302,20 +355,20 @@ class ParameterPanel(QtWidgets.QWidget):
             # 仅数值框（无滑条）：用于截取节点的“持续秒数/帧数”等数值输入。
             widget = QtWidgets.QSpinBox() if is_int else QtWidgets.QDoubleSpinBox()
             if not is_int:
-                widget.setDecimals(1)
+                widget.setDecimals(max(0, min(6, int(getattr(parameter, "decimals", 1)))))
             if parameter.minimum is not None:
                 widget.setMinimum(parameter.minimum)
             if parameter.maximum is not None:
                 widget.setMaximum(parameter.maximum)
             widget.setKeyboardTracking(False)  # 键盘编辑仅在提交时发值（见 SliderSpinBox 注释）
             widget.setValue(parameter.default)
-            widget.valueChanged.connect(lambda _value: self.changed.emit(self.values()))
+            widget.valueChanged.connect(lambda _value: self._on_widget_changed(parameter.name))
             return widget
         if parameter.minimum is not None and parameter.maximum is not None:
             widget = SliderSpinBox(
                 float(parameter.minimum), float(parameter.maximum), float(parameter.default), is_int
             )
-            widget.valueChanged.connect(lambda _value: self.changed.emit(self.values()))
+            widget.valueChanged.connect(lambda _value: self._on_widget_changed(parameter.name))
             # 滑条拖拽手势 → 面板手势 → MainWindow 撤销宏折叠（整个拖拽 = 一条撤销）。
             widget.gesture_begin.connect(self.gesture_begin)
             widget.gesture_end.connect(self.gesture_end)
@@ -323,8 +376,19 @@ class ParameterPanel(QtWidgets.QWidget):
         widget = QtWidgets.QSpinBox() if is_int else QtWidgets.QDoubleSpinBox()
         widget.setKeyboardTracking(False)  # 键盘编辑仅在提交时发值（见 SliderSpinBox 注释）
         widget.setValue(parameter.default)
-        widget.valueChanged.connect(lambda _value: self.changed.emit(self.values()))
+        widget.valueChanged.connect(lambda _value: self._on_widget_changed(parameter.name))
         return widget
+
+    @staticmethod
+    def _widget_value(widget) -> Any:
+        """读常规参数控件当前值（FilePathWidget/ComboBox/CheckBox/数值控件统一口径）。"""
+        if isinstance(widget, FilePathWidget):
+            return widget.edit.text()
+        if isinstance(widget, QtWidgets.QComboBox):
+            return widget.currentText()
+        if isinstance(widget, QtWidgets.QCheckBox):
+            return widget.isChecked()
+        return widget.value()
 
     def values(self) -> dict[str, Any]:
         result = {}
@@ -332,18 +396,11 @@ class ParameterPanel(QtWidgets.QWidget):
             if isinstance(parameter, TakeoverParam):
                 continue  # 接管声明本身无值
             if parameter.name in self._takeover_owned:
-                continue  # 值由接管控件统一读（下方统一收）
+                continue  # 值由接管控件统一读（下方统一收；数值镜像行不参与）
             widget = self.widgets.get(parameter.name)
             if widget is None:
                 continue  # 安全兜底（不应发生）
-            if isinstance(widget, FilePathWidget):
-                result[parameter.name] = widget.edit.text()
-            elif isinstance(widget, QtWidgets.QComboBox):
-                result[parameter.name] = widget.currentText()
-            elif isinstance(widget, QtWidgets.QCheckBox):
-                result[parameter.name] = widget.isChecked()
-            else:
-                result[parameter.name] = widget.value()
+            result[parameter.name] = self._widget_value(widget)
         for param in self._takeovers:
             result.update(self._takeover_widgets[param.name].values())
         return result
@@ -367,12 +424,13 @@ class ParameterPanel(QtWidgets.QWidget):
                 widget.setChecked(bool(value))
             elif widget is not None:
                 widget.setValue(value)
-        # 接管写（owned 参数子集）
+        # 接管写（owned 参数子集）；随后刷新可编辑 owned 的数值镜像行。
         for param in self._takeovers:
             widget = self._takeover_widgets[param.name]
             subset = {k: v for k, v in values.items() if k in param.owned}
             if subset:
                 widget.set_values(subset)
+            self._sync_mirror_widgets(param)
         self._refresh_preview_bg()
 
     def set_preview_bg_color(self, color: str) -> None:

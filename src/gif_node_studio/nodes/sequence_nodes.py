@@ -155,7 +155,8 @@ class SequenceOverlayNode(SequenceNode):
 
     处理：backend.overlay_sequences(a, b, resample, strategy, blend, offset_x, offset_y)
     参数：resample/strategy/blend（ChoiceParam 下拉）+ offset_x/offset_y（中心偏移 %，
-          ±100 默认 0，被 OverlayPositionParam 接管：面板用可视化定位画布拖拽读写）
+          ±100 默认 0，被 OverlayPositionParam 接管：可视化定位画布拖拽 + 数值输入框
+          双向同步，ADR-0198 / ADR-0200）
     组件：可视化定位（OverlayPositionParam 接管，画布占预览区，参数逐帧同构锚定
           首帧；无帧滑条——ADR-0144 豁免②，与画面裁剪同款）
 
@@ -183,15 +184,17 @@ class SequenceOverlayNode(SequenceNode):
                     # 混合模式（ADR-0181）；默认「正常（覆盖）」= 旧行为。
                     ChoiceParam("blend", "混合模式", options=BLEND_MODE),
                     # 中心偏移（ADR-0198）：叠加物中心相对画布中心的位移，按画布
-                    # 宽/高百分比计（正 X 右、正 Y 下）；被 OverlayPositionParam 接管。
-                    FloatParam("offset_x", "中心偏移 X %", default=0.0, minimum=-100, maximum=100),
-                    FloatParam("offset_y", "中心偏移 Y %", default=0.0, minimum=-100, maximum=100),
+                    # 宽/高百分比计（正 X 右、正 Y 下）；被 OverlayPositionParam 接管
+                    # 拖拽，editable_owned=True（ADR-0200）→ 同时保留数值输入框。
+                    FloatParam("offset_x", "中心偏移 X %", default=0.0, minimum=-100, maximum=100, widget="spin", decimals=2),
+                    FloatParam("offset_y", "中心偏移 Y %", default=0.0, minimum=-100, maximum=100, widget="spin", decimals=2),
                     OverlayPositionParam(
                         "position", "可视化定位",
                         owned=("offset_x", "offset_y"),
                         linked=("strategy",),
                         data_source="overlay_frames",
                         widget_factory=make_overlay_position_panel,
+                        editable_owned=True,
                     ),
                 ),
                 panel=PanelSpec(),

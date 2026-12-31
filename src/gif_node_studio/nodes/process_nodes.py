@@ -857,7 +857,8 @@ class SequenceCropNode(SequenceNode):
     """画面裁剪（序列 → 序列）：在 1:1 预览图上拖拽红色裁剪线裁剪每一帧。
 
     处理：backend.crop_sequence(CropSpec)
-    参数：aspect（ChoiceParam 下拉）、crop（CropOverlayParam 接管 left/top/right/bottom）
+    参数：aspect（ChoiceParam 下拉）、crop（CropOverlayParam 接管 left/top/right/bottom，
+          且 editable_owned=True → 四角同时保留数值输入框，与裁剪框双向同步，ADR-0200）
     组件：1:1 预览（PanelSpec.preview_1to1）+ 可视化裁剪画布（CropOverlayPanel）
 
     替代旧「清单级裁剪」节点（``kind="crop"``，仅能在格式化解码前生效）：
@@ -879,19 +880,21 @@ class SequenceCropNode(SequenceNode):
                 outputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
                 params=(
                     ChoiceParam("aspect", "纵横比", options=CROP_ASPECT),
-                    FloatParam("left", "左 %", default=0.0, minimum=0, maximum=99),
-                    FloatParam("top", "上 %", default=0.0, minimum=0, maximum=99),
-                    FloatParam("right", "右 %", default=100.0, minimum=1, maximum=100),
-                    FloatParam("bottom", "下 %", default=100.0, minimum=1, maximum=100),
+                    FloatParam("left", "左 %", default=0.0, minimum=0, maximum=99, widget="spin", decimals=2),
+                    FloatParam("top", "上 %", default=0.0, minimum=0, maximum=99, widget="spin", decimals=2),
+                    FloatParam("right", "右 %", default=100.0, minimum=1, maximum=100, widget="spin", decimals=2),
+                    FloatParam("bottom", "下 %", default=100.0, minimum=1, maximum=100, widget="spin", decimals=2),
                     # 接管型参数（ADR-0109）：面板用 CropOverlayPanel 接管
                     # left/top/right/bottom 四参数（1:1 源图拖拽），纵横比
-                    # 下拉保留常规行并联动锁定裁剪框比例。
+                    # 下拉保留常规行并联动锁定裁剪框比例；editable_owned=True
+                    # （ADR-0200）→ 四角同时保留数值输入框（QDoubleSpinBox）双向同步。
                     CropOverlayParam(
                         "crop", "可视化裁剪",
                         owned=("left", "top", "right", "bottom"),
                         linked=("aspect",),
                         data_source="first_frame",
                         widget_factory=make_crop_panel,
+                        editable_owned=True,
                     ),
                 ),
                 panel=PanelSpec(preview_1to1=True),
