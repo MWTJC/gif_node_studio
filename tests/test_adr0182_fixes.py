@@ -36,7 +36,12 @@ def test_library_placeholder_unchanged(make_window):
 
 
 def test_library_button_highlight_does_not_change_geometry(make_window):
-    """激活高亮前后按钮 sizeHint 不变（两态同一套 border 几何 → 列表不抖动）。"""
+    """激活高亮前后按钮 sizeHint 不变（两态同一套几何 → 列表不抖动）。
+
+    样式在 56aa486 改回原生观感：不再给两态写 border / padding，只保留
+    text-align 与高亮背景色——因此断言改为「两态都不含 border/padding 这类会影响
+    尺寸的属性，且 sizeHint 前后一致」，不再钉具体边框字符串。
+    """
     window = make_window()
     button = window.node_category_buttons[next(iter(window.node_category_buttons))][0]
     before = button.sizeHint()
@@ -45,8 +50,10 @@ def test_library_button_highlight_does_not_change_geometry(make_window):
     button.set_search_active(False)
     restored = button.sizeHint()
     assert before == active == restored
-    assert "border: 1px solid transparent" in button._base_style
-    assert "border: 1px solid #7aa2d6" in button._active_style
+    for style in (button._base_style, button._active_style):
+        assert "border" not in style and "padding" not in style
+    assert "text-align: left" in button._base_style
+    assert "background-color" in button._active_style
 
 
 class _MouseEvent:
