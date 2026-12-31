@@ -167,13 +167,17 @@ class MediaBackend:
             offset_x=offset_x, offset_y=offset_y,
         )
 
-    def split_channels(self, artifact: SequenceArtifact, *, clean_transparent: bool=True):
+    def split_channels(self, artifact: SequenceArtifact, *, clean_transparent: bool=True, grayscale_output: bool=True):
         return backend_sequence.split_channels(
-            self.workspace, self._progress, artifact, clean_transparent=clean_transparent
+            self.workspace, self._progress, artifact,
+            clean_transparent=clean_transparent, grayscale_output=grayscale_output,
         )
 
-    def merge_channels(self, red: SequenceArtifact | None, green: SequenceArtifact | None, blue: SequenceArtifact | None, alpha: SequenceArtifact | None):
-        return backend_sequence.merge_channels(self.workspace, self._progress, red, green, blue, alpha)
+    def merge_channels(self, red: SequenceArtifact | None, green: SequenceArtifact | None, blue: SequenceArtifact | None, alpha: SequenceArtifact | None, *, grayscale_input: bool=True):
+        return backend_sequence.merge_channels(
+            self.workspace, self._progress, red, green, blue, alpha,
+            grayscale_input=grayscale_input,
+        )
 
     def split_alpha(self, artifact: SequenceArtifact):
         return backend_sequence.split_alpha(self.workspace, self._progress, artifact)

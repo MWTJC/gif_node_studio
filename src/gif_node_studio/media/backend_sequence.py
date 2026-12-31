@@ -611,12 +611,19 @@ def merge_alpha(workspace, progress, rgb: SequenceArtifact | None, alpha: Sequen
     paths = _parallel_pil_export(progress, total, output, "A通道合并", process)
     return SequenceArtifact(paths, width, height, True, str(output))
 
-def merge_channels(workspace, progress, red: SequenceArtifact | None, green: SequenceArtifact | None, blue: SequenceArtifact | None, alpha: SequenceArtifact | None):
-    """RGBA 通道合并（四路灰度序列 → 一个 RGBA 序列，与 split_channels 互逆）。
+def merge_channels(workspace, progress, red: SequenceArtifact | None, green: SequenceArtifact | None, blue: SequenceArtifact | None, alpha: SequenceArtifact | None, *, grayscale_input: bool=True):
+    """RGBA 通道合并（四路输入 → 一个 RGBA 序列，默认灰度输入时与 split_channels 互逆）。
 
-    - 每个输入帧取**灰度值**（``convert(\"L\")``）作为对应通道值——通道分离
-      节点输出的正是 R==G==B 的灰度图（值即原通道值），因此 split→merge
-      往返可像素级还原；普通彩色输入则取其亮度作为该通道值；
+    - ``grayscale_input=True``（默认，节点「灰度输入」勾选框勾选）：每个输入帧取
+      **灰度值**（``convert("L")``）作为对应通道值——通道分离节点输出的正是
+      R==G==B 的灰度图（值即原通道值），因此 split→merge 往返可像素级还原；
+      普通彩色输入则取其亮度作为该通道值；
+    - ``grayscale_input=False``（ADR-0201，纯色通道图模式，方案 A）：红/绿/蓝输入
+      分别取各自的 **R / G / B 颜色平面**（``convert("RGB")`` 后取对应分量）作为
+      通道值——与「灰度输出」取消勾选后的纯色通道图配对使用，配对时往返同样
+      像素级可逆；透明度通道恒按灰度（``convert("L")``，不受本开关影响）。
+      两节点开关错配（一侧彩色一侧灰度）不保证还原（如纯红 (v,0,0) 的亮度是
+      0.299v）——需同开同关；
     - ``alpha`` 为 ``None``（未连接/占位）时按**不透明**处理（alpha=255）；
     - 红/绿/蓝三个必填通道未连接或为空 → 抛清晰中文错误；
     - 各通道序列**长度不一致** → raise（用户需求）；
@@ -650,11 +657,16 @@ def merge_channels(workspace, progress, red: SequenceArtifact | None, green: Seq
 
     def process(index: int) -> Image.Image:
         images: list[Image.Image] = []
+        plane_of = {"红通道": 0, "绿通道": 1, "蓝通道": 2}
         for name, artifact in channels:
             if artifact is None:
                 continue
             with Image.open(artifact.frames[index]) as image:
-                images.append(image.convert("L"))
+                if not grayscale_input and name in plane_of:
+                    # 纯色通道图输入：取对应颜色平面（红取 R、绿取 G、蓝取 B）。
+                    images.append(image.convert("RGB").split()[plane_of[name]])
+                else:
+                    images.append(image.convert("L"))
         if alpha is None:
             # 透明度通道未连接 → 按不透明处理（alpha=255）。
             images.append(Image.new("L", (width, height), 255))
@@ -942,10 +954,10 @@ def split_alpha(workspace, progress, artifact: SequenceArtifact):
     paths = _parallel_pil_export(progress, total, output, "A通道分离", process)
     return SequenceArtifact(paths, artifact.width, artifact.height, False, str(output))
 
-def split_channels(workspace, progress, artifact: SequenceArtifact, *, clean_transparent: bool=True):
+def split_channels(workspace, progress, artifact: SequenceArtifact, *, clean_transparent: bool=True, grayscale_output: bool=True):
     """RGBA 通道分离（序列 → 四个序列）。
 
-    每个通道输出为**灰度图**（R==G==B，通道值复制到三通道），Alpha 恒为
+    默认每个通道输出为**灰度图**（R==G==B，通道值复制到三通道），Alpha 恒为
     255（不透明）——透明度通道同样以灰度图输出（灰度值 = 原 alpha 值），
     便于直接预览与下游处理（透明像素若保留原 alpha 会在预览中不可见）。
 
@@ -957,6 +969,13 @@ def split_channels(workspace, progress, artifact: SequenceArtifact, *, clean_tra
     ``clean_transparent=False`` 时保持原行为（按原始通道值拆，含透明像素下的隐藏 RGB）。
     半透明（0<alpha<255）与不透明像素始终取原通道值（不预乘——分离→合并往返对
     可见像素仍像素级还原）；透明度通道（A）恒为原 alpha，不受本开关影响。
+
+    ``grayscale_output``（ADR-0201，节点「灰度输出」勾选框默认勾选）：
+    - True（默认）= 上述四路均灰度图；
+    - False = **纯色通道图（方案 A）**：R → RGB(v,0,0)、G → (0,v,0)、B → (0,0,v)
+      （v = 清洗后的通道值，alpha 恒 255 不透明）——直观的彩色通道图，
+      可直接预览/叠加（叠到底图配「序列叠加」滤色/相加）；透明度通道（A）
+      仍为灰度图（无颜色语义，不受本开关影响）。与 ``clean_transparent`` 正交。
 
     返回 (红, 绿, 蓝, 透明度) 四个序列产物。
     """
@@ -982,8 +1001,19 @@ def split_channels(workspace, progress, artifact: SequenceArtifact, *, clean_tra
             gray = channel.convert("L")
             if name != "alpha" and opaque_mask is not None:
                 gray = Image.composite(gray, Image.new("L", gray.size, 0), opaque_mask)
+            if grayscale_output or name == "alpha":
+                output_image = Image.merge("RGB", (gray, gray, gray))
+            else:
+                # 纯色通道图（方案 A）：通道值放进自身颜色分量，其余分量为 0。
+                blank = Image.new("L", gray.size, 0)
+                if name == "red":
+                    output_image = Image.merge("RGB", (gray, blank, blank))
+                elif name == "green":
+                    output_image = Image.merge("RGB", (blank, gray, blank))
+                else:
+                    output_image = Image.merge("RGB", (blank, blank, gray))
             target = channel_dirs[name] / f"frame_{index:06d}.png"
-            Image.merge("RGB", (gray, gray, gray)).save(
+            output_image.save(
                 target, "PNG", compress_level=PNG_CACHE_COMPRESS_LEVEL
             )
             written[name] = str(target)
