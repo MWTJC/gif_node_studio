@@ -144,7 +144,8 @@ uv run python -m nuitka src/gif_node_studio
 不享受 UAC VirtualStore 重定向）。
 
 - **只读程序文件**（`app_root_dir()` = exe 目录）：exe/DLL、`runtime/`、
-  `data/` —— 保持现状；
+  `data/`（含 `data/help/` 节点说明配图，约 2.3 MB，随 `--include-data-dir data/` 整目录
+  进包；缺失或损坏只是不出配图并记 warning，不阻塞启动）—— 保持现状；
 - **可写用户数据**（`user_data_dir()` =
   `%LOCALAPPDATA%\Ghooost\GIF Node Studio`，Qt
   `QStandardPaths.AppLocalDataLocation` 定位，不读环境变量）：

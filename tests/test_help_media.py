@@ -199,6 +199,46 @@ def test_complete_solution_illustrations_are_registered_and_rendered():
                 )
 
 
+def test_help_media_missing_or_corrupt_assets_degrade_silently(qt_app, tmp_path, monkeypatch):
+    """配图缺失 / 损坏的降级（ADR-0207 修订 2）：只不影响配图，不抛异常、文字照常。
+
+    - 配图目录整个不存在（例如 data/help 被删、旧版安装目录没这个子目录）→ 无配图；
+    - `<kind>.png` 是坏文件 → QPixmap 为空，warning 记录后跳过；
+    - `<kind>.gif` 文件头合法但解不出帧 → _HelpMovie 抛 ValueError，被 _set_media 兜住跳过。
+    """
+    from gif_node_studio.core import paths as paths_module
+    from gif_node_studio.nodes.registry import definition_by_kind, node_help_by_kind
+    from gif_node_studio.ui.widgets import HelpWidget
+
+    widget = HelpWidget()
+    widget.show()
+
+    # 1) 目录不存在
+    monkeypatch.setattr(paths_module, "help_images_dir", lambda: tmp_path / "missing")
+    widget.show_definition(definition_by_kind("high_pass"), node_help_by_kind("high_pass"))
+    qt_app.processEvents()
+    assert widget._media_widgets == []
+    assert widget.title.text() == definition_by_kind("high_pass").title
+    assert widget.text.text()
+
+    # 2) png 损坏
+    (tmp_path / "high_pass.png").write_bytes(b"not a png at all")
+    monkeypatch.setattr(paths_module, "help_images_dir", lambda: tmp_path)
+    widget.show_definition(definition_by_kind("contrast"), node_help_by_kind("contrast"))
+    widget.show_definition(definition_by_kind("high_pass"), node_help_by_kind("high_pass"))
+    qt_app.processEvents()
+    assert widget._media_widgets == []
+    assert widget.current_media_paths() == []
+    assert widget.text.text()
+
+    # 3) gif 损坏（GIF 文件头能过校验但解不出帧）
+    (tmp_path / "invert.gif").write_bytes(b"GIF89a-garbage")
+    widget.show_definition(definition_by_kind("invert"), node_help_by_kind("invert"))
+    qt_app.processEvents()
+    assert widget._media_widgets == []
+    assert widget.text.text()
+
+
 def test_help_assets_match_registered_kinds():
     """资产对账：data/help 下的每个文件都必须对应一个已注册节点 kind（防文件名拼错）。"""
     from gif_node_studio.nodes.registry import node_definitions

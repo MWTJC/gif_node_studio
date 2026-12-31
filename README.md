@@ -115,6 +115,8 @@ uv run src/gif_node_studio/__main__.py
 - `src/gif_node_studio/runtime/gifsicle`
 - `src/gif_node_studio/runtime/gifski`
 
+节点说明配图随 `src/gif_node_studio/data/help/` 入库（随 `data/` 整目录进发行包）：缺图或坏图只是不出图（`logs/app.log` 记一条 warning），不影响节点使用；要从设计源重渲染：`uv run python scripts/render_help_illustrations.py`（见 [docs/node-authoring-guide.md](docs/node-authoring-guide.md)）。
+
 ### 测试
 
 ```bash

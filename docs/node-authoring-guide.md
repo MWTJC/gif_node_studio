@@ -129,6 +129,9 @@ class 某Node(SequenceNode):   # 族基类只提供 require_input/sequence 校�
   256 宽的图会被放大 1.68 倍发虚（实测）。
 - 文件名拼错是静默无图：`tests/test_help_media.py` 的资产对账用例会把
   `data/help/` 里的每个文件与 `NODE_CLASSES` 的 kind 对照，拼错即失败。
+- **缺失 / 损坏安全降级**：`data/help/` 整个不存在、某张 png 损坏、或 gif 解不出帧，
+  都只是该节点不出配图（损坏文件记一条 warning，gif 解不出在构造时抛错被 `_set_media`
+  兜住跳过）——不抛异常、说明文字照常、面板其余功能不受影响（ADR-0207 修订 2）。
 
 #### 单图处理类配图的批量渲染（ADR-0209）
 

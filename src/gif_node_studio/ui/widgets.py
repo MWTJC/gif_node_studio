@@ -67,6 +67,9 @@ class _HelpMovie(QtWidgets.QLabel):
         if not self._native.isValid() or self._native.isEmpty():
             self._movie.jumpToFrame(0)
             self._native = self._movie.currentImage().size()
+        if self._native.isEmpty() or not self._native.isValid():
+            self._movie.stop()
+            raise ValueError(f"动图无法解码：{path}")
         self.setMovie(self._movie)
         self._movie.start()
 
