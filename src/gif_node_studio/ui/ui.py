@@ -402,6 +402,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # 代码内不再散落赋值。
         self._session_path: Path | None = None
         self._clean_undo_pos: tuple[int, int] | None = None
+        self._refresh_window_title()
         _pump_startup_events()
         # 移除 NodeGraphQt 视图自带的撤销/重做菜单项：顶栏撤销/重做为唯一来源，
         # 否则同一窗口内两个 Ctrl+Z 动作在 Qt 快捷键映射中歧义，两者都不触发。
@@ -535,6 +536,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self.graph.undo_stack().indexChanged.disconnect(self._update_undo_redo_actions)
         except (RuntimeError, TypeError):
             pass
+        try:
+            self.graph.undo_stack().indexChanged.disconnect(self._refresh_window_title)
+        except (RuntimeError, TypeError):
+            pass
         # 收尾：停统一帧钟与状态栏读数（ADR-0147），避免定时器在销毁期出拍。
         self._fps_meter.stop()
         render_clock().stop()
@@ -633,6 +638,20 @@ class MainWindow(QtWidgets.QMainWindow):
                 event.accept()
                 return True
         return super().eventFilter(obj, event)
+
+    def _refresh_window_title(self) -> None:
+        """窗口标题显示当前方案名（含未保存标记 ``*``），ADR-0204。
+
+        有会话路径 → ``方案名 [*] - GIF Node Studio``；未保存的新方案 →
+        ``GIF Node Studio``（有未保存改动时 ``GIF Node Studio *``）。
+        自动保存副本不代表正式方案（``_session_path`` 为 None），不显示文件名。
+        """
+        base = "GIF Node Studio"
+        star = " *" if self._session_dirty else ""
+        if self._session_path is not None:
+            self.setWindowTitle(f"{Path(self._session_path).stem}{star} - {base}")
+        else:
+            self.setWindowTitle(f"{base}{star}")
 
     @property
     def _session_dirty(self) -> bool:
@@ -1060,6 +1079,9 @@ class MainWindow(QtWidgets.QMainWindow):
         # 撤销/重做后把模型属性同步回 node.params 与参数面板（PropertyChangedCmd
         # 只更新模型数据，面板/params 不会自动恢复，见 _on_undo_index_changed）。
         undo_stack.indexChanged.connect(self._on_undo_index_changed)
+        # 窗口标题随方案名/未保存标记刷新（ADR-0204）：任何撤销栈变化（push/
+        # undo/redo/清栈）都更新（_on_undo_index_changed 对普通 push 提前返回）。
+        undo_stack.indexChanged.connect(self._refresh_window_title)
         self._last_undo_pos = (undo_stack.count(), undo_stack.index())
         self._update_undo_redo_actions()
         # 停止按钮初始禁用（仅运行中可用）。
@@ -2710,6 +2732,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # clear_session 清空归零，不置 None 会误判干净，ADR-0085）。
         self._session_path = None
         self._clean_undo_pos = None
+        self._refresh_window_title()
         self.statusBar().showMessage("已新建方案")
         # 新建/清空 = 用户主动放弃画布内容：旧自动保存副本一并清理。
         self._remove_autosave()
@@ -2757,6 +2780,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # 已保存 = 用户完成数据保全，隐藏不稳定警告。
         self._unstable_warning.hide()
         self.statusBar().showMessage(f"已保存：{path}")
+        self._refresh_window_title()
         logger.info("保存方案：{}", path)
 
 
@@ -2867,6 +2891,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     node.set_status("dirty")
             self._session_path = None
             self._clean_undo_pos = None
+            self._refresh_window_title()
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
         self._remove_autosave()
@@ -2940,6 +2965,7 @@ class MainWindow(QtWidgets.QMainWindow):
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
         self._show_load_report(report, f"已读取：{path}")
+        self._refresh_window_title()
         # 读取正式方案 = 画布内容已被文件内容取代：清理自动保存副本。
         self._remove_autosave()
         logger.info("读取方案：{}（{} 个节点）", path, bound)
