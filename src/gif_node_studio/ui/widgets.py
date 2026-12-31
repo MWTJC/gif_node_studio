@@ -133,6 +133,7 @@ class HelpWidget(QtWidgets.QWidget):
         layout.addWidget(self.scroll, 1)
         self._media_widgets: list[QtWidgets.QWidget] = []
         self._media_paths: list[Path] = []
+        self._media_kind: str | None = None
 
     # --- 配图（ADR-0207） ---
 
@@ -150,10 +151,18 @@ class HelpWidget(QtWidgets.QWidget):
             widget.deleteLater()
         self._media_widgets = []
         self._media_paths = []
+        self._media_kind = None
 
     def _set_media(self, kind: str) -> None:
-        """按节点 kind 换配图；无配图 → 清空（面板照旧只显示文字）。"""
+        """按节点 kind 换配图；无配图 → 清空（面板照旧只显示文字）。
+
+        同一 kind 重复刷新（反复点同一节点、悬停同一库按钮）直接返回：不拆不建
+        配图控件，否则控件销毁/重建会让面板在反复点击时闪一下（ADR-0210）。
+        """
+        if kind and kind == self._media_kind:
+            return
         self._clear_media()
+        self._media_kind = kind
         for path in help_media_for(kind):
             widget: QtWidgets.QWidget | None = None
             try:

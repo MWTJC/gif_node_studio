@@ -141,6 +141,11 @@ class 某Node(SequenceNode):   # 族基类只提供 require_input/sequence 校�
 | `build_src/help_illustration/{photo,arrow}.png` | 母本引用的两张素材（相对路径） |
 | `scripts/render_help_illustrations.py` | 按 specs 替换占位效果节点 → 临时方案 → `--cli` 渲染 → 复制为 `data/help/<kind>.png` |
 
+版式不是「左原图 → 右效果」的节点（通道分离/合并、A 通道分离/合并、格式化），直接放一份
+**完整方案** `build_src/help_illustration/<kind>.json`（文件名 stem = 节点 kind）即可：
+脚本对这类「整图族」原样渲染，只改写「输出到路径」到临时目录（ADR-0211）。这些方案沿用
+同目录 `photo.png` / `arrow.png`，并同样带「单倍高度 256 + 箭头缩放链」。
+
 ```bash
 uv run python scripts/render_help_illustrations.py                 # specs.json 里全部 kind
 uv run python scripts/render_help_illustrations.py brightness invert  # 只渲染指定 kind

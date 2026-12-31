@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
-"""节点说明配图批量渲染（ADR-0207 配图 / ADR-0209 单图处理族）：母本 JSON → data/help/<kind>.png。
+"""节点说明配图渲染：build_src/help_illustration/ 的下源 → data/help/<kind>.png。
 
-版式母本：`build_src/help_illustration/单图处理.json`
-  「左原图 → 绿箭头 → 右效果」的全参数化方案：「单倍高度」= 256 带动画布 512×256、
-  两张素材的缩放百分比与箭头缩放系数；效果分支上的「锐化（USM）」是占位效果节点。
+两类来源（同一目录，都是 git 里的设计源）：
 
-本脚本按 `build_src/help_illustration/specs.json`（kind → 演示参数，下拉写显示标签）
-把占位效果节点换成目标节点，套上演示参数，写临时方案 → 调 CLI 渲染 → 复制产物为
-`data/help/<kind>.png`。母本与 specs 都在 git 里：改 json / 改参数即可重新出图。
+1. **单图处理族**（ADR-0209）：母本 `单图处理.json`（「左原图 → 绿箭头 → 右效果」参数化版式，
+   单倍高度 256，效果分支上是占位的「锐化（USM）」）+ `specs.json`（kind → 演示参数）。
+   本脚本按 specs 替换占位效果节点并套参数；
+2. **整图族**（ADR-0211）：`<kind>.json` —— 每个节点一份完整方案（通道分离 / 通道合并 /
+   A 通道分离 / A 通道合并 / 格式化 …），文件名 stem 即节点 kind，原样渲染
+   （只改写「输出到路径」到临时目录）。
+
+两类都经 `--cli` 跑真实执行链；产物 `frame_000000.png` 复制为目标目录的 `<kind>.png`。
 
 用法（在仓库根执行）::
 
-    uv run python scripts/render_help_illustrations.py              # 渲染 specs.json 里的全部 kind
-    uv run python scripts/render_help_illustrations.py brightness invert   # 只渲染指定 kind
-    uv run python scripts/render_help_illustrations.py --out DIR    # 输出目录（默认 src/gif_node_studio/data/help）
-    uv run python scripts/render_help_illustrations.py --keep DIR   # 保留中间方案与运行目录（排查用）
+    uv run python scripts/render_help_illustrations.py                 # 渲染全部 kind
+    uv run python scripts/render_help_illustrations.py brightness format   # 只渲染指定 kind
+    uv run python scripts/render_help_illustrations.py --out DIR       # 输出目录（默认 src/gif_node_studio/data/help）
+    uv run python scripts/render_help_illustrations.py --keep DIR      # 保留中间方案与运行目录（排查用）
 
 退出码：全部成功 0；有 kind 失败 1（逐条打印失败原因）。
 """
@@ -36,7 +39,7 @@ ILLUSTRATION_DIR = REPO / "build_src" / "help_illustration"
 TEMPLATE_PATH = ILLUSTRATION_DIR / "单图处理.json"
 SPECS_PATH = ILLUSTRATION_DIR / "specs.json"
 DEFAULT_OUT_DIR = REPO / "src" / "gif_node_studio" / "data" / "help"
-EFFECT_NODE_TYPE = "anime_gif.UnsharpNode"  # 母本里的占位效果节点
+EFFECT_NODE_TYPE = "anime_gif.UnsharpNode"  # 单图处理母本里的占位效果节点
 
 
 def kind_type_map() -> dict[str, str]:
@@ -57,7 +60,7 @@ def kind_type_map() -> dict[str, str]:
 
 
 def build_solution(mother: dict, type_: str, title: str, params: dict, output_dir: Path) -> dict:
-    """把母本里的占位效果节点换成目标节点，并改写输出路径。"""
+    """单图处理族：把母本里的占位效果节点换成目标节点，并改写输出路径。"""
     solution = copy.deepcopy(mother)
     placeholders = 0
     for node in solution["nodes"].values():
@@ -74,16 +77,23 @@ def build_solution(mother: dict, type_: str, title: str, params: dict, output_di
     return solution
 
 
-def render_one(kind: str, type_: str, title: str, params: dict, mother: dict, out_dir: Path, keep: Path | None) -> Path:
+def set_output_path(solution: dict, output_dir: Path) -> None:
+    """整图族：只把「输出到路径」改写到本次临时目录。"""
+    for node in solution["nodes"].values():
+        if node["type_"].endswith("PathExportNode"):
+            node["custom"]["output_path"] = str(output_dir)
+            node["custom"]["node_parameters"]["output_path"] = str(output_dir)
+
+
+def render_solution_json(kind: str, solution: dict, out_dir: Path, keep: Path | None) -> Path:
+    """写临时方案 → 调 CLI 渲染 → 复制 frame_000000.png 为 <out>/<kind>.png。"""
     work = keep if keep is not None else Path(tempfile.mkdtemp(prefix=f"help_illu_{kind}_"))
     work.mkdir(parents=True, exist_ok=True)
     frames_dir = work / "frames"
     frames_dir.mkdir(exist_ok=True)
+    set_output_path(solution, frames_dir)
     solution_path = work / f"{kind}.json"
-    solution_path.write_text(
-        json.dumps(build_solution(mother, type_, title, params, frames_dir), ensure_ascii=False, indent=1),
-        encoding="utf-8",
-    )
+    solution_path.write_text(json.dumps(solution, ensure_ascii=False, indent=1), encoding="utf-8")
     cache_root = work / "cli_cache"
     env = dict(os.environ, PYTHONPATH=str(REPO / "src"), QT_QPA_PLATFORM="offscreen")
     result = subprocess.run(
@@ -103,9 +113,15 @@ def render_one(kind: str, type_: str, title: str, params: dict, mother: dict, ou
     return target
 
 
+def complete_solutions() -> dict[str, Path]:
+    """整图族：目录里除母本/specs 之外的 <kind>.json。"""
+    excluded = {TEMPLATE_PATH.name, SPECS_PATH.name}
+    return {p.stem: p for p in sorted(ILLUSTRATION_DIR.glob("*.json")) if p.name not in excluded}
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="节点说明配图批量渲染（母本 JSON → data/help/<kind>.png）")
-    parser.add_argument("kinds", nargs="*", help="只渲染这些 kind（缺省 = specs.json 里全部）")
+    parser = argparse.ArgumentParser(description="节点说明配图渲染（build_src/help_illustration → data/help/<kind>.png）")
+    parser.add_argument("kinds", nargs="*", help="只渲染这些 kind（缺省 = specs.json 与整图族里的全部）")
     parser.add_argument("--out", default=str(DEFAULT_OUT_DIR), help="输出目录")
     parser.add_argument("--keep", default=None, help="保留中间方案/运行目录到此路径（排查用）")
     args = parser.parse_args(argv)
@@ -113,24 +129,29 @@ def main(argv: list[str] | None = None) -> int:
     mother = json.loads(TEMPLATE_PATH.read_text(encoding="utf-8"))
     specs = json.loads(SPECS_PATH.read_text(encoding="utf-8"))
     specs = {k: v for k, v in specs.items() if not k.startswith("_")}
+    solutions = complete_solutions()
     types = kind_type_map()
     from gif_node_studio.nodes.registry import node_definitions
 
     titles = {definition.kind: definition.title for definition in node_definitions()}
 
-    kinds = args.kinds or list(specs)
+    kinds = args.kinds or [*specs, *solutions]
     out_dir = Path(args.out)
     keep = Path(args.keep) if args.keep else None
     failures: list[str] = []
     for kind in kinds:
-        if kind not in specs:
-            failures.append(f"{kind}: specs.json 里没有这个 kind")
-            continue
         if kind not in types:
             failures.append(f"{kind}: 不是已注册节点 kind")
+            print(f"[失败] {kind}: 不是已注册节点 kind")
             continue
         try:
-            target = render_one(kind, types[kind], titles.get(kind, kind), specs[kind], mother, out_dir, keep)
+            if kind in specs:
+                solution = build_solution(mother, types[kind], titles.get(kind, kind), specs[kind], out_dir)
+            elif kind in solutions:
+                solution = json.loads(solutions[kind].read_text(encoding="utf-8"))
+            else:
+                raise ValueError("既不在 specs.json 里，也没有 <kind>.json 完整方案")
+            target = render_solution_json(kind, solution, out_dir, keep)
             print(f"[成功] {kind} → {target}")
         except Exception as exc:  # 逐条报错，不中断整批
             failures.append(f"{kind}: {exc}")

@@ -1,0 +1,1677 @@
+{
+ "graph": {
+  "layout_direction": 0,
+  "acyclic": true,
+  "pipe_collision": false,
+  "pipe_slicing": true,
+  "pipe_style": 1,
+  "accept_connection_types": "{}",
+  "reject_connection_types": "{}"
+ },
+ "nodes": {
+  "0x15a77113290": {
+   "type_": "anime_gif.ImageSequenceInputNode",
+   "icon": null,
+   "name": "静态图片序列输入",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 297.0,
+   "height": 378.6,
+   "pos": [
+    4636.00770549736,
+    -40.083669597462176
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "path": "build_src/help_illustration/photo.png",
+    "node_parameters": {
+     "path": "build_src/help_illustration/photo.png"
+    }
+   }
+  },
+  "0x15a032f5a50": {
+   "type_": "anime_gif.FormatNode",
+   "icon": null,
+   "name": "格式化",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 326.671875,
+   "height": 397.5,
+   "pos": [
+    6912.007705497358,
+    -30.083669597462176
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "scale_percent": 100,
+    "node_parameters": {
+     "scale_percent": 100
+    }
+   }
+  },
+  "0x15a05a0aa50": {
+   "type_": "anime_gif.BlankSequenceNode",
+   "icon": null,
+   "name": "空白序列",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 297.0,
+   "height": 483.6,
+   "pos": [
+    6106.007705497359,
+    576.5163304025373
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "img_width": 256,
+    "img_height": 128,
+    "frames": 1,
+    "key_color": "#00ff00",
+    "node_parameters": {
+     "img_width": 256,
+     "img_height": 128,
+     "frames": 1,
+     "key_color": "#00ff00"
+    }
+   }
+  },
+  "0x15a05a0ae50": {
+   "type_": "anime_gif.PercentScaleNode",
+   "icon": null,
+   "name": "百分比缩放",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 326.671875,
+   "height": 429.0,
+   "pos": [
+    7326.679580497358,
+    -30.083669597462176
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "percent": 100,
+    "resample": "Lanczos",
+    "node_parameters": {
+     "percent": 100,
+     "resample": "Lanczos"
+    }
+   }
+  },
+  "0x15a05a1c550": {
+   "type_": "anime_gif.NumberConstantNode",
+   "icon": null,
+   "name": "单倍高度",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 235.0,
+   "height": 158.1,
+   "pos": [
+    5410.007705497359,
+    62.916330402537824
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "value": 256.0,
+    "node_parameters": {
+     "value": 256.0
+    }
+   }
+  },
+  "0x15a05a1df50": {
+   "type_": "anime_gif.NumberMathNode",
+   "icon": null,
+   "name": "预计宽度",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 260.0,
+   "height": 162.3,
+   "pos": [
+    5693.007705497359,
+    241.0163304025382
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "op": "除以(A÷B)",
+    "node_parameters": {
+     "op": "除以(A÷B)"
+    }
+   }
+  },
+  "0x15a05a28450": {
+   "type_": "anime_gif.NumberConstantNode",
+   "icon": null,
+   "name": "数值常数",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 235.0,
+   "height": 158.1,
+   "pos": [
+    5122.007705497359,
+    241.0163304025382
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "value": 1.5,
+    "node_parameters": {
+     "value": 1.5
+    }
+   }
+  },
+  "0x15a05a2a190": {
+   "type_": "anime_gif.NumberMathNode",
+   "icon": null,
+   "name": "预计长宽比",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 260.0,
+   "height": 162.3,
+   "pos": [
+    5385.007705497359,
+    241.0163304025382
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "op": "除以(A÷B)",
+    "node_parameters": {
+     "op": "除以(A÷B)"
+    }
+   }
+  },
+  "0x15a05a34190": {
+   "type_": "anime_gif.NumberConstantNode",
+   "icon": null,
+   "name": "数值常数 1",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 235.0,
+   "height": 158.1,
+   "pos": [
+    5122.007705497359,
+    62.916330402537824
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "value": 3.0,
+    "node_parameters": {
+     "value": 3.0
+    }
+   }
+  },
+  "0x15a05a35890": {
+   "type_": "anime_gif.NumberMathNode",
+   "icon": null,
+   "name": "数值运算",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 260.0,
+   "height": 162.3,
+   "pos": [
+    5422.007705497359,
+    -434.68366959746254
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "op": "最大(max)",
+    "node_parameters": {
+     "op": "最大(max)"
+    }
+   }
+  },
+  "0x15a05a37750": {
+   "type_": "anime_gif.NumberMathNode",
+   "icon": null,
+   "name": "数值运算 1",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 260.0,
+   "height": 162.3,
+   "pos": [
+    6118.341038830693,
+    -434.68366959746254
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "op": "除以(A÷B)",
+    "node_parameters": {
+     "op": "除以(A÷B)"
+    }
+   }
+  },
+  "0x15a05a3d5d0": {
+   "type_": "anime_gif.NumberMathNode",
+   "icon": null,
+   "name": "数值运算 2",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 260.0,
+   "height": 162.3,
+   "pos": [
+    6515.341038830693,
+    -434.68366959746254
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "op": "乘(A×B)",
+    "node_parameters": {
+     "op": "乘(A×B)"
+    }
+   }
+  },
+  "0x15a05a3eb90": {
+   "type_": "anime_gif.NumberConstantNode",
+   "icon": null,
+   "name": "数值常数 2",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 235.0,
+   "height": 158.1,
+   "pos": [
+    6168.007705497359,
+    -632.783669597462
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "value": 100.0,
+    "node_parameters": {
+     "value": 100.0
+    }
+   }
+  },
+  "0x15a05a4c950": {
+   "type_": "anime_gif.NumberConstantNode",
+   "icon": null,
+   "name": "数值常数 3",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 235.0,
+   "height": 158.1,
+   "pos": [
+    6589.007705497359,
+    -232.38366959746236
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "value": 0.6,
+    "node_parameters": {
+     "value": 0.6
+    }
+   }
+  },
+  "0x15a05a4de10": {
+   "type_": "anime_gif.NumberMathNode",
+   "icon": null,
+   "name": "数值运算 3",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 260.0,
+   "height": 162.3,
+   "pos": [
+    6934.231663830694,
+    -232.38366959746236
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "op": "乘(A×B)",
+    "node_parameters": {
+     "op": "乘(A×B)"
+    }
+   }
+  },
+  "0x15a05a4fdd0": {
+   "type_": "anime_gif.FormatNode",
+   "icon": null,
+   "name": "格式化 1",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 326.671875,
+   "height": 397.5,
+   "pos": [
+    6494.171767997359,
+    -19.083669597462176
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "scale_percent": 100,
+    "node_parameters": {
+     "scale_percent": 100
+    }
+   }
+  },
+  "0x15a05a61e90": {
+   "type_": "anime_gif.ImageSequenceInputNode",
+   "icon": null,
+   "name": "静态图片序列输入 1",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 297.0,
+   "height": 378.6,
+   "pos": [
+    4636.00770549736,
+    358.5163304025373
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "path": "build_src/help_illustration/arrow.png",
+    "node_parameters": {
+     "path": "build_src/help_illustration/arrow.png"
+    }
+   }
+  },
+  "0x15a05a639d0": {
+   "type_": "anime_gif.SequenceOverlayNode",
+   "icon": null,
+   "name": "序列叠加",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 309.0,
+   "height": 519.3,
+   "pos": [
+    6917.898330497358,
+    576.5163304025373
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "resample": "Lanczos",
+    "strategy": "不缩放",
+    "blend": "正常（覆盖）",
+    "offset_x": 0.0,
+    "offset_y": 0.0,
+    "node_parameters": {
+     "resample": "Lanczos",
+     "strategy": "不缩放",
+     "blend": "正常（覆盖）",
+     "offset_x": 0.0,
+     "offset_y": 0.0
+    }
+   }
+  },
+  "0x15a05a3f5d0": {
+   "type_": "anime_gif.AlphaMergeNode",
+   "icon": null,
+   "name": "A 通道合并",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 333.0,
+   "height": 370.2,
+   "pos": [
+    6491.007705497359,
+    576.5163304025373
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "node_parameters": {}
+   }
+  },
+  "0x15a05a72a50": {
+   "type_": "anime_gif.BlankSequenceNode",
+   "icon": null,
+   "name": "空白序列 1",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 297.0,
+   "height": 483.6,
+   "pos": [
+    6106.007705497359,
+    52.916330402537824
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "img_width": 256,
+    "img_height": 128,
+    "frames": 1,
+    "key_color": "#000000",
+    "node_parameters": {
+     "img_width": 256,
+     "img_height": 128,
+     "frames": 1,
+     "key_color": "#000000"
+    }
+   }
+  },
+  "0x15a05a7e650": {
+   "type_": "anime_gif.SequenceOverlayNode",
+   "icon": null,
+   "name": "序列叠加 2",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 309.0,
+   "height": 519.3,
+   "pos": [
+    7760.351455497358,
+    576.5163304025373
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "resample": "Lanczos",
+    "strategy": "不缩放",
+    "blend": "正常（覆盖）",
+    "offset_x": -30.0,
+    "offset_y": 0.0,
+    "node_parameters": {
+     "resample": "Lanczos",
+     "strategy": "不缩放",
+     "blend": "正常（覆盖）",
+     "offset_x": -30.0,
+     "offset_y": 0.0
+    }
+   }
+  },
+  "0x15a05a7f450": {
+   "type_": "anime_gif.SequenceOverlayNode",
+   "icon": null,
+   "name": "序列叠加 3",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 309.0,
+   "height": 519.3,
+   "pos": [
+    8194.351455497359,
+    576.5163304025373
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "resample": "Lanczos",
+    "strategy": "不缩放",
+    "blend": "正常（覆盖）",
+    "offset_x": 30.0,
+    "offset_y": 0.0,
+    "node_parameters": {
+     "resample": "Lanczos",
+     "strategy": "不缩放",
+     "blend": "正常（覆盖）",
+     "offset_x": 30.0,
+     "offset_y": 0.0
+    }
+   }
+  },
+  "0x15a059c36d0": {
+   "type_": "nodeGraphQt.nodes.BackdropNode",
+   "icon": null,
+   "name": "尺寸定义",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 935.0,
+   "height": 451.4,
+   "pos": [
+    5082.007705497359,
+    -8.083669597462176
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "backdrop_text": "",
+    "title_bar_height": 26
+   }
+  },
+  "0x15a05a72d90": {
+   "type_": "anime_gif.UnsharpNode",
+   "icon": null,
+   "name": "锐化（USM）",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 275.0,
+   "height": 452.1,
+   "pos": [
+    7786.351455497358,
+    -30.083669597462176
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "amount": 300.0,
+    "radius": 1.0,
+    "threshold": 0,
+    "node_parameters": {
+     "amount": 300.0,
+     "radius": 1.0,
+     "threshold": 0
+    }
+   }
+  },
+  "0x15a059c0ed0": {
+   "type_": "nodeGraphQt.nodes.BackdropNode",
+   "icon": null,
+   "name": "处理",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 363.0,
+   "height": 532.1,
+   "pos": [
+    7742.351455497358,
+    -70.08366959746218
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "backdrop_text": "",
+    "title_bar_height": 26
+   }
+  },
+  "0x15a0d161b10": {
+   "type_": "anime_gif.PathExportNode",
+   "icon": null,
+   "name": "输出到路径",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 263.0,
+   "height": 162.3,
+   "pos": [
+    8591.351455497359,
+    576.5163304025373
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "output_path": "",
+    "node_parameters": {
+     "output_path": ""
+    }
+   }
+  },
+  "0x15a0d161d50": {
+   "type_": "nodeGraphQt.nodes.BackdropNode",
+   "icon": null,
+   "name": "背景框",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 401.0,
+   "height": 857.2,
+   "pos": [
+    4596.00770549736,
+    -80.08366959746218
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "backdrop_text": "",
+    "title_bar_height": 26
+   }
+  },
+  "0x15a0d205610": {
+   "type_": "anime_gif.ResolutionAlignNode",
+   "icon": null,
+   "name": "分辨率统一",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 321.0,
+   "height": 433.20000000000005,
+   "pos": [
+    -804.8927618666889,
+    -1485.1117202263001
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "resample": "最近邻",
+    "strategy": "适合",
+    "node_parameters": {
+     "resample": "最近邻",
+     "strategy": "适合"
+    }
+   }
+  },
+  "0x15a085575d0": {
+   "type_": "anime_gif.BlankSequenceNode",
+   "icon": null,
+   "name": "空白序列 2",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 297.0,
+   "height": 483.6,
+   "pos": [
+    -1256.7124500861662,
+    -1239.370737415078
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "img_width": 4,
+    "img_height": 4,
+    "frames": 1,
+    "key_color": "#ffffff",
+    "node_parameters": {
+     "img_width": 4,
+     "img_height": 4,
+     "frames": 1,
+     "key_color": "#ffffff"
+    }
+   }
+  },
+  "0x15a09040790": {
+   "type_": "anime_gif.GradientSequenceNode",
+   "icon": null,
+   "name": "渐变序列",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 322.0,
+   "height": 542.4,
+   "pos": [
+    -1266.3177704723967,
+    -1900.7953810358936
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "img_width": 500,
+    "img_height": 500,
+    "frames": 1,
+    "start_color": "#000000",
+    "end_color": "#ffffff",
+    "angle": 45.0,
+    "node_parameters": {
+     "img_width": 500,
+     "img_height": 500,
+     "frames": 1,
+     "start_color": "#000000",
+     "end_color": "#ffffff",
+     "angle": 45.0
+    }
+   }
+  },
+  "0x15a0906d510": {
+   "type_": "anime_gif.GradientSequenceNode",
+   "icon": null,
+   "name": "渐变序列 1",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 322.0,
+   "height": 542.4,
+   "pos": [
+    -1276.1944154751077,
+    232.80714112739702
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "img_width": 256,
+    "img_height": 256,
+    "frames": 1,
+    "start_color": "#000ac6",
+    "end_color": "#00eaff",
+    "angle": 135.0,
+    "node_parameters": {
+     "img_width": 256,
+     "img_height": 256,
+     "frames": 1,
+     "start_color": "#000ac6",
+     "end_color": "#00eaff",
+     "angle": 135.0
+    }
+   }
+  },
+  "0x15a09088d10": {
+   "type_": "anime_gif.ResolutionAlignNode",
+   "icon": null,
+   "name": "分辨率统一 1",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 321.0,
+   "height": 433.20000000000005,
+   "pos": [
+    -152.77066506171593,
+    1063.766355660421
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "resample": "最近邻",
+    "strategy": "适合",
+    "node_parameters": {
+     "resample": "最近邻",
+     "strategy": "适合"
+    }
+   }
+  },
+  "0x15a0908ab50": {
+   "type_": "anime_gif.BlankSequenceNode",
+   "icon": null,
+   "name": "空白序列 5",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 297.0,
+   "height": 483.6,
+   "pos": [
+    -1328.6627125220186,
+    1119.4199927098668
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "img_width": 4,
+    "img_height": 4,
+    "frames": 1,
+    "key_color": "#ffffff",
+    "node_parameters": {
+     "img_width": 4,
+     "img_height": 4,
+     "frames": 1,
+     "key_color": "#ffffff"
+    }
+   }
+  },
+  "0x15a09063490": {
+   "type_": "anime_gif.BlankSequenceNode",
+   "icon": null,
+   "name": "空白序列 6",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 297.0,
+   "height": 483.6,
+   "pos": [
+    -460.520454599894,
+    1060.5509678197727
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "img_width": 32,
+    "img_height": 32,
+    "frames": 1,
+    "key_color": "#ffffff",
+    "node_parameters": {
+     "img_width": 32,
+     "img_height": 32,
+     "frames": 1,
+     "key_color": "#ffffff"
+    }
+   }
+  },
+  "0x15a090a3bd0": {
+   "type_": "anime_gif.ResolutionAlignNode",
+   "icon": null,
+   "name": "分辨率统一 3",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 321.0,
+   "height": 433.20000000000005,
+   "pos": [
+    -873.9322750742037,
+    753.4066952931706
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "resample": "最近邻",
+    "strategy": "适合",
+    "node_parameters": {
+     "resample": "最近邻",
+     "strategy": "适合"
+    }
+   }
+  },
+  "0x15a0910c150": {
+   "type_": "anime_gif.BlankSequenceNode",
+   "icon": null,
+   "name": "空白序列 11",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 297.0,
+   "height": 483.6,
+   "pos": [
+    755.3141741196657,
+    2483.653170666204
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "img_width": 64,
+    "img_height": 64,
+    "frames": 1,
+    "key_color": "#ffffff",
+    "node_parameters": {
+     "img_width": 64,
+     "img_height": 64,
+     "frames": 1,
+     "key_color": "#ffffff"
+    }
+   }
+  },
+  "0x15a0910ea50": {
+   "type_": "anime_gif.ResolutionAlignNode",
+   "icon": null,
+   "name": "分辨率统一 10",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 321.0,
+   "height": 433.20000000000005,
+   "pos": [
+    1263.9068381347338,
+    1545.7357304161228
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "resample": "最近邻",
+    "strategy": "适合",
+    "node_parameters": {
+     "resample": "最近邻",
+     "strategy": "适合"
+    }
+   }
+  },
+  "0x15a0910da50": {
+   "type_": "anime_gif.AlphaMergeNode",
+   "icon": null,
+   "name": "A 通道合并 3",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 333.0,
+   "height": 370.2,
+   "pos": [
+    4795.4146625421,
+    1210.6545042432767
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "node_parameters": {}
+   }
+  },
+  "0x15a165ca510": {
+   "type_": "anime_gif.BlankSequenceNode",
+   "icon": null,
+   "name": "空白序列 12",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 297.0,
+   "height": 483.6,
+   "pos": [
+    -105.69432606748364,
+    -349.9059077896061
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "img_width": 64,
+    "img_height": 64,
+    "frames": 1,
+    "key_color": "#ffffff",
+    "node_parameters": {
+     "img_width": 64,
+     "img_height": 64,
+     "frames": 1,
+     "key_color": "#ffffff"
+    }
+   }
+  },
+  "0x15a0908b9d0": {
+   "type_": "anime_gif.BlankSequenceNode",
+   "icon": null,
+   "name": "空白序列 13",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 297.0,
+   "height": 483.6,
+   "pos": [
+    -1291.5333473990063,
+    -470.38752931414274
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "img_width": 8,
+    "img_height": 8,
+    "frames": 1,
+    "key_color": "#ffffff",
+    "node_parameters": {
+     "img_width": 8,
+     "img_height": 8,
+     "frames": 1,
+     "key_color": "#ffffff"
+    }
+   }
+  },
+  "0x15a165df150": {
+   "type_": "anime_gif.ResolutionAlignNode",
+   "icon": null,
+   "name": "分辨率统一 7",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 321.0,
+   "height": 433.20000000000005,
+   "pos": [
+    -871.195874749944,
+    -561.8144144770197
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "resample": "最近邻",
+    "strategy": "适合",
+    "node_parameters": {
+     "resample": "最近邻",
+     "strategy": "适合"
+    }
+   }
+  },
+  "0x15a0d20f5d0": {
+   "type_": "anime_gif.ColorQuantizeNode",
+   "icon": null,
+   "name": "颜色量化（IM） 1 1",
+   "disabled": false,
+   "selected": true,
+   "visible": true,
+   "width": 329.0,
+   "height": 601.2,
+   "pos": [
+    -449.17660181099666,
+    -842.7487235984241
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "colorspace": "sRGB",
+    "colors": 2,
+    "treedepth": 0,
+    "dither": "Riemersma",
+    "use_ordered": true,
+    "ordered_map": "hlines12x4",
+    "levels": "2",
+    "posterize_levels": 0,
+    "node_parameters": {
+     "colorspace": "sRGB",
+     "colors": 2,
+     "treedepth": 0,
+     "dither": "Riemersma",
+     "use_ordered": true,
+     "ordered_map": "hlines12x4",
+     "levels": "2",
+     "posterize_levels": 0
+    }
+   }
+  },
+  "0x15a165e7b50": {
+   "type_": "anime_gif.ResolutionAlignNode",
+   "icon": null,
+   "name": "分辨率统一 11",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 321.0,
+   "height": 433.20000000000005,
+   "pos": [
+    -190.53629717242552,
+    -906.7764709375167
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "resample": "最近邻",
+    "strategy": "适合",
+    "node_parameters": {
+     "resample": "最近邻",
+     "strategy": "适合"
+    }
+   }
+  },
+  "0xdb9150c348f": {
+   "type_": "anime_gif.NumberConstantNode",
+   "icon": null,
+   "name": "箭头缩放系数",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 235.0,
+   "height": 158.1,
+   "pos": [
+    5410.007705497359,
+    -197.08366959746218
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "value": 0.78125,
+    "node_parameters": {
+     "value": 0.78125
+    }
+   }
+  },
+  "0x4c59748773a": {
+   "type_": "anime_gif.NumberMathNode",
+   "icon": null,
+   "name": "数值运算 4",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 260.0,
+   "height": 162.3,
+   "pos": [
+    5757.007705497359,
+    -197.08366959746218
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "op": "乘(A×B)",
+    "node_parameters": {
+     "op": "乘(A×B)"
+    }
+   }
+  },
+  "0x0acebc12742": {
+   "type_": "anime_gif.PercentScaleNode",
+   "icon": null,
+   "name": "百分比缩放 1",
+   "disabled": false,
+   "selected": false,
+   "visible": true,
+   "width": 326.671875,
+   "height": 429.0,
+   "pos": [
+    6614.171767997359,
+    -19.083669597462176
+   ],
+   "layout_direction": 0,
+   "port_deletion_allowed": false,
+   "subgraph_session": {},
+   "custom": {
+    "percent": 100,
+    "resample": "Lanczos",
+    "node_parameters": {
+     "percent": 100,
+     "resample": "Lanczos"
+    }
+   }
+  }
+ },
+ "connections": [
+  {
+   "out": [
+    "0x15a77113290",
+    "格式化清单"
+   ],
+   "in": [
+    "0x15a032f5a50",
+    "格式化清单"
+   ]
+  },
+  {
+   "out": [
+    "0x15a77113290",
+    "宽度"
+   ],
+   "in": [
+    "0x15a05a35890",
+    "A"
+   ]
+  },
+  {
+   "out": [
+    "0x15a77113290",
+    "高度"
+   ],
+   "in": [
+    "0x15a05a35890",
+    "B"
+   ]
+  },
+  {
+   "out": [
+    "0x15a032f5a50",
+    "序列图片"
+   ],
+   "in": [
+    "0x15a05a0ae50",
+    "序列图片"
+   ]
+  },
+  {
+   "in": [
+    "0x15a05a0aa50",
+    "宽度"
+   ],
+   "out": [
+    "0x15a05a1df50",
+    "结果"
+   ]
+  },
+  {
+   "in": [
+    "0x15a05a0aa50",
+    "高度"
+   ],
+   "out": [
+    "0x15a05a1c550",
+    "数值"
+   ]
+  },
+  {
+   "out": [
+    "0x15a05a0aa50",
+    "序列图片"
+   ],
+   "in": [
+    "0x15a05a3f5d0",
+    "RGB序列"
+   ]
+  },
+  {
+   "in": [
+    "0x15a05a0ae50",
+    "%"
+   ],
+   "out": [
+    "0x15a05a4de10",
+    "结果"
+   ]
+  },
+  {
+   "out": [
+    "0x15a05a0ae50",
+    "序列图片"
+   ],
+   "in": [
+    "0x15a05a7e650",
+    "叠加物"
+   ]
+  },
+  {
+   "out": [
+    "0x15a05a0ae50",
+    "序列图片"
+   ],
+   "in": [
+    "0x15a05a72d90",
+    "序列图片"
+   ]
+  },
+  {
+   "out": [
+    "0x15a05a1c550",
+    "数值"
+   ],
+   "in": [
+    "0x15a05a1df50",
+    "A"
+   ]
+  },
+  {
+   "out": [
+    "0x15a05a1c550",
+    "数值"
+   ],
+   "in": [
+    "0x15a05a37750",
+    "A"
+   ]
+  },
+  {
+   "out": [
+    "0x15a05a1c550",
+    "数值"
+   ],
+   "in": [
+    "0x15a05a72a50",
+    "高度"
+   ]
+  },
+  {
+   "in": [
+    "0x15a05a1df50",
+    "B"
+   ],
+   "out": [
+    "0x15a05a2a190",
+    "结果"
+   ]
+  },
+  {
+   "out": [
+    "0x15a05a1df50",
+    "结果"
+   ],
+   "in": [
+    "0x15a05a72a50",
+    "宽度"
+   ]
+  },
+  {
+   "out": [
+    "0x15a05a28450",
+    "数值"
+   ],
+   "in": [
+    "0x15a05a2a190",
+    "A"
+   ]
+  },
+  {
+   "in": [
+    "0x15a05a2a190",
+    "B"
+   ],
+   "out": [
+    "0x15a05a34190",
+    "数值"
+   ]
+  },
+  {
+   "out": [
+    "0x15a05a35890",
+    "结果"
+   ],
+   "in": [
+    "0x15a05a37750",
+    "B"
+   ]
+  },
+  {
+   "out": [
+    "0x15a05a37750",
+    "结果"
+   ],
+   "in": [
+    "0x15a05a3d5d0",
+    "A"
+   ]
+  },
+  {
+   "in": [
+    "0x15a05a3d5d0",
+    "B"
+   ],
+   "out": [
+    "0x15a05a3eb90",
+    "数值"
+   ]
+  },
+  {
+   "out": [
+    "0x15a05a3d5d0",
+    "结果"
+   ],
+   "in": [
+    "0x15a05a4de10",
+    "B"
+   ]
+  },
+  {
+   "out": [
+    "0x15a05a4c950",
+    "数值"
+   ],
+   "in": [
+    "0x15a05a4de10",
+    "A"
+   ]
+  },
+  {
+   "in": [
+    "0x15a05a4fdd0",
+    "格式化清单"
+   ],
+   "out": [
+    "0x15a05a61e90",
+    "格式化清单"
+   ]
+  },
+  {
+   "out": [
+    "0x0acebc12742",
+    "序列图片"
+   ],
+   "in": [
+    "0x15a05a639d0",
+    "叠加物"
+   ]
+  },
+  {
+   "in": [
+    "0x15a05a639d0",
+    "序列A"
+   ],
+   "out": [
+    "0x15a05a3f5d0",
+    "序列图片"
+   ]
+  },
+  {
+   "out": [
+    "0x15a05a639d0",
+    "序列图片"
+   ],
+   "in": [
+    "0x15a05a7e650",
+    "序列A"
+   ]
+  },
+  {
+   "in": [
+    "0x15a05a3f5d0",
+    "透明度通道"
+   ],
+   "out": [
+    "0x15a05a72a50",
+    "序列图片"
+   ]
+  },
+  {
+   "out": [
+    "0x15a05a7e650",
+    "序列图片"
+   ],
+   "in": [
+    "0x15a05a7f450",
+    "序列A"
+   ]
+  },
+  {
+   "in": [
+    "0x15a05a7f450",
+    "叠加物"
+   ],
+   "out": [
+    "0x15a0910da50",
+    "序列图片"
+   ]
+  },
+  {
+   "out": [
+    "0x15a05a7f450",
+    "序列图片"
+   ],
+   "in": [
+    "0x15a0d161b10",
+    "序列图片"
+   ]
+  },
+  {
+   "in": [
+    "0x15a0d205610",
+    "序列B"
+   ],
+   "out": [
+    "0x15a09040790",
+    "序列图片"
+   ]
+  },
+  {
+   "in": [
+    "0x15a0d205610",
+    "分辨率源"
+   ],
+   "out": [
+    "0x15a085575d0",
+    "序列图片"
+   ]
+  },
+  {
+   "out": [
+    "0x15a0d205610",
+    "序列图片"
+   ],
+   "in": [
+    "0x15a165df150",
+    "序列B"
+   ]
+  },
+  {
+   "out": [
+    "0x15a0906d510",
+    "序列图片"
+   ],
+   "in": [
+    "0x15a090a3bd0",
+    "序列B"
+   ]
+  },
+  {
+   "in": [
+    "0x15a09088d10",
+    "序列B"
+   ],
+   "out": [
+    "0x15a090a3bd0",
+    "序列图片"
+   ]
+  },
+  {
+   "in": [
+    "0x15a09088d10",
+    "分辨率源"
+   ],
+   "out": [
+    "0x15a09063490",
+    "序列图片"
+   ]
+  },
+  {
+   "out": [
+    "0x15a09088d10",
+    "序列图片"
+   ],
+   "in": [
+    "0x15a0910ea50",
+    "序列B"
+   ]
+  },
+  {
+   "out": [
+    "0x15a0908ab50",
+    "序列图片"
+   ],
+   "in": [
+    "0x15a090a3bd0",
+    "分辨率源"
+   ]
+  },
+  {
+   "out": [
+    "0x15a0910c150",
+    "序列图片"
+   ],
+   "in": [
+    "0x15a0910ea50",
+    "分辨率源"
+   ]
+  },
+  {
+   "out": [
+    "0x15a0910ea50",
+    "序列图片"
+   ],
+   "in": [
+    "0x15a0910da50",
+    "RGB序列"
+   ]
+  },
+  {
+   "in": [
+    "0x15a0910da50",
+    "透明度通道"
+   ],
+   "out": [
+    "0x15a165e7b50",
+    "序列图片"
+   ]
+  },
+  {
+   "out": [
+    "0x15a165ca510",
+    "序列图片"
+   ],
+   "in": [
+    "0x15a165e7b50",
+    "分辨率源"
+   ]
+  },
+  {
+   "out": [
+    "0x15a0908b9d0",
+    "序列图片"
+   ],
+   "in": [
+    "0x15a165df150",
+    "分辨率源"
+   ]
+  },
+  {
+   "out": [
+    "0x15a165df150",
+    "序列图片"
+   ],
+   "in": [
+    "0x15a0d20f5d0",
+    "序列图片"
+   ]
+  },
+  {
+   "out": [
+    "0x15a0d20f5d0",
+    "序列图片"
+   ],
+   "in": [
+    "0x15a165e7b50",
+    "序列B"
+   ]
+  },
+  {
+   "out": [
+    "0x15a05a1c550",
+    "数值"
+   ],
+   "in": [
+    "0x4c59748773a",
+    "A"
+   ]
+  },
+  {
+   "out": [
+    "0xdb9150c348f",
+    "数值"
+   ],
+   "in": [
+    "0x4c59748773a",
+    "B"
+   ]
+  },
+  {
+   "out": [
+    "0x4c59748773a",
+    "结果"
+   ],
+   "in": [
+    "0x0acebc12742",
+    "%"
+   ]
+  },
+  {
+   "out": [
+    "0x15a05a4fdd0",
+    "序列图片"
+   ],
+   "in": [
+    "0x0acebc12742",
+    "序列图片"
+   ]
+  }
+ ]
+}

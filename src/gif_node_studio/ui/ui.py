@@ -1561,9 +1561,24 @@ class MainWindow(QtWidgets.QMainWindow):
         self._set_library_active(button)
 
 
+    def _library_contains_cursor(self) -> bool:
+        """光标是否仍在节点库停靠面板内（按全局光标位置判定，ADR-0210）。
+
+        用几何包含判定而不是 Enter/Leave 事件：Qt 的 Enter/Leave 是「光标下控件」
+        级别的，从按钮滑到相邻按钮/间隙/滚动条会先发 Leave——那个时间点上光标
+        其实还在库里。
+        """
+        dock = getattr(self, "node_library_dock", None)
+        if dock is None:
+            return False
+        return dock.rect().contains(dock.mapFromGlobal(QtGui.QCursor.pos()))
+
     def _on_library_leave(self):
-        # 鼠标离开库按钮：仅当光标不在任何库按钮上时才清当前项——键盘当前项
-        # 可能仍在使用（焦点在检索框），这里清掉不影响键盘，只是回到「无当前项」。
+        # 鼠标离开库按钮：光标仍在节点库内（从 A 按钮滑向 B / 掠过间隙与滚动条）→
+        # 保留当前项，说明面板只在库内节点间切换，不闪回画布选中节点；
+        # 光标已滑出节点库 → 清当前项（说明面板回到画布选中节点或默认文案）。
+        if self._library_contains_cursor():
+            return
         self._set_library_active(None)
 
 

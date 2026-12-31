@@ -64,6 +64,28 @@ def test_help_widget_shows_and_clears_media(qt_app):
     assert widget._media_widgets == []
 
 
+def test_help_media_repeated_refresh_same_kind_reuses_widgets(qt_app):
+    """同一 kind 重复刷新不拆不建配图控件（否则反复点同一节点时帮助栏闪烁，ADR-0210）。"""
+    from gif_node_studio.nodes.registry import definition_by_kind, node_help_by_kind
+    from gif_node_studio.ui.widgets import HelpWidget
+
+    widget = HelpWidget()
+    widget.show()
+    widget.show_definition(definition_by_kind("high_pass"), node_help_by_kind("high_pass"))
+    qt_app.processEvents()
+    first = widget._media_widgets[0]
+
+    widget.show_definition(definition_by_kind("high_pass"), node_help_by_kind("high_pass"))
+    qt_app.processEvents()
+    assert widget._media_widgets[0] is first, "同一 kind 重复刷新应复用配图控件（不重建）"
+
+    widget.show_default()
+    assert widget.current_media_paths() == []
+    widget.show_definition(definition_by_kind("high_pass"), node_help_by_kind("high_pass"))
+    qt_app.processEvents()
+    assert widget._media_widgets and widget._media_widgets[0] is not first
+
+
 def test_help_media_switch_does_not_create_top_level_windows(qt_app):
     """换配图时旧配图控件不得变成顶层窗口。
 
@@ -150,6 +172,31 @@ def test_illustration_specs_kinds_are_registered_and_rendered():
     for spec_kind in (key for key in specs if not key.startswith("_")):
         assert spec_kind in kinds, f"specs.json 里的 {spec_kind} 不是已注册节点 kind"
         assert (folder / f"{spec_kind}.png").is_file(), f"specs.json 有 {spec_kind} 但 data/help 缺图（重跑 render_help_illustrations.py）"
+
+
+@pytest.mark.decision("211")
+def test_complete_solution_illustrations_are_registered_and_rendered():
+    """整图族（build_src/help_illustration/<kind>.json 完整方案，ADR-0211）。"""
+    import json
+    from pathlib import Path
+
+    from gif_node_studio.nodes.registry import node_definitions
+
+    repo = Path(__file__).resolve().parent.parent
+    folder = repo / "build_src" / "help_illustration"
+    kinds = {definition.kind for definition in node_definitions()}
+    excluded = {"单图处理.json", "specs.json"}
+    stems = {p.stem for p in folder.glob("*.json") if p.name not in excluded}
+    assert stems, "整图族至少要有一份完整方案"
+    for kind in sorted(stems):
+        assert kind in kinds, f"整图族方案 {kind}.json 的 stem 不是已注册节点 kind"
+        assert (paths.help_images_dir() / f"{kind}.png").is_file(), f"整图族 {kind} 缺 data/help/{kind}.png"
+        data = json.loads((folder / f"{kind}.json").read_text(encoding="utf-8"))
+        for node in data["nodes"].values():
+            if node["type_"].endswith("ImageSequenceInputNode"):
+                assert node["custom"]["path"].startswith("build_src/help_illustration/"), (
+                    f"{kind}.json 的素材应引用同目录相对路径：{node['custom']['path']}"
+                )
 
 
 def test_help_assets_match_registered_kinds():
