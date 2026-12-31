@@ -4,6 +4,7 @@
 
     --cli                                打印命令行帮助后退出
     --cli --version                      打印版本后退出
+    --cli --catalog [PATH]               导出节点目录 JSON（不接 PATH 打印到 stdout）后退出
     --cli --cache DIR --solution A.json  执行单个方案
     --cli --cache DIR --solutions A.json B.json 某文件夹
 
@@ -62,6 +63,13 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--cli", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--version", action="store_true", help="打印版本后退出")
+    parser.add_argument(
+        "--catalog",
+        nargs="?",
+        const="",
+        metavar="PATH",
+        help="导出节点目录 JSON（给大模型/脚本生成方案 JSON 用）：不接 PATH 或 PATH 为 - 打印到标准输出，给 PATH 写入文件；完成后退出（不执行方案）",
+    )
     parser.add_argument(
         "--cache",
         metavar="DIR",
@@ -192,6 +200,29 @@ def cli_main(argv: list[str] | None = None) -> int:
 
     if args.version:
         print(_version_text())
+        return EXIT_OK
+
+    if args.catalog is not None:
+        # 节点目录导出（ADR-0199）：需 QApplication（节点实例化创建图标），不跑方案。
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6 import QtWidgets
+
+        if QtWidgets.QApplication.instance() is None:
+            QtWidgets.QApplication(["gif-node-studio", "--cli"])
+        from .nodes.catalog import catalog_json
+
+        text = catalog_json()
+        if args.catalog in ("", "-"):
+            print(text)
+            return EXIT_OK
+        target = Path(args.catalog).expanduser()
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        except OSError as exc:
+            print(f"错误：无法写入节点目录 {target}：{exc}", file=sys.stderr)
+            return EXIT_USAGE
+        print(f"节点目录已写入：{target}")
         return EXIT_OK
 
     entries = [*args.solution, *args.solutions]
