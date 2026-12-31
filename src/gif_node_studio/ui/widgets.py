@@ -253,14 +253,11 @@ class LibraryButton(QtWidgets.QPushButton):
             self.setIcon(icon)
             self.setIconSize(QtCore.QSize(self.ICON_SIZE, self.ICON_SIZE))
         # 列表式整行按钮：标题左对齐（默认 Fusion 按钮居中的是整块内容）。
-        # 两态用同一套 border / padding 几何（只换颜色），否则 hover/键盘高亮切换时
-        # 按钮高度变化 2px，鼠标滑过列表时整列竖直抖动。
         self._base_style = (
-            "QPushButton { text-align: left; border: 1px solid transparent; border-radius: 4px; }"
+            "QPushButton { text-align: left;}"
         )
         self._active_style = (
-            "QPushButton { text-align: left; background-color: #3d5a80; "
-            "border: 1px solid #7aa2d6; border-radius: 4px; }"
+            "QPushButton { text-align: left; background-color: #3d5a80;  }"
         )
         self.setStyleSheet(self._base_style)
         self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
