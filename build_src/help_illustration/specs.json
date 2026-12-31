@@ -1,0 +1,86 @@
+{
+ "_说明": "单图处理类节点配图演示参数：键=节点 kind，值=写进该节点 custom 的参数（下拉写显示标签）。母本 build_src/help_illustration/单图处理.json，渲染脚本 scripts/render_help_illustrations.py（ADR-0209）。未列 kind（如 pixel_upscale 像素放大：放大后超出本版式）暂不出图，需专用版式。",
+ "unsharp_mask": {
+  "amount": 300.0,
+  "radius": 1.0,
+  "threshold": 0
+ },
+ "brightness": {
+  "amount": 55.0
+ },
+ "contrast": {
+  "amount": 70.0
+ },
+ "levels": {
+  "in_black": 70,
+  "in_white": 185,
+  "gamma": 1.0
+ },
+ "saturation": {
+  "amount": 140.0
+ },
+ "hue_sat": {
+  "hue_delta": 120.0
+ },
+ "color_balance": {
+  "red": 55.0,
+  "green": 0.0,
+  "blue": -55.0
+ },
+ "binarize": {
+  "threshold": 128
+ },
+ "grayscale": {},
+ "invert": {},
+ "dither": {
+  "algorithm": "可感知(自适应)",
+  "colors": 8,
+  "dither": "扩散"
+ },
+ "color_quantize": {
+  "colorspace": "sRGB",
+  "colors": 6,
+  "dither": "无仿色"
+ },
+ "gaussian_blur": {
+  "sigma": 8.0
+ },
+ "median_filter": {
+  "algorithm": "中值滤波",
+  "size": "7×7"
+ },
+ "edge_smooth": {
+  "algorithm": "Kuwahara",
+  "radius": 6
+ },
+ "morph_clean": {
+  "mode": "仅膨胀(亮区变粗)",
+  "shape": "菱形 Diamond",
+  "radius": 2
+ },
+ "high_pass": {
+  "radius": 8.0
+ },
+ "halftone": {
+  "cell": 12,
+  "shape": "圆形",
+  "angle": "0°"
+ },
+ "flip": {
+  "direction": "水平"
+ },
+ "rotate": {
+  "angle": 25.0,
+  "inscribe": false
+ },
+ "aspect_squeeze": {
+  "factor": 0.65
+ },
+ "sequence_crop": {
+  "aspect": "自由",
+  "left": 25.0,
+  "top": 20.0,
+  "right": 75.0,
+  "bottom": 80.0
+ }
+}

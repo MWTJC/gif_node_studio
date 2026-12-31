@@ -130,6 +130,28 @@ class 某Node(SequenceNode):   # 族基类只提供 require_input/sequence 校�
 - 文件名拼错是静默无图：`tests/test_help_media.py` 的资产对账用例会把
   `data/help/` 里的每个文件与 `NODE_CLASSES` 的 kind 对照，拼错即失败。
 
+#### 单图处理类配图的批量渲染（ADR-0209）
+
+「左原图 → 绿箭头 → 右效果」版式的母本与演示参数在 git 里（**改 json / 改参数即可重出图**）：
+
+| 文件 | 作用 |
+|---|---|
+| `build_src/help_illustration/单图处理.json` | 参数化母本：「单倍高度」= 256 带动 512×256 画布、两张素材缩放百分比与箭头缩放系数；效果分支上的「锐化（USM）」是占位效果节点 |
+| `build_src/help_illustration/specs.json` | kind → 该节点的**演示参数**（下拉写显示标签）；加一行 = 多一张配图 |
+| `build_src/help_illustration/{photo,arrow}.png` | 母本引用的两张素材（相对路径） |
+| `scripts/render_help_illustrations.py` | 按 specs 替换占位效果节点 → 临时方案 → `--cli` 渲染 → 复制为 `data/help/<kind>.png` |
+
+```bash
+uv run python scripts/render_help_illustrations.py                 # specs.json 里全部 kind
+uv run python scripts/render_help_illustrations.py brightness invert  # 只渲染指定 kind
+uv run python scripts/render_help_illustrations.py --out DIR --keep DIR  # 换输出目录 / 保留中间文件
+```
+
+选参数的经验（实测）：差异要肉眼可辨、版式不许溢出——例如「形态学运算」用
+`仅膨胀(亮区变粗)`（`形态学梯度` 出来是黑底彩边、`白顶帽` 几乎全黑）、「颜色量化」
+用 `colors=6` 才看得出色阶断层、「画面裁剪」用 `25/20/75/80`（裁一半）才明显；
+「像素放大」放大后超出两侧版式（右图会压到箭头）——**需专用版式，暂不在本族出图**。
+
 ## 4. 注册（唯一有序注册表）
 
 - `nodes/registry.py`：`NODE_CLASSES` 里 import 与 tuple 均按分类就近插入

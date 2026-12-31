@@ -49,12 +49,12 @@ def test_help_widget_shows_and_clears_media(qt_app):
     from gif_node_studio.ui.widgets import HelpWidget
 
     widget = HelpWidget()
-    # 走真实资产目录：unsharp_mask 已有配图，invert 尚未配图
+    # 走真实资产目录：unsharp_mask 有配图；video_input 不属配图族（无图）
     widget.show_definition(definition_by_kind("unsharp_mask"), node_help_by_kind("unsharp_mask"))
     assert [p.name for p in widget.current_media_paths()] == ["unsharp_mask.png"]
     assert len(widget._media_widgets) == 1
 
-    widget.show_definition(definition_by_kind("invert"), node_help_by_kind("invert"))
+    widget.show_definition(definition_by_kind("video_input"), node_help_by_kind("video_input"))
     assert widget.current_media_paths() == []
     assert widget._media_widgets == []
 
@@ -111,6 +111,23 @@ def test_help_widget_plays_gif_and_stops_it(qt_app, tmp_path, monkeypatch):
     widget.show_definition(definition_by_kind("unsharp_mask"), "无配图")
     assert widget.current_media_paths() == []
     assert not movie_widget._movie.state() == movie_widget._movie.MovieState.Running
+
+
+@pytest.mark.decision("209")
+def test_illustration_specs_kinds_are_registered_and_rendered():
+    """配图母本的 specs.json：每个 kind 都是已注册节点，且已产出 data/help/<kind>.png。"""
+    import json
+    from pathlib import Path
+
+    from gif_node_studio.nodes.registry import node_definitions
+
+    repo = Path(__file__).resolve().parent.parent
+    specs = json.loads((repo / "build_src" / "help_illustration" / "specs.json").read_text(encoding="utf-8"))
+    kinds = {definition.kind for definition in node_definitions()}
+    folder = paths.help_images_dir()
+    for spec_kind in (key for key in specs if not key.startswith("_")):
+        assert spec_kind in kinds, f"specs.json 里的 {spec_kind} 不是已注册节点 kind"
+        assert (folder / f"{spec_kind}.png").is_file(), f"specs.json 有 {spec_kind} 但 data/help 缺图（重跑 render_help_illustrations.py）"
 
 
 def test_help_assets_match_registered_kinds():
