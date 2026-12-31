@@ -651,7 +651,8 @@ class WebpExportNode(SequenceNode):
     处理：backend.export_webp → MultiOutput(序列图片)
     参数：fps/size_percent/quality（IntParam/FloatParam 数值）、
           lossless/transparent_preview（BoolParam 勾选框）
-    输入端口：%（PortType.NUMBER，param=size_percent：连线值覆盖「尺寸 %」参数，断线恢复面板值）
+    输入端口：帧率 / %（PortType.NUMBER，param=fps / size_percent：连线值覆盖「帧速」/
+          「尺寸 %」参数，断线恢复面板值）
     组件：导出按钮 + 1:1 预览（播放产物）+ 透明背景显示
           （PanelSpec.export_enabled, preview_1to1, preview_bg_param,
           PREVIEW_PRODUCT；动画 WebP 由 Qt 内置 qwebp 插件播放，ADR-0144）
@@ -681,6 +682,7 @@ class WebpExportNode(SequenceNode):
                 icon=category_icon(NodeCategory.OUTPUT),
                 inputs=(
                     PortDefinition("序列图片", PortType.SEQUENCE),
+                    PortDefinition("帧率", PortType.NUMBER, show_name=True, param="fps"),
                     PortDefinition("%", PortType.NUMBER, show_name=True, param="size_percent"),
                 ),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
@@ -698,7 +700,8 @@ class WebpExportNode(SequenceNode):
             help=(
                 "输入图片序列\n"
                 "导出 WebP 动画（透明全保留，体积通常远小于 GIF）：\n"
-                "帧速：动画播放帧率；尺寸 %：输出宽高比例（接入「%」数值端口时以连线值为准）\n"
+                "帧速：动画播放帧率（接入「帧率」数值端口时以连线值为准）；"
+                "尺寸 %：输出宽高比例（接入「%」数值端口时以连线值为准）\n"
                 "质量：有损画质（0–100）\n"
                 "无损编码：勾选后无损压缩（体积更大、画质无损）\n"
                 "序列含透明时自动使用无损编码\n"
@@ -749,7 +752,8 @@ class ApngExportNode(SequenceNode):
     处理：backend.export_apng → MultiOutput(序列图片)
     参数：fps（FloatParam 滑条+数值框）、size_percent（IntParam 滑条+数值框）、
           transparent_preview（BoolParam 勾选框，纯显示）
-    输入端口：%（PortType.NUMBER，param=size_percent：连线值覆盖「尺寸 %」参数，断线恢复面板值）
+    输入端口：帧率 / %（PortType.NUMBER，param=fps / size_percent：连线值覆盖「帧速」/
+          「尺寸 %」参数，断线恢复面板值）
     组件：导出按钮 + 1:1 预览（播放产物）+ 透明背景显示
           （PanelSpec.export_enabled, preview_1to1, preview_bg_param,
           PREVIEW_PRODUCT；Qt 不解 APNG 动画，走 Pillow 播放器，ADR-0144）
@@ -778,6 +782,7 @@ class ApngExportNode(SequenceNode):
                 icon=category_icon(NodeCategory.OUTPUT),
                 inputs=(
                     PortDefinition("序列图片", PortType.SEQUENCE),
+                    PortDefinition("帧率", PortType.NUMBER, show_name=True, param="fps"),
                     PortDefinition("%", PortType.NUMBER, show_name=True, param="size_percent"),
                 ),
                 outputs=(PortDefinition("格式化清单", PortType.MANIFEST),),
@@ -792,7 +797,8 @@ class ApngExportNode(SequenceNode):
             help=(
                 "输入图片序列\n"
                 "导出 APNG 动画（无损格式，alpha 全保留）：\n"
-                "帧速：动画播放帧率；尺寸 %：输出宽高比例（接入「%」数值端口时以连线值为准）\n"
+                "帧速：动画播放帧率（接入「帧率」数值端口时以连线值为准）；"
+                "尺寸 %：输出宽高比例（接入「%」数值端口时以连线值为准）\n"
                 "可导出到本地文件（「导出…」弹框）；输出图片序列（原样透传）"
             ),
         )
