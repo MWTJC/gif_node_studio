@@ -939,6 +939,14 @@ def split_channels(workspace, progress, artifact: SequenceArtifact):
     每个通道输出为**灰度图**（R==G==B，通道值复制到三通道），Alpha 恒为
     255（不透明）——透明度通道同样以灰度图输出（灰度值 = 原 alpha 值），
     便于直接预览与下游处理（透明像素若保留原 alpha 会在预览中不可见）。
+
+    **全透明像素（alpha==0）的隐藏 RGB 不计入 R/G/B 通道**（输出 0，ADR-0197）：
+    straight alpha 图像在 alpha==0 处仍保留着不可见的底色 RGB（如「空白序列
+    #00ff00 → A 通道合并（透明度=黑）→ 序列叠加」得到的透明画布上残留绿幕色），
+    直接拆通道会让绿幕底把 G 通道整幅顶成 255（示例方案「G可视化」整幅发绿）。
+    半透明（0<alpha<255）与不透明像素保持原通道值不变（不预乘——分离→合并
+    往返对可见像素仍像素级还原）；透明度通道（A）恒为原 alpha，不受影响。
+
     返回 (红, 绿, 蓝, 透明度) 四个序列产物。
     """
     output = _job_dir(workspace, "channel")
@@ -952,9 +960,17 @@ def split_channels(workspace, progress, artifact: SequenceArtifact):
         """单帧：拆 4 通道并各自保存（worker 线程执行，互不触碰）。"""
         with Image.open(artifact.frames[index]) as image:
             rgba = image.convert("RGBA")
+        bands = rgba.split()
+        alpha_band = bands[3]
+        # 全透明像素的隐藏 RGB 置 0（只影响 R/G/B，A 原样；无全透明像素时不动）。
+        opaque_mask = None
+        if alpha_band.getextrema()[0] == 0:
+            opaque_mask = alpha_band.point(lambda value: 255 if value > 0 else 0)
         written: dict[str, str] = {}
-        for name, channel in zip(names, rgba.split()):
+        for name, channel in zip(names, bands):
             gray = channel.convert("L")
+            if name != "alpha" and opaque_mask is not None:
+                gray = Image.composite(gray, Image.new("L", gray.size, 0), opaque_mask)
             target = channel_dirs[name] / f"frame_{index:06d}.png"
             Image.merge("RGB", (gray, gray, gray)).save(
                 target, "PNG", compress_level=PNG_CACHE_COMPRESS_LEVEL

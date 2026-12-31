@@ -64,6 +64,7 @@ class ChannelSplitNode(SequenceNode):
             help=(
                 "输入图片序列\n"
                 "把每帧的 R/G/B/A 四个通道拆成四个灰度序列（灰度值 = 通道值）\n"
+                "全透明像素的 R/G/B 记 0（不采用透明像素下隐藏的底色 RGB）\n"
                 "输出四个图片序列（R、G、B、A）"
             ),
         )
