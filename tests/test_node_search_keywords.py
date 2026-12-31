@@ -81,7 +81,7 @@ def test_library_filter_finds_morphology_by_keyword(make_window):
     window.library_filter.setText("形态学")
     assert _visible_titles(window) == {"形态学运算"}
     window.library_filter.clear()
-    # 默认全折叠（ADR-0191）：清空过滤后无可见按钮；点「全部展开」后为全部 68 个
+    # 默认全折叠（ADR-0191）：清空过滤后无可见按钮；点「全部展开」后为全部 69 个（68 节点 + 背景框）
     assert _visible_titles(window) == set()
     window.library_collapse_all_button.click()
-    assert len(_visible_titles(window)) == 68
+    assert len(_visible_titles(window)) == 69

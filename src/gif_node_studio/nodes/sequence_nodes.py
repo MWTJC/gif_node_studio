@@ -989,3 +989,60 @@ class FrameFreezeNode(SequenceNode):
             end=FREEZE_END.key_of(params["end"]),
             count=int(params["count"]),
         )
+
+
+class SizeProbeNode(SequenceNode):
+    """取尺寸（序列 → 序列 + 数值）：读取序列尺寸并输出宽度/高度数值端口（ADR-0202）。
+
+    处理：直写算法（无媒体后端：零拷贝 MultiOutput——原样透传序列 + 宽度/高度）
+    参数：无
+    组件：帧滑条（PanelSpec.scrub_frames）
+
+    串在链中任意位置，测量「该处产物」的真值尺寸（裁剪/旋转/缩放等改动之后），
+    宽度/高度可接「数值运算」或下游节点的「宽度」「高度」「%」「帧率」等数值输入端口。
+    端口顺序：序列图片（透传）在前、数值端口在后（预览/帧滑条取首端口，ADR-0144）。
+    """
+
+    NODE_NAME = "取尺寸"
+
+    # 多输出：序列端口（帧数/尺寸，按端口名前缀）+ 两个数值端口（ADR-0142）。
+    METADATA_SPEC = MetadataSpec((
+        MetaField("序列图片 帧数"),
+        MetaField("序列图片 尺寸"),
+        MetaField("宽度"),
+        MetaField("高度"),
+    ))
+
+    def __init__(self):
+        super().__init__(
+            definition=NodeDefinition(
+                "size_probe", self.NODE_NAME, NodeCategory.SEQUENCE,
+                keywords=('宽高', '宽度', '高度', '分辨率', 'size', 'width', 'height'),
+                icon=category_icon(NodeCategory.SEQUENCE, "mdi.aspect-ratio"),
+                inputs=(PortDefinition("序列图片", PortType.SEQUENCE),),
+                outputs=(
+                    PortDefinition("序列图片", PortType.SEQUENCE),
+                    PortDefinition("宽度", PortType.NUMBER, show_name=True),
+                    PortDefinition("高度", PortType.NUMBER, show_name=True),
+                ),
+                panel=PanelSpec(scrub_frames=True),
+            ),
+            help=(
+                "输入图片序列\n"
+                "读取序列尺寸并输出宽度/高度数值（序列原样透传）\n"
+                "串在链中任意位置可测得该处产物尺寸（如裁剪/旋转/缩放之后）；"
+                "宽度/高度可接「数值运算」或下游的「宽度」「高度」「%」「帧率」数值输入端口\n"
+                "输出图片序列（原样）+ 宽度、高度数值"
+            ),
+        )
+
+    @classmethod
+    def execute(cls, inputs, params, backend):
+        artifact = cls.sequence(inputs)
+        if not artifact.frames:
+            raise ValueError("取尺寸：输入序列为空")
+        return MultiOutput({
+            "序列图片": artifact,
+            "宽度": float(artifact.width),
+            "高度": float(artifact.height),
+        })

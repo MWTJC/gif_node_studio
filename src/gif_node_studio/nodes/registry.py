@@ -84,6 +84,7 @@ from .sequence_nodes import (
     SequenceOverlayNode,
     SequenceRazorNode,
     SequenceTrimNode,
+    SizeProbeNode,
     StaticHoldNode,
     UnsharpNode,
 )
@@ -122,6 +123,7 @@ NODE_CLASSES: tuple[type[StudioNode], ...] = (
     SequenceTrimNode,
     SequenceRazorNode,
     ResolutionAlignNode,
+    SizeProbeNode,
     LengthAlignNode,
     EdgeSmoothNode,
     MedianFilterNode,

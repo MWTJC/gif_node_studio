@@ -23,8 +23,8 @@ from PySide6 import QtCore, QtGui
 
 pytestmark = pytest.mark.decision("172", "191")
 
-# 67 个节点按钮 + 背景框按钮 = 68。
-BUTTON_TOTAL = 68
+# 67 个旧节点按钮 + 取尺寸（ADR-0202）+ 背景框按钮 = 69。
+BUTTON_TOTAL = 69
 
 
 @pytest.fixture()
@@ -108,7 +108,7 @@ def test_clearing_filter_restores_collapsed_default(window):
     assert all(not section.is_expanded() for section in window.node_category_sections.values())
     assert _visible_titles(window) == set()
     assert window.library_empty_label.isHidden()
-    # 「全部展开」可展开全部 68 个按钮
+    # 「全部展开」可展开全部 69 个按钮
     window.library_collapse_all_button.click()
     assert len(_visible_titles(window)) == BUTTON_TOTAL
 
