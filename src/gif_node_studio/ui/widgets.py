@@ -142,8 +142,11 @@ class HelpWidget(QtWidgets.QWidget):
             stop = getattr(widget, "stop", None)
             if callable(stop):
                 stop()
+            # 不能用 setParent(None)：已显示过的子控件失去父级会立刻变成顶层窗口，
+            # 在删前那一段被画到屏幕左上角，滚动节点库连续换说明时表现为「小窗口闪烁」。
+            # 先隐藏再交由 deleteLater 删除即可（布局里已 removeWidget，对象随后销毁）。
             self.images_layout.removeWidget(widget)
-            widget.setParent(None)
+            widget.hide()
             widget.deleteLater()
         self._media_widgets = []
         self._media_paths = []

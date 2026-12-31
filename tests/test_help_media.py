@@ -64,6 +64,28 @@ def test_help_widget_shows_and_clears_media(qt_app):
     assert widget._media_widgets == []
 
 
+def test_help_media_switch_does_not_create_top_level_windows(qt_app):
+    """换配图时旧配图控件不得变成顶层窗口。
+
+    回归：``_clear_media`` 曾对已显示的配图控件 ``setParent(None)``，它会立刻变成
+    顶层窗口并在删除前的间隙被画到屏幕左上角——在节点库里滚动换悬停项时表现为
+    「左上角反复闪现独立小窗口」。正确做法是先 hide 再 deleteLater（保持父子关系）。
+    """
+    from gif_node_studio.nodes.registry import definition_by_kind, node_help_by_kind
+    from gif_node_studio.ui.widgets import HelpWidget
+
+    widget = HelpWidget()
+    widget.show()
+    widget.show_definition(definition_by_kind("high_pass"), node_help_by_kind("high_pass"))
+    qt_app.processEvents()
+    first = widget._media_widgets[0]
+
+    widget.show_definition(definition_by_kind("contrast"), node_help_by_kind("contrast"))
+    qt_app.processEvents()
+    assert not first.isWindow(), "旧配图控件变成了顶层窗口（会在屏幕左上角闪现）"
+    assert not first.isVisible()
+
+
 def test_help_image_scales_down_only_and_respects_dpr(qt_app):
     from gif_node_studio.ui.widgets import _HelpImage
 
