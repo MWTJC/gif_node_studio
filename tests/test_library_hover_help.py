@@ -68,6 +68,62 @@ def test_leave_outside_library_clears_and_falls_back_to_selected(make_window, mo
     assert node.definition.title != first.definition.title
 
 
+def test_hover_poll_clears_stale_active_item_when_cursor_leaves(make_window, monkeypatch):
+    """兜底检测（ADR-0212）：光标滑出节点库后清当前项，画布节点帮助能再次显示。
+
+    回归：悬停过库按钮（当前项留在库内按钮上）后把光标滑到画布，最后一个按钮不会
+    再发 hover_left——没有主动检查的话 `_hovered_button` 一直非空，`_refresh_help`
+    永远走库按钮分支，画布节点的帮助再也显示不出来。
+    """
+    window = make_window()
+    first, _second = _two_buttons(window)
+    node = window.create_node("high_pass")
+    monkeypatch.setattr(window, "_library_contains_cursor", lambda: True)
+
+    window._on_library_hover(first)
+    assert window._library_hover_from_mouse is True
+    window._poll_library_hover()  # 光标仍在库内 → 保留当前项
+    assert window._hovered_button is first
+
+    monkeypatch.setattr(window, "_library_contains_cursor", lambda: False)
+    window._poll_library_hover()  # 光标已滑出库 → 清当前项并回落画布选中节点
+    assert window._hovered_button is None
+    assert window._library_hover_from_mouse is False
+    assert not window._library_hover_poll.isActive()
+    assert window.help.title.text() == node.definition.title
+
+
+def test_keyboard_active_item_survives_hover_poll(make_window, monkeypatch):
+    """键盘当前项（↑↓ / 过滤）不受鼠标离开检测影响。"""
+    window = make_window()
+    _expand_all(window)
+    monkeypatch.setattr(window, "_library_contains_cursor", lambda: False)
+
+    window._move_library_active(1)
+    active = window._hovered_button
+    assert active is not None and window._library_hover_from_mouse is False
+
+    window._poll_library_hover()
+    assert window._hovered_button is active
+
+
+def test_dock_leave_event_clears_mouse_hover_only(make_window):
+    """停靠面板 Leave 事件：只在鼠标悬停态清当前项（键盘态不动）。"""
+    from PySide6 import QtCore, QtWidgets
+
+    window = make_window()
+    first, _second = _two_buttons(window)
+    window._on_library_hover(first)
+    QtWidgets.QApplication.sendEvent(window.node_library_dock, QtCore.QEvent(QtCore.QEvent.Type.Leave))
+    assert window._hovered_button is None
+
+    window._move_library_active(1)
+    active = window._hovered_button
+    assert active is not None
+    QtWidgets.QApplication.sendEvent(window.node_library_dock, QtCore.QEvent(QtCore.QEvent.Type.Leave))
+    assert window._hovered_button is active
+
+
 def test_library_contains_cursor_uses_global_cursor_and_dock_rect(make_window):
     """_library_contains_cursor 是纯几何判定：光标在停靠面板矩形内为真。"""
     window = make_window()

@@ -590,6 +590,15 @@ class MainWindow(QtWidgets.QMainWindow):
             if isinstance(obj, QtWidgets.QWidget) and self._studio_panel_owner(obj):
                 if self._handle_panel_file_drop(obj, event):
                     return True
+        if (
+            event.type() == QtCore.QEvent.Type.Leave
+            and obj is getattr(self, "node_library_dock", None)
+            and getattr(self, "_library_hover_from_mouse", False)
+        ):
+            # 光标离开节点库停靠面板（整个子树都不再是光标下控件）：清当前项，
+            # 说明面板回落画布选中节点 / 默认文案（ADR-0212）。
+            self._set_library_active(None)
+            return False
         if event.type() == QtCore.QEvent.Type.FocusOut and obj is getattr(self, "library_filter", None):
             # 焦点离开检索框（点了画布等）：清当前项高亮，过滤文字保留（ADR-0180）。
             self._set_library_active(None)
@@ -796,6 +805,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.node_library_dock.setWidget(outer)
         self.addDockWidget(QtCore.Qt.DockWidgetArea.LeftDockWidgetArea, self.node_library_dock)
         self._sync_library_collapse_all_button()
+        # 鼠标悬停态的「离开」检测（ADR-0212）：停靠面板 Leave 事件 + 定时器兜底
+        # （光标滑出停靠面板时，最后一个按钮不会再有 hover_left 信号）。
+        self.node_library_dock.installEventFilter(self)
+        self._library_hover_from_mouse = False
+        self._library_hover_poll = QtCore.QTimer(self)
+        self._library_hover_poll.setInterval(120)
+        self._library_hover_poll.timeout.connect(self._poll_library_hover)
 
     # --- 节点库：关键字过滤与分类折叠（ADR-0172） ---
 
@@ -845,7 +861,31 @@ class MainWindow(QtWidgets.QMainWindow):
                     buttons.append(button)
         return buttons
 
-    def _set_library_active(self, button, *, ensure_visible: bool = False) -> None:
+    def _start_library_hover_poll(self) -> None:
+        poll = getattr(self, "_library_hover_poll", None)
+        if poll is not None and not poll.isActive():
+            poll.start()
+
+    def _stop_library_hover_poll(self) -> None:
+        poll = getattr(self, "_library_hover_poll", None)
+        if poll is not None and poll.isActive():
+            poll.stop()
+
+    def _poll_library_hover(self) -> None:
+        """鼠标悬停态的离开兜底：光标已不在节点库内 → 清当前项（ADR-0212）。
+
+        `_on_library_leave` 在光标仍在库内时不立即清（否则在库内滑动会在库节点与
+        画布选中节点之间反复切换，ADR-0210）；但光标若从「最后一个按钮直接滑出库」，
+        该按钮不会再有 hover_left——不主动检查的话当前项会一直留着，画布节点的
+        帮助就再也显示不出来（用户实测）。仅鼠标悬停态检查，键盘当前项不受影响。
+        """
+        if not getattr(self, "_library_hover_from_mouse", False) or self._hovered_button is None:
+            self._stop_library_hover_poll()
+            return
+        if not self._library_contains_cursor():
+            self._set_library_active(None)
+
+    def _set_library_active(self, button, *, ensure_visible: bool = False, via_mouse: bool = False) -> None:
         """节点库「当前项」：鼠标 hover 与键盘 ↑↓ 共用同一个指针（ADR-0180）。
 
         说明面板跟随当前项（hover 过 > 当前项，等价于原来的 hovered 指针），
@@ -853,7 +893,17 @@ class MainWindow(QtWidgets.QMainWindow):
 
         ``ensure_visible`` 只给键盘路径（↑↓ / 过滤结果）用：鼠标 hover **不得**滚动列表
         ——滚动会把光标下的行换掉、触发另一次 hover，形成「往上滚」的自激循环（ADR-0196）。
+        ``via_mouse``：本次设置来自鼠标悬停（控制离开检测只在悬停态生效，ADR-0212）。
         """
+        if button is None:
+            self._library_hover_from_mouse = False
+            self._stop_library_hover_poll()
+        else:
+            self._library_hover_from_mouse = bool(via_mouse)
+            if via_mouse:
+                self._start_library_hover_poll()
+            else:
+                self._stop_library_hover_poll()
         previous = self._hovered_button
         if previous is button:
             if button is not None:
@@ -1558,7 +1608,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
 
     def _on_library_hover(self, button):
-        self._set_library_active(button)
+        self._set_library_active(button, via_mouse=True)
 
 
     def _library_contains_cursor(self) -> bool:
