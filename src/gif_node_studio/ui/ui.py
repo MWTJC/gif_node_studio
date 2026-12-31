@@ -793,7 +793,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._sync_library_collapse_all_button()
         # 过滤结果变化后当前项重置为第一个可见按钮（无命中/清空则清空当前项）。
         visible = self._visible_library_buttons()
-        self._set_library_active(visible[0] if (filtering and any_match and visible) else None)
+        self._set_library_active(
+            visible[0] if (filtering and any_match and visible) else None,
+            ensure_visible=bool(filtering and any_match and visible),
+        )
 
     def _visible_library_buttons(self) -> list:
         """当前真正可见的库按钮（按分类枚举顺序、跳过隐藏与折叠分类），键盘当前项的遍历域。"""
@@ -807,28 +810,32 @@ class MainWindow(QtWidgets.QMainWindow):
                     buttons.append(button)
         return buttons
 
-    def _set_library_active(self, button) -> None:
+    def _set_library_active(self, button, *, ensure_visible: bool = False) -> None:
         """节点库「当前项」：鼠标 hover 与键盘 ↑↓ 共用同一个指针（ADR-0180）。
 
         说明面板跟随当前项（hover 过 > 当前项，等价于原来的 hovered 指针），
         按钮高亮走 ``LibraryButton.set_search_active``（焦点留在检索框，拿不到 :focus）。
+
+        ``ensure_visible`` 只给键盘路径（↑↓ / 过滤结果）用：鼠标 hover **不得**滚动列表
+        ——滚动会把光标下的行换掉、触发另一次 hover，形成「往上滚」的自激循环（ADR-0196）。
         """
         previous = self._hovered_button
         if previous is button:
             if button is not None:
                 self.help.show_definition(button.definition, button.help_text)
-            return
-        if previous is not None:
-            previous.set_search_active(False)
-        self._hovered_button = button
-        if button is None:
-            self._refresh_help()
-            return
-        button.set_search_active(True)
-        scroll = getattr(self, "library_scroll", None)
-        if scroll is not None:
-            scroll.ensureWidgetVisible(button)
-        self.help.show_definition(button.definition, button.help_text)
+        else:
+            if previous is not None:
+                previous.set_search_active(False)
+            self._hovered_button = button
+            if button is None:
+                self._refresh_help()
+                return
+            button.set_search_active(True)
+            self.help.show_definition(button.definition, button.help_text)
+        if ensure_visible and button is not None:
+            scroll = getattr(self, "library_scroll", None)
+            if scroll is not None:
+                scroll.ensureWidgetVisible(button)
 
     def _move_library_active(self, step: int) -> None:
         """↑ / ↓：在可见按钮之间移动当前项（不跨隐藏项、首尾不回绕）。"""
@@ -840,7 +847,7 @@ class MainWindow(QtWidgets.QMainWindow):
             index = max(0, min(len(buttons) - 1, index))
         else:
             index = 0 if step >= 0 else len(buttons) - 1
-        self._set_library_active(buttons[index])
+        self._set_library_active(buttons[index], ensure_visible=True)
 
     def _submit_library_active(self, auto_connect: bool = True) -> None:
         """Enter：添加当前项节点（等价于点该库按钮）。无当前项（无命中）时无操作。

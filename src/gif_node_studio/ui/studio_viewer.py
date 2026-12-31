@@ -160,3 +160,27 @@ class StudioViewer(NodeViewer):
                     self.connection_rejected.emit(message)
                     return
         super().apply_live_connection(event)
+
+    def establish_connection(self, start_port, end_port):
+        """建管线后按输出端口色着色（管线色 = 输出端口色，ADR-0118 方案 C）。
+
+        库的 ``apply_live_connection`` 在「从已连接的输入端口按下、拖回它原来的
+        输出端口」时走 restore 分支（``_detached_port == end_port`` 或位移 ≤ 2px），
+        直接调本方法新建 ``PipeItem``，且**不发 port_connected 信号** → 主题钩子
+        ``theme._on_port_connected`` 收不到通知，新管线保持库默认色（PipeEnum.COLOR 橙）。
+        所有管线都经本方法创建（PortItem.connect_to 与 restore 分支同路），在此统一补色；
+        幂等：port_connected 钩子随后仍会写入同色（ADR-0118 / ADR-0119）。
+        """
+        if start_port.port_type == PortTypeEnum.IN.value:
+            in_port, out_port = start_port, end_port
+        elif end_port.port_type == PortTypeEnum.IN.value:
+            in_port, out_port = end_port, start_port
+        else:
+            super().establish_connection(start_port, end_port)
+            return
+        before = list(out_port.connected_pipes)
+        super().establish_connection(in_port, out_port)
+        for pipe in out_port.connected_pipes:
+            if pipe not in before:
+                pipe.color = tuple(out_port.color)
+                pipe.reset()
